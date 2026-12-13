@@ -12,9 +12,9 @@ use crate::combat::{
     build_npcs, check_hit_target, damage_roll, scene_dist, tick_npcs, NpcInstance, NpcState,
     NpcTemplateTable,
 };
-use crate::item::{GroundItem, GroundKind, ItemCatalog, BAG_CAPACITY};
+use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
 use crate::lua_vm::{run_script, LuaDialog, ScriptOutcome, ScriptPlayerView};
-use crate::player::{CharacterStats, MoveState, PlayerTables, StatKind};
+use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
 
@@ -549,15 +549,39 @@ fn save_and_clear_online(world: &World, session: &Session) {
     }
 }
 
-fn role_tuple(role: &Role) -> (i32, i32, i32, i32, i32, i32) {
-    (
-        role.world,
-        role.x,
-        role.y,
-        role.stats.cash,
-        role.stats.level,
-        role.stats.exp,
-    )
+#[derive(Debug, Clone, PartialEq)]
+struct StateSig {
+    world: i32,
+    x: i32,
+    y: i32,
+    cash: i32,
+    level: i32,
+    exp: i32,
+    attr_points: i32,
+    skill_points: i32,
+    skills: Vec<PlayerSkill>,
+    bag: Vec<ItemInstance>,
+    equipped: Vec<Option<ItemInstance>>,
+    tasks: HashMap<i32, i32>,
+    event_items: HashMap<String, i32>,
+}
+
+fn state_sig(role: &Role) -> StateSig {
+    StateSig {
+        world: role.world,
+        x: role.x,
+        y: role.y,
+        cash: role.stats.cash,
+        level: role.stats.level,
+        exp: role.stats.exp,
+        attr_points: role.stats.attr_points,
+        skill_points: role.stats.skill_points,
+        skills: role.stats.skills.clone(),
+        bag: role.stats.bag.clone(),
+        equipped: role.stats.equipped.iter().cloned().collect(),
+        tasks: role.stats.tasks.clone(),
+        event_items: role.stats.event_items.clone(),
+    }
 }
 
 fn client(stream: TcpStream, world: Arc<World>) -> std::io::Result<()> {
@@ -1029,7 +1053,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let (prev_fight, trap_vpath, pre_trap_tuple): (
                 i32,
                 Option<String>,
-                (i32, i32, i32, i32, i32, i32),
+                StateSig,
             ) = {
                 let mut accounts = world.accounts.lock().expect("accounts");
                 let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
@@ -1088,7 +1112,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     role.last_trap_id = 0;
                     None
                 };
-                (prev_fight, vpath, role_tuple(role))
+                (prev_fight, vpath, state_sig(role))
             };
 
             let trap_result = trap_vpath
@@ -1120,7 +1144,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 }
             }
             let _ = sync_zone_fight_state(&world.safe_zones, role);
-            if trap_warped || role_tuple(role) != pre_trap_tuple {
+            if trap_warped || state_sig(role) != pre_trap_tuple {
                 persist(world, role);
             }
             if role.stats.fight_state != prev_fight {
@@ -1305,7 +1329,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 if scene_dist(npc.x, npc.y, role.x, role.y) > 400.0 {
                     return "fail too_far\n".to_string();
                 }
-                (npc.script.clone(), role_tuple(role))
+                (npc.script.clone(), state_sig(role))
             };
             let (outcome, snap) = match run_role_script(world, &name, &script, "main") {
                 Ok(r) => r,
@@ -1320,7 +1344,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
-            if outcome.warped.is_some() || role_tuple(role) != pre_talk_tuple {
+            if outcome.warped.is_some() || state_sig(role) != pre_talk_tuple {
                 persist(world, role);
             }
             let mut out = String::new();
@@ -1394,7 +1418,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
                     return "fail enter first\n".to_string();
                 };
-                role_tuple(role)
+                state_sig(role)
             };
             let (outcome, snap) = match run_role_script(world, &name, &script, &cb) {
                 Ok(r) => r,
@@ -1409,7 +1433,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
-            if outcome.warped.is_some() || role_tuple(role) != pre_choose_tuple {
+            if outcome.warped.is_some() || state_sig(role) != pre_choose_tuple {
                 persist(world, role);
             }
             let mut out = String::new();
@@ -1582,7 +1606,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                         accounts
                             .get(&name)
                             .and_then(|a| a.role.as_ref())
-                            .map(role_tuple)
+                            .map(state_sig)
                     };
                     if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath") {
                         death_msgs = outcome.messages;
@@ -1591,7 +1615,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
                             if outcome.warped.is_some()
-                                || pre_death_tuple.is_some_and(|pre| role_tuple(role) != pre)
+                                || pre_death_tuple.is_some_and(|pre| state_sig(role) != pre)
                             {
                                 persist(world, role);
                             }
@@ -1846,6 +1870,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 GroundKind::Item(item) => {
                     out.push_str(&format!("msg Nhặt được trang bị [{}]!\n", item.name));
                     role.stats.bag.push(item);
+                    persist(world, role);
                     out.push_str(&role.stats.inv_lines());
                 }
             }
@@ -1865,6 +1890,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             };
             match role.stats.equip_from_bag(uid, &world.player_tables) {
                 Ok(iname) => {
+                    persist(world, role);
                     role.stat_dirty = false;
                     format!(
                         "msg Đã trang bị [{iname}]!\n{}{}ok equip {uid}\n",
@@ -1888,6 +1914,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             };
             match role.stats.unequip_slot(slot, &world.player_tables) {
                 Ok(iname) => {
+                    persist(world, role);
                     role.stat_dirty = false;
                     format!(
                         "msg Đã tháo [{iname}] về hành trang!\n{}{}ok unequip {slot}\n",
@@ -1926,6 +1953,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     kind: GroundKind::Item(item),
                 });
             }
+            persist(world, role);
             format!(
                 "msg Đã vứt bỏ [{iname}]!\n{}ok dropitem {uid}\n",
                 role.stats.inv_lines()
@@ -2273,5 +2301,123 @@ mod tests {
             .expect("load exists");
         assert_eq!((row.x, row.y), (lx, ly));
         assert_eq!(row.mana, 37);
+    }
+
+    #[test]
+    fn persists_skills_bag_equipped_across_relog_without_bonus_stacking() {
+        fn hpmax_from_stats(reply: &str) -> i32 {
+            reply
+                .split_whitespace()
+                .find_map(|tok| tok.strip_prefix("hpmax="))
+                .expect("hpmax token")
+                .parse()
+                .expect("hpmax parse")
+        }
+
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register eqacct eqpw", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login eqacct eqpw", &mut session, &world), "ok\n");
+        assert!(
+            command("createchar EqChar", &mut session, &world).ends_with("ok createchar 1\n")
+        );
+        assert_eq!(
+            command("selectchar EqChar", &mut session, &world),
+            "ok EqChar 53 50432 100864\n"
+        );
+        let base_hpmax = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("eqacct")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            role.stats.life_max
+        };
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("eqacct")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats
+                .skills
+                .push(crate::player::PlayerSkill { id: 210, level: 1 });
+            role.stats.bag.push(crate::item::ItemInstance {
+                uid: 777,
+                name: "铁匕首".into(),
+                detail: 0,
+                particular: 0,
+                series: 3,
+                level: 1,
+                req_level: 1,
+                req_sex: None,
+                quality: 1,
+                price: 100,
+                icon: "\\spr\\item\\equip\\closeweapon\\obj-sword01.spr".into(),
+                obj_idx: 9,
+                min_dmg: 4,
+                max_dmg: 7,
+                defense: 0,
+                magic: vec![crate::item::MagicLine {
+                    attr_id: 85,
+                    val: 15,
+                }],
+            });
+        }
+        let out = command("equip 777", &mut session, &world);
+        assert!(out.ends_with("ok equip 777\n"), "{out}");
+        let row = world
+            .store
+            .load_character(1)
+            .expect("load")
+            .expect("load exists");
+        assert!(row
+            .equipped
+            .get(2)
+            .and_then(|item| item.as_ref())
+            .is_some_and(|item| item.uid == 777));
+        assert!(row.skills.iter().any(|s| s.id == 210 && s.level == 1));
+        assert_eq!(command("quit", &mut session, &world), "bye\n");
+
+        let mut session2 = Session::default();
+        assert_eq!(command("login eqacct eqpw", &mut session2, &world), "ok\n");
+        assert_eq!(
+            command("selectchar EqChar", &mut session2, &world),
+            "ok EqChar 53 50432 100864\n"
+        );
+        let skills_out = command("skills", &mut session2, &world);
+        assert!(skills_out.contains("skill 210 1 "), "{skills_out}");
+        let inv_out = command("inv", &mut session2, &world);
+        assert!(
+            inv_out
+                .lines()
+                .any(|l| l.starts_with("eq 2 ") && l.split_whitespace().any(|t| t == "777")),
+            "{inv_out}"
+        );
+        let hpmax1 = hpmax_from_stats(&command("stats", &mut session2, &world));
+        assert_eq!(hpmax1, base_hpmax + 15);
+        assert_eq!(command("quit", &mut session2, &world), "bye\n");
+
+        let mut session3 = Session::default();
+        assert_eq!(command("login eqacct eqpw", &mut session3, &world), "ok\n");
+        assert_eq!(
+            command("selectchar EqChar", &mut session3, &world),
+            "ok EqChar 53 50432 100864\n"
+        );
+        let hpmax2 = hpmax_from_stats(&command("stats", &mut session3, &world));
+        assert_eq!(hpmax2, hpmax1);
+        let out = command("unequip 2", &mut session3, &world);
+        assert!(out.ends_with("ok unequip 2\n"), "{out}");
+        let hpmax3 = hpmax_from_stats(&command("stats", &mut session3, &world));
+        assert_eq!(hpmax3, base_hpmax);
+        let persisted = world
+            .store
+            .load_character(1)
+            .unwrap()
+            .expect("character persisted");
+        assert!(persisted.equipped[2].is_none());
     }
 }
