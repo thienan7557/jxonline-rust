@@ -390,6 +390,7 @@ pub fn tick_npcs(
                             role.stats.stamina = role.stats.stamina_max;
                             role.pending_msgs.push("Bạn bị trọng thương và đã hồi thành!".into());
                             role.pending_warp = Some((role.world, sx, sy));
+                            role.save_pending = true;
                             npc.aggro = None;
                         }
                     } else {

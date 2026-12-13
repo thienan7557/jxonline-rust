@@ -35,6 +35,9 @@ cargo run -p gameserver -- [data/server] [port]
 
 Defaults to `data/server` on port `6666`.
 
+Accounts and characters persist in SQLite (`data/server.sqlite` by default; set `JX_DB_PATH` to override).
+New accounts use `register <account> <password>`, then `login`, `createchar`, and `selectchar`.
+
 ### 2. Start the Client
 
 ```bash

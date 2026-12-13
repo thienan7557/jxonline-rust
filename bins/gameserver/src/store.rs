@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub trait Store: Send + Sync {
     fn create_account(&self, name: &str, password: &str) -> Result<i64, StoreError>;
     fn authenticate(&self, name: &str, password: &str) -> Result<Option<i64>, StoreError>;
+    fn account_exists(&self, name: &str) -> Result<bool, StoreError>;
     fn list_characters(&self, account_id: i64) -> Result<Vec<CharacterSummary>, StoreError>;
     fn create_character(
         &self,
@@ -278,6 +279,19 @@ impl Store for SqliteStore {
         })
     }
 
+    fn account_exists(&self, name: &str) -> Result<bool, StoreError> {
+        let conn = self.lock()?;
+        let found = conn
+            .query_row(
+                "SELECT 1 FROM accounts WHERE name = ?1",
+                params![name],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(found.is_some())
+    }
+
     fn list_characters(&self, account_id: i64) -> Result<Vec<CharacterSummary>, StoreError> {
         let conn = self.lock()?;
         let mut stmt = conn
@@ -522,6 +536,11 @@ impl Store for InMemoryStore {
         })
     }
 
+    fn account_exists(&self, name: &str) -> Result<bool, StoreError> {
+        let state = self.lock()?;
+        Ok(state.accounts.values().any(|a| a.name == name))
+    }
+
     fn list_characters(&self, account_id: i64) -> Result<Vec<CharacterSummary>, StoreError> {
         let state = self.lock()?;
         let mut rows: Vec<_> = state
@@ -654,6 +673,8 @@ mod tests {
             s.authenticate("nobody", "secret-pw").expect("auth missing"),
             None
         );
+        assert!(s.account_exists("tester").expect("account exists"));
+        assert!(!s.account_exists("nobody").expect("account missing"));
         assert!(matches!(
             s.create_character(999_999, &sample_character(999_999, "Ghost")),
             Err(StoreError::NotFound)

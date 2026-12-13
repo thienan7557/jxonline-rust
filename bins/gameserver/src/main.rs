@@ -10,12 +10,15 @@ mod world;
 
 use std::env;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use jx_data::DataRoot;
 
 use crate::boot::{boot, print_report};
 use crate::region::load_all;
+use crate::store::{SqliteStore, Store};
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -41,7 +44,28 @@ fn main() -> ExitCode {
     let npcs: usize = maps.iter().map(|map| map.npcs.len()).sum();
     println!("loaded {} maps, {cells} cells, {npcs} npcs", maps.len());
     let _ = std::io::stdout().flush();
-    if let Err(err) = listen::serve(port, root, &maps, player_tables) {
+    let db_path = env::var("JX_DB_PATH")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("data/server.sqlite"));
+    if let Some(parent) = db_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                eprintln!("gameserver: cannot create db dir {}: {err}", parent.display());
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let store: Arc<dyn Store> = match SqliteStore::open(&db_path) {
+        Ok(store) => Arc::new(store),
+        Err(err) => {
+            eprintln!("gameserver: cannot open db {}: {err}", db_path.display());
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(err) = listen::serve(port, root, &maps, player_tables, store) {
         eprintln!("gameserver: {err}");
         return ExitCode::from(1);
     }

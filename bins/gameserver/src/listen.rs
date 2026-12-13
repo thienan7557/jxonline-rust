@@ -16,6 +16,7 @@ use crate::item::{GroundItem, GroundKind, ItemCatalog, BAG_CAPACITY};
 use crate::lua_vm::{run_script, LuaDialog, ScriptOutcome, ScriptPlayerView};
 use crate::player::{CharacterStats, MoveState, PlayerTables, StatKind};
 use crate::region::LoadedMap;
+use crate::store::{PersistedCharacter, Store};
 
 const TICK: Duration = Duration::from_millis(1000 / 18);
 
@@ -45,15 +46,26 @@ pub(crate) struct Role {
     pub pending_events: Vec<String>,
     pub pending_msgs: Vec<String>,
     pub pending_warp: Option<(i32, i32, i32)>,
+    pub character_id: i64,
+    pub account_id: i64,
+    pub save_pending: bool,
 }
 
 pub(crate) struct Account {
-    pub password: String,
+    pub account_id: i64,
     pub role: Option<Role>,
+}
+
+#[derive(Default)]
+struct Session {
+    account: Option<String>,
+    account_id: Option<i64>,
+    selected: Option<i64>,
 }
 
 struct World {
     accounts: Mutex<HashMap<String, Account>>,
+    store: Arc<dyn Store>,
     spawn_world: i32,
     spawn_x: i32,
     spawn_y: i32,
@@ -111,7 +123,9 @@ fn build_safe_zones(
 ) -> (HashMap<i32, HashSet<(i32, i32)>>, HashSet<u32>) {
     let mut toggle_in_seeds: HashMap<u32, Option<(i32, i32)>> = HashMap::new();
     for (&tid, vpath) in trap_scripts {
-        let Ok(txt) = root.read_text(vpath) else { continue };
+        let Ok(txt) = root.read_text(vpath) else {
+            continue;
+        };
         let mut has_fight_0 = false;
         let mut has_fight_1 = false;
         let mut last_pos: Option<(i32, i32)> = None;
@@ -257,17 +271,30 @@ fn sync_zone_fight_state(
     })
 }
 
-pub fn serve(port: u16, root: DataRoot, maps: &[LoadedMap], player_tables: PlayerTables) -> std::io::Result<()> {
+pub fn serve(
+    port: u16,
+    root: DataRoot,
+    maps: &[LoadedMap],
+    player_tables: PlayerTables,
+    store: Arc<dyn Store>,
+) -> std::io::Result<()> {
     let (spawn_world, spawn_x, spawn_y) = spawn_of(maps);
     let templates = NpcTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
     let npc_instances = build_npcs(&root, maps, &templates);
-    let loaded_worlds: HashMap<i32, (i32, i32)> = maps.iter().map(|m| (m.id, (m.spawn_x, m.spawn_y))).collect();
+    let loaded_worlds: HashMap<i32, (i32, i32)> = maps
+        .iter()
+        .map(|m| (m.id, (m.spawn_x, m.spawn_y)))
+        .collect();
     let trap_scripts = index_trap_scripts(&root);
     let (safe_zones, toggle_gate_tids) = build_safe_zones(&root, maps, &trap_scripts);
     let traps: HashMap<(i32, i32, i32), u32> = maps
         .iter()
-        .flat_map(|m| m.traps.iter().map(move |(&(gx, gy), &tid)| ((m.id, gx, gy), tid)))
+        .flat_map(|m| {
+            m.traps
+                .iter()
+                .map(move |(&(gx, gy), &tid)| ((m.id, gx, gy), tid))
+        })
         .collect();
     println!(
         "initialized {} npcs, {} items, {} traps ({} scripts indexed), computed safe zones for {} town maps",
@@ -279,6 +306,7 @@ pub fn serve(port: u16, root: DataRoot, maps: &[LoadedMap], player_tables: Playe
     );
     let world = Arc::new(World {
         accounts: Mutex::new(HashMap::new()),
+        store,
         spawn_world,
         spawn_x,
         spawn_y,
@@ -288,7 +316,11 @@ pub fn serve(port: u16, root: DataRoot, maps: &[LoadedMap], player_tables: Playe
         loaded_worlds,
         obstacles: maps
             .iter()
-            .flat_map(|m| m.obstacles.iter().map(move |(k, g)| ((m.id, k.0, k.1), g.clone())))
+            .flat_map(|m| {
+                m.obstacles
+                    .iter()
+                    .map(move |(k, g)| ((m.id, k.0, k.1), g.clone()))
+            })
             .collect(),
         traps,
         trap_scripts,
@@ -352,6 +384,16 @@ pub fn serve(port: u16, root: DataRoot, maps: &[LoadedMap], player_tables: Playe
                     &world.safe_zones,
                 );
             }
+            for acc in accounts.values_mut() {
+                if let Some(role) = acc.role.as_mut() {
+                    if role.save_pending {
+                        match world.store.save_core(&snapshot(role)) {
+                            Ok(()) => role.save_pending = false,
+                            Err(e) => eprintln!("save character {}: {e}", role.name),
+                        }
+                    }
+                }
+            }
             drop(accounts);
             if now % 90 == 0 {
                 let mut ground = world.ground_items.lock().expect("ground_items");
@@ -375,27 +417,148 @@ fn spawn_of(maps: &[LoadedMap]) -> (i32, i32, i32) {
     (0, 0, 0)
 }
 
+fn snapshot(role: &Role) -> PersistedCharacter {
+    PersistedCharacter {
+        id: role.character_id,
+        account_id: role.account_id,
+        name: role.name.clone(),
+        series: role.stats.series as i32,
+        level: role.stats.level,
+        exp: role.stats.exp,
+        life: role.stats.life,
+        life_max: role.stats.life_max,
+        mana: role.stats.mana,
+        mana_max: role.stats.mana_max,
+        stamina: role.stats.stamina,
+        stamina_max: role.stats.stamina_max,
+        strength: role.stats.strength,
+        dexterity: role.stats.dexterity,
+        vitality: role.stats.vitality,
+        energy: role.stats.energy,
+        attr_points: role.stats.attr_points,
+        skill_points: role.stats.skill_points,
+        cash: role.stats.cash,
+        world: role.world,
+        x: role.x,
+        y: role.y,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn persist(world: &World, role: &Role) {
+    if let Err(e) = world.store.save_core(&snapshot(role)) {
+        eprintln!("save character {}: {e}", role.name);
+    }
+}
+
+fn load_role(world: &World, row: &PersistedCharacter) -> Role {
+    let mut stats = CharacterStats::new_wood(&world.player_tables);
+    stats.series = row.series as u8;
+    stats.level = row.level;
+    stats.exp = row.exp;
+    stats.life = row.life;
+    stats.life_max = row.life_max;
+    stats.mana = row.mana;
+    stats.mana_max = row.mana_max;
+    stats.stamina = row.stamina;
+    stats.stamina_max = row.stamina_max;
+    stats.strength = row.strength;
+    stats.dexterity = row.dexterity;
+    stats.vitality = row.vitality;
+    stats.energy = row.energy;
+    stats.attr_points = row.attr_points;
+    stats.skill_points = row.skill_points;
+    stats.cash = row.cash;
+    stats.next_exp = world.player_tables.next_exp(row.level);
+    let (world_id, x, y) = if world.loaded_worlds.contains_key(&row.world) {
+        (row.world, row.x, row.y)
+    } else {
+        (world.spawn_world, world.spawn_x, world.spawn_y)
+    };
+    let mut role = Role {
+        name: row.name.clone(),
+        world: world_id,
+        x,
+        y,
+        stats,
+        stat_dirty: false,
+        last_combat_tick: 0,
+        last_trap_id: 0,
+        dialog: None,
+        pending_events: Vec::new(),
+        pending_msgs: Vec::new(),
+        pending_warp: None,
+        character_id: row.id,
+        account_id: row.account_id,
+        save_pending: false,
+    };
+    let _ = sync_zone_fight_state(&world.safe_zones, &mut role);
+    role.stat_dirty = false;
+    role
+}
+
+fn save_and_clear_online(world: &World, session: &Session) {
+    let Some(name) = &session.account else {
+        return;
+    };
+    let mut accounts = world.accounts.lock().expect("accounts");
+    if let Some(record) = accounts.get_mut(name) {
+        if let Some(role) = record.role.as_ref() {
+            persist(world, role);
+        }
+        record.role = None;
+    }
+}
+
+fn role_tuple(role: &Role) -> (i32, i32, i32, i32, i32, i32) {
+    (
+        role.world,
+        role.x,
+        role.y,
+        role.stats.cash,
+        role.stats.level,
+        role.stats.exp,
+    )
+}
+
 fn client(stream: TcpStream, world: Arc<World>) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(120)))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
-    let mut account: Option<String> = None;
+    let mut session = Session::default();
+    let mut io_err: Option<std::io::Error> = None;
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                io_err = Some(e);
+                break;
+            }
         }
-        let reply = command(line.trim(), &mut account, &world);
+        let reply = command(line.trim(), &mut session, &world);
         if reply.is_empty() {
             continue;
         }
-        writer.write_all(reply.as_bytes())?;
-        writer.flush()?;
+        if let Err(e) = writer
+            .write_all(reply.as_bytes())
+            .and_then(|()| writer.flush())
+        {
+            io_err = Some(e);
+            break;
+        }
         if reply == "bye\n" {
             break;
         }
     }
-    Ok(())
+    save_and_clear_online(&world, &session);
+    match io_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn clean_line(s: &str) -> String {
@@ -507,9 +670,24 @@ fn run_role_script(
     };
     let outcome = {
         let root = world.root.lock().expect("root");
-        run_script(&root, &world.player_tables, &world.loaded_worlds, script, func, &mut pv)?
+        run_script(
+            &root,
+            &world.player_tables,
+            &world.loaded_worlds,
+            script,
+            func,
+            &mut pv,
+        )?
     };
-    Ok((outcome, RoleSnapshot { world: pv.world, x: pv.x, y: pv.y, stats: pv.stats }))
+    Ok((
+        outcome,
+        RoleSnapshot {
+            world: pv.world,
+            x: pv.x,
+            y: pv.y,
+            stats: pv.stats,
+        },
+    ))
 }
 
 struct RoleSnapshot {
@@ -569,12 +747,25 @@ fn compute_jump_pos(
     last_valid.filter(|&(lx, ly)| scene_dist(x0, y0, lx, ly) >= 16.0)
 }
 
-fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
+fn command(line: &str, session: &mut Session, world: &World) -> String {
     let mut parts = line.split_whitespace();
     let Some(verb) = parts.next() else {
         return "fail empty\n".to_string();
     };
     match verb {
+        "register" => {
+            let Some(name) = parts.next() else {
+                return "fail register <account> <password>\n".to_string();
+            };
+            let Some(password) = parts.next() else {
+                return "fail register <account> <password>\n".to_string();
+            };
+            match world.store.create_account(name, password) {
+                Ok(_) => "ok register\n".to_string(),
+                Err(crate::store::StoreError::Exists) => "fail exists\n".to_string(),
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
         "login" => {
             let Some(name) = parts.next() else {
                 return "fail login <account> <password>\n".to_string();
@@ -582,81 +773,234 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             let Some(password) = parts.next() else {
                 return "fail login <account> <password>\n".to_string();
             };
-            let mut accounts = world.accounts.lock().expect("accounts");
-            match accounts.get(name) {
-                Some(existing) if existing.password != password => "fail password\n".to_string(),
-                Some(_) => {
-                    *account = Some(name.to_string());
-                    "ok\n".to_string()
-                }
-                None => {
-                    accounts.insert(
-                        name.to_string(),
-                        Account {
-                            password: password.to_string(),
-                            role: None,
-                        },
-                    );
-                    *account = Some(name.to_string());
-                    "ok new\n".to_string()
-                }
+            match world.store.account_exists(name) {
+                Ok(true) => {}
+                Ok(false) => return "fail no_account\n".to_string(),
+                Err(e) => return format!("fail {e}\n"),
             }
+            let account_id = match world.store.authenticate(name, password) {
+                Ok(Some(id)) => id,
+                Ok(None) => return "fail password\n".to_string(),
+                Err(e) => return format!("fail {e}\n"),
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get_mut(name).and_then(|a| a.role.take());
+            accounts.insert(name.to_string(), Account { account_id, role });
+            session.account = Some(name.to_string());
+            session.account_id = Some(account_id);
+            session.selected = None;
+            "ok\n".to_string()
         }
         "enter" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(account_id) = session.account_id else {
                 return "fail login first\n".to_string();
             };
             let Some(role_name) = parts.next() else {
                 return "fail enter <role name>\n".to_string();
             };
+            {
+                let accounts = world.accounts.lock().expect("accounts");
+                let Some(record) = accounts.get(&name) else {
+                    return "fail login first\n".to_string();
+                };
+                if let (Some(selected), Some(role)) = (session.selected, record.role.as_ref()) {
+                    if role.character_id == selected {
+                        session.selected = Some(selected);
+                        return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+                    }
+                }
+            }
+            let chars = match world.store.list_characters(account_id) {
+                Ok(chars) => chars,
+                Err(e) => return format!("fail {e}\n"),
+            };
+            let target_id = if let Some(selected) = session.selected {
+                selected
+            } else if let Some(found) = chars.iter().find(|c| c.name == role_name) {
+                found.id
+            } else if chars.len() == 1 {
+                chars[0].id
+            } else if chars.is_empty() {
+                return "fail no_character\n".to_string();
+            } else {
+                return "fail selectchar_first\n".to_string();
+            };
+            let row = match world.store.load_character(target_id) {
+                Ok(Some(row)) if row.account_id == account_id => row,
+                Ok(_) => return "fail no_character\n".to_string(),
+                Err(e) => return format!("fail {e}\n"),
+            };
             let mut accounts = world.accounts.lock().expect("accounts");
             let Some(record) = accounts.get_mut(&name) else {
                 return "fail login first\n".to_string();
             };
-            if record.role.is_none() {
-                let mut r = Role {
-                    name: role_name.to_string(),
-                    world: world.spawn_world,
-                    x: world.spawn_x,
-                    y: world.spawn_y,
-                    stats: CharacterStats::new_wood(&world.player_tables),
-                    stat_dirty: false,
-                    last_combat_tick: 0,
-                    last_trap_id: 0,
-                    dialog: None,
-                    pending_events: Vec::new(),
-                    pending_msgs: Vec::new(),
-                    pending_warp: None,
-                };
-                let _ = sync_zone_fight_state(&world.safe_zones, &mut r);
-                r.stat_dirty = false;
-                record.role = Some(r);
+            if let Some(role) = record.role.as_ref() {
+                if role.character_id == target_id {
+                    session.selected = Some(target_id);
+                    return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+                }
+                persist(world, role);
             }
-            let role = record.role.as_ref().unwrap();
-            format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y)
+            let role = load_role(world, &row);
+            let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+            record.role = Some(role);
+            session.selected = Some(target_id);
+            reply
+        }
+        "listchars" => {
+            if session.account.is_none() {
+                return "fail login first\n".to_string();
+            }
+            let Some(account_id) = session.account_id else {
+                return "fail login first\n".to_string();
+            };
+            match world.store.list_characters(account_id) {
+                Ok(chars) => {
+                    let mut out = String::new();
+                    for c in &chars {
+                        out.push_str(&format!(
+                            "char {} {} {} {} {} {}\n",
+                            c.id, c.name, c.level, c.world, c.x, c.y
+                        ));
+                    }
+                    out.push_str(&format!("ok listchars {}\n", chars.len()));
+                    out
+                }
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
+        "createchar" => {
+            if session.account.is_none() {
+                return "fail login first\n".to_string();
+            }
+            let Some(account_id) = session.account_id else {
+                return "fail login first\n".to_string();
+            };
+            let Some(char_name) = parts.next() else {
+                return "fail createchar\n".to_string();
+            };
+            let stats = CharacterStats::new_wood(&world.player_tables);
+            let snap = PersistedCharacter {
+                id: 0,
+                account_id,
+                name: char_name.to_string(),
+                series: stats.series as i32,
+                level: stats.level,
+                exp: stats.exp,
+                life: stats.life,
+                life_max: stats.life_max,
+                mana: stats.mana,
+                mana_max: stats.mana_max,
+                stamina: stats.stamina,
+                stamina_max: stats.stamina_max,
+                strength: stats.strength,
+                dexterity: stats.dexterity,
+                vitality: stats.vitality,
+                energy: stats.energy,
+                attr_points: stats.attr_points,
+                skill_points: stats.skill_points,
+                cash: stats.cash,
+                world: world.spawn_world,
+                x: world.spawn_x,
+                y: world.spawn_y,
+                created_at: 0,
+                updated_at: 0,
+            };
+            match world.store.create_character(account_id, &snap) {
+                Ok(id) => format!(
+                    "char {id} {char_name} {} {} {} {}\nok createchar {id}\n",
+                    snap.level, snap.world, snap.x, snap.y
+                ),
+                Err(crate::store::StoreError::NameTaken) => "fail name_taken\n".to_string(),
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
+        "selectchar" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(account_id) = session.account_id else {
+                return "fail login first\n".to_string();
+            };
+            let Some(arg) = parts.next() else {
+                return "fail selectchar <id-or-name>\n".to_string();
+            };
+            let chars = match world.store.list_characters(account_id) {
+                Ok(chars) => chars,
+                Err(e) => return format!("fail {e}\n"),
+            };
+            let target_id = if let Ok(id) = arg.parse::<i64>() {
+                chars.iter().find(|c| c.id == id).map(|c| c.id)
+            } else {
+                chars.iter().find(|c| c.name == arg).map(|c| c.id)
+            };
+            let Some(target_id) = target_id else {
+                return "fail no_character\n".to_string();
+            };
+            let row = match world.store.load_character(target_id) {
+                Ok(Some(row)) if row.account_id == account_id => row,
+                Ok(_) => return "fail no_character\n".to_string(),
+                Err(e) => return format!("fail {e}\n"),
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(record) = accounts.get_mut(&name) else {
+                return "fail login first\n".to_string();
+            };
+            if let Some(role) = record.role.as_ref() {
+                if role.character_id == target_id {
+                    session.selected = Some(target_id);
+                    return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+                }
+                persist(world, role);
+            }
+            let role = load_role(world, &row);
+            let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+            record.role = Some(role);
+            session.selected = Some(target_id);
+            reply
+        }
+        "logout" => {
+            if session.account.is_none() {
+                return "fail login first\n".to_string();
+            }
+            save_and_clear_online(world, session);
+            session.selected = None;
+            "ok logout\n".to_string()
         }
         // move <x> <y> [stand|walk|run]
         "move" => {
             let (Some(name), Some(x), Some(y)) = (
-                account.clone(),
+                session.account.clone(),
                 parts.next().and_then(|v| v.parse::<i32>().ok()),
                 parts.next().and_then(|v| v.parse::<i32>().ok()),
             ) else {
                 return "fail move <x> <y> [stand|walk|run]\n".to_string();
             };
-            let req_state = parts.next().map(MoveState::parse).unwrap_or(MoveState::Stand);
-            let (prev_fight, trap_vpath): (i32, Option<String>) = {
+            let req_state = parts
+                .next()
+                .map(MoveState::parse)
+                .unwrap_or(MoveState::Stand);
+            let (prev_fight, trap_vpath, pre_trap_tuple): (
+                i32,
+                Option<String>,
+                (i32, i32, i32, i32, i32, i32),
+            ) = {
                 let mut accounts = world.accounts.lock().expect("accounts");
                 let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                     return "fail enter first\n".to_string();
                 };
                 let prev_fight = role.stats.fight_state;
-                role.stats.move_state =
-                    if req_state == MoveState::Run && role.stats.fight_state != 0 && role.stats.stamina <= 0 {
-                        MoveState::Walk
-                    } else {
-                        req_state
-                    };
+                role.stats.move_state = if req_state == MoveState::Run
+                    && role.stats.fight_state != 0
+                    && role.stats.stamina <= 0
+                {
+                    MoveState::Walk
+                } else {
+                    req_state
+                };
                 // A region with no file is empty: treat it as blocked. Inside
                 // a loaded region only the cell's obstacle kind matters.
                 let ((rx, ry), cell) = jx_data::locate(x, y);
@@ -678,7 +1022,11 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 for i in 0..=steps {
                     let sx = old_x + (x - old_x) * i / steps;
                     let sy = old_y + (y - old_y) * i / steps;
-                    if let Some(&tid) = world.traps.get(&(role.world, sx.div_euclid(32), sy.div_euclid(32))) {
+                    if let Some(&tid) =
+                        world
+                            .traps
+                            .get(&(role.world, sx.div_euclid(32), sy.div_euclid(32)))
+                    {
                         if has_safe_zone && world.toggle_gate_tids.contains(&tid) {
                             continue;
                         }
@@ -697,7 +1045,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                     role.last_trap_id = 0;
                     None
                 };
-                (prev_fight, vpath)
+                (prev_fight, vpath, role_tuple(role))
             };
 
             let trap_result = trap_vpath
@@ -709,6 +1057,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 return "fail enter first\n".to_string();
             };
             let mut out = String::new();
+            let mut trap_warped = false;
             if let Some((outcome, snap)) = trap_result {
                 let keep_move = role.stats.move_state;
                 role.world = snap.world;
@@ -716,6 +1065,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 role.y = snap.y;
                 role.stats = snap.stats;
                 role.stats.move_state = keep_move;
+                trap_warped = outcome.warped.is_some();
                 if outcome.warped.is_some() {
                     role.last_trap_id = 0;
                 }
@@ -727,6 +1077,9 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 }
             }
             let _ = sync_zone_fight_state(&world.safe_zones, role);
+            if trap_warped || role_tuple(role) != pre_trap_tuple {
+                persist(world, role);
+            }
             if role.stats.fight_state != prev_fight {
                 if role.stats.fight_state != 0 {
                     out.push_str("msg Bạn đã rời khu an toàn trong thành (Chiến đấu — chạy sẽ tiêu hao thể lực).\n");
@@ -743,7 +1096,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             out
         }
         "stats" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let mut accounts = world.accounts.lock().expect("accounts");
@@ -754,34 +1107,43 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             format!("{}ok stats\n", role.stats.stat_line(&world.player_tables))
         }
         "skills" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let accounts = world.accounts.lock().expect("accounts");
             let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
                 return "fail enter first\n".to_string();
             };
-            format!("{}ok skills\n", role.stats.skill_lines(&world.player_tables))
+            format!(
+                "{}ok skills\n",
+                role.stats.skill_lines(&world.player_tables)
+            )
         }
         "addstat" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(kind) = parts.next().and_then(StatKind::parse) else {
                 return "fail addstat <str|dex|vit|eng> [amount]\n".to_string();
             };
-            let amount = parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1);
+            let amount = parts
+                .next()
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(1);
             let mut accounts = world.accounts.lock().expect("accounts");
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
             match role.stats.add_stat(kind, amount, &world.player_tables) {
-                Ok(()) => format!("{}ok addstat\n", role.stats.stat_line(&world.player_tables)),
+                Ok(()) => {
+                    persist(world, role);
+                    format!("{}ok addstat\n", role.stats.stat_line(&world.player_tables))
+                }
                 Err(reason) => format!("fail {reason}\n"),
             }
         }
         "addskill" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(skill_id) = parts.next().and_then(|v| v.parse::<u16>().ok()) else {
@@ -792,31 +1154,41 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 return "fail enter first\n".to_string();
             };
             match role.stats.add_skill(skill_id, &world.player_tables) {
-                Ok(_) => format!(
-                    "{}{}ok addskill {skill_id}\n",
-                    role.stats.stat_line(&world.player_tables),
-                    role.stats.skill_lines(&world.player_tables)
-                ),
+                Ok(_) => {
+                    persist(world, role);
+                    format!(
+                        "{}{}ok addskill {skill_id}\n",
+                        role.stats.stat_line(&world.player_tables),
+                        role.stats.skill_lines(&world.player_tables)
+                    )
+                }
                 Err(reason) => format!("fail {reason}\n"),
             }
         }
         "addexp" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
-            let amount = parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(100);
+            let amount = parts
+                .next()
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(100);
             let mut accounts = world.accounts.lock().expect("accounts");
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
             role.stats.cash = role.stats.cash.saturating_add(50);
             let levels = role.stats.add_exp(amount, &world.player_tables);
-            format!("{}ok addexp {levels}\n", role.stats.stat_line(&world.player_tables))
+            persist(world, role);
+            format!(
+                "{}ok addexp {levels}\n",
+                role.stats.stat_line(&world.player_tables)
+            )
         }
         // jump <tx> <ty>
         "jump" => {
             let (Some(name), Some(tx), Some(ty)) = (
-                account.clone(),
+                session.account.clone(),
                 parts.next().and_then(|v| v.parse::<i32>().ok()),
                 parts.next().and_then(|v| v.parse::<i32>().ok()),
             ) else {
@@ -850,6 +1222,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             }
             role.x = lx;
             role.y = ly;
+            persist(world, role);
             let mut out = String::new();
             if let Some(zone_msg) = sync_zone_fight_state(&world.safe_zones, role) {
                 out.push_str(&format!("msg {zone_msg}\n"));
@@ -862,19 +1235,22 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
         }
         // talk <npc_id>
         "talk" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(npc_id) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
                 return "fail talk <npc_id>\n".to_string();
             };
-            let script = {
+            let (script, pre_talk_tuple) = {
                 let accounts = world.accounts.lock().expect("accounts");
                 let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
                     return "fail enter first\n".to_string();
                 };
                 let npcs = world.npcs.lock().expect("npcs");
-                let Some(npc) = npcs.iter().find(|n| n.id == npc_id && n.world == role.world) else {
+                let Some(npc) = npcs
+                    .iter()
+                    .find(|n| n.id == npc_id && n.world == role.world)
+                else {
                     return "fail no_npc\n".to_string();
                 };
                 if npc.kind != 3 {
@@ -886,7 +1262,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 if scene_dist(npc.x, npc.y, role.x, role.y) > 400.0 {
                     return "fail too_far\n".to_string();
                 }
-                npc.script.clone()
+                (npc.script.clone(), role_tuple(role))
             };
             let (outcome, snap) = match run_role_script(world, &name, &script, "main") {
                 Ok(r) => r,
@@ -901,6 +1277,9 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
+            if outcome.warped.is_some() || role_tuple(role) != pre_talk_tuple {
+                persist(world, role);
+            }
             let mut out = String::new();
             emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
             out.push_str("ok talk\n");
@@ -908,7 +1287,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
         }
         // choose <idx>
         "choose" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(idx) = parts.next().and_then(|v| v.parse::<usize>().ok()) else {
@@ -967,6 +1346,13 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             let Some((script, cb)) = action else {
                 return "dlg_close\nok choose\n".to_string();
             };
+            let pre_choose_tuple = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
+                    return "fail enter first\n".to_string();
+                };
+                role_tuple(role)
+            };
             let (outcome, snap) = match run_role_script(world, &name, &script, &cb) {
                 Ok(r) => r,
                 Err(e) => return format!("fail lua {}\n", clean_line(&e)),
@@ -980,6 +1366,9 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
+            if outcome.warped.is_some() || role_tuple(role) != pre_choose_tuple {
+                persist(world, role);
+            }
             let mut out = String::new();
             emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
             out.push_str("ok choose\n");
@@ -987,20 +1376,27 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
         }
         // attack <npc_id> [skill_id]
         "attack" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(npc_id) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
                 return "fail attack <npc_id> [skill_id]\n".to_string();
             };
-            let skill_id = parts.next().and_then(|v| v.parse::<u16>().ok()).unwrap_or(53);
+            let skill_id = parts
+                .next()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(53);
             if skill_id == 210 {
                 return "fail not_attack_skill\n".to_string();
             }
             let now = world.frames.load(Ordering::Relaxed);
 
             enum CombatStep {
-                Hit { dmg: i32, hp: i32, hp_max: i32 },
+                Hit {
+                    dmg: i32,
+                    hp: i32,
+                    hp_max: i32,
+                },
                 Kill {
                     dmg: i32,
                     hp_max: i32,
@@ -1039,17 +1435,28 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                     }
                     lv
                 };
-                let mana_cost = if CharacterStats::is_basic_attack(skill_id) { 0 } else { 4 };
+                let mana_cost = if CharacterStats::is_basic_attack(skill_id) {
+                    0
+                } else {
+                    4
+                };
                 if role.stats.mana < mana_cost {
                     return "fail no_mana\n".to_string();
                 }
                 let max_range = world.player_tables.skill_range(skill_id) as f64 + 64.0;
                 let player_ar = role.stats.attack_rating();
                 let seed = now ^ ((npc_id as u64) << 12) ^ (role.x as u64);
-                let base_dmg = damage_roll(role.stats.damage_min(), role.stats.damage_max(), seed ^ 0xA55A);
+                let base_dmg = damage_roll(
+                    role.stats.damage_min(),
+                    role.stats.damage_max(),
+                    seed ^ 0xA55A,
+                );
 
                 let mut npcs = world.npcs.lock().expect("npcs");
-                let Some(npc) = npcs.iter_mut().find(|n| n.id == npc_id && n.world == role.world) else {
+                let Some(npc) = npcs
+                    .iter_mut()
+                    .find(|n| n.id == npc_id && n.world == role.world)
+                else {
                     return "fail no_npc\n".to_string();
                 };
                 if npc.kind != 0 {
@@ -1120,19 +1527,44 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
 
             let mut death_msgs = Vec::new();
             let mut death_skills_changed = false;
-            if let CombatStep::Kill { ref script, prev_temps, .. } = step {
+            if let CombatStep::Kill {
+                ref script,
+                prev_temps,
+                ..
+            } = step
+            {
                 if !script.is_empty() {
+                    let pre_death_tuple = {
+                        let accounts = world.accounts.lock().expect("accounts");
+                        accounts
+                            .get(&name)
+                            .and_then(|a| a.role.as_ref())
+                            .map(role_tuple)
+                    };
                     if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath") {
                         death_msgs = outcome.messages;
                         death_skills_changed = outcome.skills_changed;
                         let mut accounts = world.accounts.lock().expect("accounts");
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
-                            for (idx, (tid, label)) in [(28, "Mộc Cọc"), (29, "Bao Cát"), (30, "Mộc Nhân")].iter().enumerate() {
+                            if outcome.warped.is_some()
+                                || pre_death_tuple.is_some_and(|pre| role_tuple(role) != pre)
+                            {
+                                persist(world, role);
+                            }
+                            for (idx, (tid, label)) in
+                                [(28, "Mộc Cọc"), (29, "Bao Cát"), (30, "Mộc Nhân")]
+                                    .iter()
+                                    .enumerate()
+                            {
                                 let cur = role.stats.task_temps.get(tid).copied().unwrap_or(0);
                                 if cur > prev_temps[idx] {
                                     if cur >= 50 {
-                                        let suffix = if *tid == 30 { " để học Khinh Công!" } else { "." };
+                                        let suffix = if *tid == 30 {
+                                            " để học Khinh Công!"
+                                        } else {
+                                            "."
+                                        };
                                         death_msgs.push(format!("Đã hoàn thành 50/50 {label}! Hãy quay lại gặp Võ Sư{suffix}"));
                                     } else {
                                         death_msgs.push(format!("Luyện công {label}: {cur}/50"));
@@ -1190,12 +1622,18 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                     let (gained, levels) =
                         role.stats
                             .add_combat_exp(exp, npc_level as i32, &world.player_tables);
+                    persist(world, role);
                     out.push_str(&format!("kill {npc_id} {gained} {levels}\n"));
                     if gained > 0 {
-                        out.push_str(&format!("msg Đánh bại {npc_name}, nhận được {gained} điểm kinh nghiệm!\n"));
+                        out.push_str(&format!(
+                            "msg Đánh bại {npc_name}, nhận được {gained} điểm kinh nghiệm!\n"
+                        ));
                     }
                     if levels > 0 {
-                        out.push_str(&format!("msg Chúc mừng bạn đã lên cấp {}!\n", role.stats.level));
+                        out.push_str(&format!(
+                            "msg Chúc mừng bạn đã lên cấp {}!\n",
+                            role.stats.level
+                        ));
                     }
                     if has_drops {
                         let seed = now ^ ((npc_id as u64) << 16) ^ (npc_x as u64);
@@ -1211,7 +1649,11 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                         }];
                         let mut drop_notice = format!("Rơi {money_amt} lượng bạc");
                         let item_uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
-                        if let Some(item) = world.item_catalog.roll_equip_drop(npc_level, item_uid, seed ^ 0x9933) {
+                        if let Some(item) =
+                            world
+                                .item_catalog
+                                .roll_equip_drop(npc_level, item_uid, seed ^ 0x9933)
+                        {
                             let ((rx, ry), cell) = jx_data::locate(npc_x + 28, npc_y + 20);
                             let offset_ok = world
                                 .obstacles
@@ -1236,7 +1678,9 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                             let mut ground = world.ground_items.lock().expect("ground_items");
                             ground.extend(drops_to_spawn);
                         }
-                        out.push_str(&format!("msg {drop_notice} — bấm chuột vào vật phẩm để nhặt!\n"));
+                        out.push_str(&format!(
+                            "msg {drop_notice} — bấm chuột vào vật phẩm để nhặt!\n"
+                        ));
                     }
                 }
             }
@@ -1254,7 +1698,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
         }
         // npcs <x> <y> <rx> [ry]: NPCs in the player's world near (x, y).
         "npcs" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let v: Vec<i32> = parts.filter_map(|p| p.parse().ok()).collect();
@@ -1311,7 +1755,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             out
         }
         "inv" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let accounts = world.accounts.lock().expect("accounts");
@@ -1321,7 +1765,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             format!("{}ok inv\n", role.stats.inv_lines())
         }
         "pickup" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(drop_id) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
@@ -1332,13 +1776,18 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                 return "fail enter first\n".to_string();
             };
             let mut ground = world.ground_items.lock().expect("ground_items");
-            let Some(pos) = ground.iter().position(|g| g.id == drop_id && g.world == role.world) else {
+            let Some(pos) = ground
+                .iter()
+                .position(|g| g.id == drop_id && g.world == role.world)
+            else {
                 return "fail no_drop\n".to_string();
             };
             if scene_dist(ground[pos].x, ground[pos].y, role.x, role.y) > 170.0 {
                 return "fail too_far\n".to_string();
             }
-            if matches!(ground[pos].kind, GroundKind::Item(_)) && role.stats.bag.len() >= BAG_CAPACITY {
+            if matches!(ground[pos].kind, GroundKind::Item(_))
+                && role.stats.bag.len() >= BAG_CAPACITY
+            {
                 return "fail bag_full\n".to_string();
             }
             let picked = ground.remove(pos);
@@ -1346,6 +1795,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             match picked.kind {
                 GroundKind::Money(amt) => {
                     role.stats.cash = role.stats.cash.saturating_add(amt);
+                    persist(world, role);
                     out.push_str(&format!("msg Nhặt được {amt} lượng bạc!\n"));
                     out.push_str(&role.stats.stat_line(&world.player_tables));
                     role.stat_dirty = false;
@@ -1360,7 +1810,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             out
         }
         "equip" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
@@ -1383,7 +1833,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             }
         }
         "unequip" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(slot) = parts.next().and_then(|v| v.parse::<usize>().ok()) else {
@@ -1406,7 +1856,7 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
             }
         }
         "dropitem" => {
-            let Some(name) = account.clone() else {
+            let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
             let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
@@ -1433,9 +1883,18 @@ fn command(line: &str, account: &mut Option<String>, world: &World) -> String {
                     kind: GroundKind::Item(item),
                 });
             }
-            format!("msg Đã vứt bỏ [{iname}]!\n{}ok dropitem {uid}\n", role.stats.inv_lines())
+            format!(
+                "msg Đã vứt bỏ [{iname}]!\n{}ok dropitem {uid}\n",
+                role.stats.inv_lines()
+            )
         }
-        "quit" => "bye\n".to_string(),
+        "quit" => {
+            save_and_clear_online(world, session);
+            session.account = None;
+            session.account_id = None;
+            session.selected = None;
+            "bye\n".to_string()
+        }
         _ => "fail unknown\n".to_string(),
     }
 }
@@ -1448,14 +1907,23 @@ mod tests {
     #[test]
     fn baling_safe_zone_is_watertight_at_all_gates() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
-        let Ok(root) = DataRoot::open(path) else { return };
+        let Ok(root) = DataRoot::open(path) else {
+            return;
+        };
         let slots = crate::world::load_worlds(&root);
-        let Some(slot) = slots.iter().find(|s| s.id == 53) else { return };
-        let Some(map) = crate::region::load_map(&root, slot) else { return };
+        let Some(slot) = slots.iter().find(|s| s.id == 53) else {
+            return;
+        };
+        let Some(map) = crate::region::load_map(&root, slot) else {
+            return;
+        };
         let (reg, cell) = jx_data::locate(52100, 97700);
         assert_eq!(reg, (101, 95));
         let g = map.obstacles.get(&reg).expect("region (101, 95) obstacles");
-        assert!(!jx_data::is_blocked(g, cell), "(52100, 97700) must be walkable");
+        assert!(
+            !jx_data::is_blocked(g, cell),
+            "(52100, 97700) must be walkable"
+        );
 
         let scripts = index_trap_scripts(&root);
         let (safe_zones, _) = build_safe_zones(&root, &[map], &scripts);
@@ -1495,13 +1963,272 @@ mod tests {
         let toggle = HashSet::new();
 
         // Jump east across gx=5 from gx=3 -> lands past gx=5 at gx=7..8, stopped before wall gx=9
-        let land = compute_jump_pos(&obs, &traps, &toggle, 53, 3 * 32 + 16, 5 * 32 + 16, 12 * 32, 5 * 32 + 16)
-            .expect("should jump across OBSTACLE_JUMP_FLY fence");
+        let land = compute_jump_pos(
+            &obs,
+            &traps,
+            &toggle,
+            53,
+            3 * 32 + 16,
+            5 * 32 + 16,
+            12 * 32,
+            5 * 32 + 16,
+        )
+        .expect("should jump across OBSTACLE_JUMP_FLY fence");
         let lx_cell = land.0.div_euclid(32);
-        assert!(lx_cell > 5 && lx_cell < 9, "landed at cell {lx_cell}, pos {land:?}");
+        assert!(
+            lx_cell > 5 && lx_cell < 9,
+            "landed at cell {lx_cell}, pos {land:?}"
+        );
 
         // Right next to solid wall at gx=8 aiming into gx=9 -> rejected
-        let blocked = compute_jump_pos(&obs, &traps, &toggle, 53, 8 * 32 + 24, 5 * 32 + 16, 10 * 32, 5 * 32 + 16);
-        assert!(blocked.is_none(), "expected blocked against normal wall, got {blocked:?}");
+        let blocked = compute_jump_pos(
+            &obs,
+            &traps,
+            &toggle,
+            53,
+            8 * 32 + 24,
+            5 * 32 + 16,
+            10 * 32,
+            5 * 32 + 16,
+        );
+        assert!(
+            blocked.is_none(),
+            "expected blocked against normal wall, got {blocked:?}"
+        );
+    }
+
+    fn test_world() -> Option<World> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        let root = DataRoot::open(path).ok()?;
+        let player_tables = PlayerTables::load(&root);
+        let item_catalog = ItemCatalog::load(&root);
+        let mut obstacles = HashMap::new();
+        for &(x, y) in &[(50432, 100864), (50464, 100864)] {
+            let ((rx, ry), _) = jx_data::locate(x, y);
+            obstacles
+                .entry((53, rx, ry))
+                .or_insert_with(|| Box::new([0u8; 16 * 32]));
+        }
+        Some(World {
+            accounts: Mutex::new(HashMap::new()),
+            store: Arc::new(crate::store::InMemoryStore::new()),
+            spawn_world: 53,
+            spawn_x: 50432,
+            spawn_y: 100864,
+            frames: AtomicU64::new(0),
+            root: Mutex::new(root),
+            player_tables,
+            loaded_worlds: HashMap::from([(53, (50432, 100864))]),
+            obstacles,
+            traps: HashMap::new(),
+            trap_scripts: HashMap::new(),
+            safe_zones: HashMap::new(),
+            toggle_gate_tids: HashSet::new(),
+            npcs: Mutex::new(Vec::new()),
+            item_catalog,
+            ground_items: Mutex::new(Vec::new()),
+            next_uid: AtomicU32::new(1),
+        })
+    }
+
+    #[test]
+    fn register_login_createchar_selectchar_persists_exp_cash_and_position() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register a p", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(
+            command("login a wrong", &mut session, &world),
+            "fail password\n"
+        );
+        assert_eq!(command("login a p", &mut session, &world), "ok\n");
+        assert_eq!(
+            command("createchar A", &mut session, &world),
+            "char 1 A 1 53 50432 100864\nok createchar 1\n"
+        );
+        assert_eq!(
+            command("createchar B", &mut session, &world),
+            "char 2 B 1 53 50432 100864\nok createchar 2\n"
+        );
+        assert_eq!(
+            command("listchars", &mut session, &world),
+            "char 1 A 1 53 50432 100864\nchar 2 B 1 53 50432 100864\nok listchars 2\n"
+        );
+        assert_eq!(
+            command("selectchar A", &mut session, &world),
+            "ok A 53 50432 100864\n"
+        );
+        let addexp_out = command("addexp", &mut session, &world);
+        assert!(addexp_out.ends_with("ok addexp 1\n"), "{addexp_out}");
+        let move_out = command("move 50464 100864", &mut session, &world);
+        assert!(move_out.ends_with("ok move 50464 100864\n"), "{move_out}");
+        let (cash, level, exp) = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("a")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            (role.stats.cash, role.stats.level, role.stats.exp)
+        };
+        assert_eq!(cash, 50);
+        assert_eq!(command("quit", &mut session, &world), "bye\n");
+        assert!(session.account.is_none());
+
+        let mut session2 = Session::default();
+        assert_eq!(command("login a p", &mut session2, &world), "ok\n");
+        assert_eq!(
+            command("listchars", &mut session2, &world),
+            "char 1 A 2 53 50464 100864\nchar 2 B 1 53 50432 100864\nok listchars 2\n"
+        );
+        assert_eq!(
+            command("selectchar A", &mut session2, &world),
+            "ok A 53 50464 100864\n"
+        );
+        let accounts = world.accounts.lock().expect("accounts");
+        let role = accounts
+            .get("a")
+            .and_then(|a| a.role.as_ref())
+            .expect("online role");
+        assert_eq!(
+            (role.stats.cash, role.stats.level, role.stats.exp),
+            (cash, level, exp)
+        );
+        assert_eq!((role.world, role.x, role.y), (53, 50464, 100864));
+    }
+
+    #[test]
+    fn legacy_enter_single_character_and_selectchar_first() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register solo pw", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login solo pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Solo", &mut session, &world).ends_with("ok createchar 1\n"));
+
+        let mut fresh = Session::default();
+        assert_eq!(command("login solo pw", &mut fresh, &world), "ok\n");
+        assert_eq!(
+            command("enter Solo", &mut fresh, &world),
+            "ok Solo 53 50432 100864\n"
+        );
+
+        let mut duo = Session::default();
+        assert_eq!(
+            command("register duo pw", &mut duo, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login duo pw", &mut duo, &world), "ok\n");
+        assert!(command("createchar One", &mut duo, &world).ends_with("ok createchar 2\n"));
+        assert!(command("createchar Two", &mut duo, &world).ends_with("ok createchar 3\n"));
+
+        let mut fresh_duo = Session::default();
+        assert_eq!(command("login duo pw", &mut fresh_duo, &world), "ok\n");
+        assert_eq!(
+            command("enter Nope", &mut fresh_duo, &world),
+            "fail selectchar_first\n"
+        );
+    }
+
+    #[test]
+    fn other_account_character_is_not_selectable_and_names_are_global() {
+        let Some(world) = test_world() else { return };
+        let mut first = Session::default();
+        assert_eq!(
+            command("register a1 pw", &mut first, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login a1 pw", &mut first, &world), "ok\n");
+        assert!(command("createchar Shared", &mut first, &world).ends_with("ok createchar 1\n"));
+
+        let mut second = Session::default();
+        assert_eq!(
+            command("register a2 pw", &mut second, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login a2 pw", &mut second, &world), "ok\n");
+        assert_eq!(
+            command("selectchar 1", &mut second, &world),
+            "fail no_character\n"
+        );
+        assert_eq!(
+            command("createchar Shared", &mut second, &world),
+            "fail name_taken\n"
+        );
+        assert_eq!(
+            command("register a1 pw", &mut second, &world),
+            "fail exists\n"
+        );
+    }
+
+    #[test]
+    fn addstat_persists_immediately_without_quit() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register sta pw", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login sta pw", &mut session, &world), "ok\n");
+        assert!(command("createchar StatChar", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert_eq!(
+            command("selectchar StatChar", &mut session, &world),
+            "ok StatChar 53 50432 100864\n"
+        );
+        // Level up first so attr_points are available (new_wood starts with 0).
+        let addexp_out = command("addexp", &mut session, &world);
+        assert!(addexp_out.ends_with("ok addexp 1\n"), "{addexp_out}");
+        let out = command("addstat str 2", &mut session, &world);
+        assert!(out.ends_with("ok addstat\n"), "{out}");
+        let row = world
+            .store
+            .load_character(1)
+            .expect("load")
+            .expect("load exists");
+        assert_eq!(row.strength, 22);
+        assert_eq!(row.attr_points, 3);
+    }
+
+    #[test]
+    fn jump_persists_mana_and_position_immediately() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register jmp pw", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login jmp pw", &mut session, &world), "ok\n");
+        assert!(command("createchar JumpChar", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert_eq!(
+            command("selectchar JumpChar", &mut session, &world),
+            "ok JumpChar 53 50432 100864\n"
+        );
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("jmp")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats
+                .skills
+                .push(crate::player::PlayerSkill { id: 210, level: 1 });
+        }
+        let out = command("jump 50632 100864", &mut session, &world);
+        let last = out.rsplit('\n').nth(1).expect("last line");
+        let mut parts = last.split_whitespace();
+        assert_eq!(parts.next(), Some("ok"));
+        assert_eq!(parts.next(), Some("jump"));
+        let lx: i32 = parts.next().expect("lx").parse().expect("lx parse");
+        let ly: i32 = parts.next().expect("ly").parse().expect("ly parse");
+        let row = world
+            .store
+            .load_character(1)
+            .expect("load")
+            .expect("load exists");
+        assert_eq!((row.x, row.y), (lx, ly));
+        assert_eq!(row.mana, 37);
     }
 }
