@@ -20,7 +20,7 @@ A Rust reimplementation of **JX Online (Sword Heroes Fate / Võ Lâm Truyền K�
 - Rust toolchain (edition 2021)
 - Extracted game data under `data/server` and `data/client`
 - **Runtime shared libraries (Linux, loaded via `dlopen` — no dev headers / `pkg-config` needed):**
-  - `gameserver`: `liblua5.4.so.0`
+  - `gameserver`: `liblua5.4.so.0` (Linux) / `liblua.5.4.dylib` (macOS, Homebrew `lua@5.4`); override with env `JX_LUA_LIB`
   - `client`: `libwayland-client` and `libpulse-simple.so.0` (falls back to `libasound.so.2`)
 
 > Note: The root `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 2` so Bevy dependencies run at playable speeds during development while keeping workspace crates debuggable.

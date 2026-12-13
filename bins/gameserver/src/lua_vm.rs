@@ -1,7 +1,9 @@
-//! Embedded Lua 5.4 runtime (loaded at runtime from `liblua5.4.so.0` via `libloading`)
+//! Embedded Lua 5.4 runtime (loaded at runtime via `libloading` from a `.so`
+//! on Linux or a `.dylib` on macOS; override with env `JX_LUA_LIB`)
 //! for executing `data/server/script/` NPC level formulas and NPC dialog/faction scripts.
 
 use std::collections::{HashMap, HashSet};
+use std::env;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -90,28 +92,90 @@ unsafe impl Sync for LuaLib {}
 
 static LUA_LIB: OnceLock<Result<LuaLib, String>> = OnceLock::new();
 
+fn lua_candidates(env_override: Option<&str>) -> Vec<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(trimmed) = env_override.map(str::trim).filter(|v| !v.is_empty()) {
+        candidates.push(trimmed.to_string());
+    }
+    candidates.extend(
+        [
+            "liblua5.4.so.0",
+            "liblua5.4.so",
+            "liblua.so.5.4",
+            "liblua.5.4.dylib",
+            "liblua5.4.dylib",
+            "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib",
+            "/usr/local/opt/lua@5.4/lib/liblua.5.4.dylib",
+            "/opt/homebrew/opt/lua/lib/liblua.5.4.dylib",
+            "/usr/local/opt/lua/lib/liblua.5.4.dylib",
+            "/opt/homebrew/lib/liblua.5.4.dylib",
+            "/usr/local/lib/liblua.5.4.dylib",
+        ]
+        .into_iter()
+        .map(|s| s.to_string()),
+    );
+    candidates
+}
+
+fn active_candidates(env_override: Option<&str>) -> Vec<String> {
+    if let Some(trimmed) = env_override.map(str::trim).filter(|v| !v.is_empty()) {
+        return vec![trimmed.to_string()];
+    }
+    lua_candidates(None)
+}
+
+fn lua_env_override() -> Result<Option<String>, String> {
+    match env::var_os("JX_LUA_LIB") {
+        None => Ok(None),
+        Some(value) => {
+            let value = value
+                .into_string()
+                .map_err(|_| "JX_LUA_LIB is not valid UTF-8".to_string())?;
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+    }
+}
+
 fn lua_lib() -> Result<&'static LuaLib, String> {
     LUA_LIB
         .get_or_init(|| unsafe {
-            let candidates = ["liblua5.4.so.0", "liblua5.4.so", "liblua.so.5.4"];
+            let env_override = lua_env_override()?;
+            let candidates = active_candidates(env_override.as_deref());
             let mut opened = None;
-            let mut last_err = String::new();
-            for name in candidates {
+            let mut opened_name = String::new();
+            let mut errors = Vec::new();
+            for name in &candidates {
                 match Library::new(name) {
                     Ok(lib) => {
                         opened = Some(lib);
+                        opened_name = name.clone();
                         break;
                     }
-                    Err(e) => last_err = format!("{name}: {e}"),
+                    Err(e) => {
+                        if let Some(path) = &env_override {
+                            return Err(format!("cannot load JX_LUA_LIB {path}: {e}"));
+                        }
+                        errors.push(format!("{name}: {e}"));
+                    }
                 }
             }
-            let lib = opened.ok_or_else(|| format!("cannot load Lua 5.4 shared library ({last_err})"))?;
+            let lib = opened.ok_or_else(|| {
+                format!(
+                    "cannot load Lua 5.4 shared library ({})",
+                    errors.join("; ")
+                )
+            })?;
             let lib_ref: &'static Library = Box::leak(Box::new(lib));
             macro_rules! sym {
                 ($name:literal) => {{
                     let s: Symbol<_> = lib_ref
                         .get($name)
-                        .map_err(|e| format!("missing symbol {}: {e}", std::str::from_utf8($name).unwrap_or("?")))?;
+                        .map_err(|e| format!("missing symbol {} in {opened_name}: {e}", std::str::from_utf8($name).unwrap_or("?")))?;
                     *s
                 }};
             }
@@ -1075,5 +1139,45 @@ mod tests {
         assert!(fin.messages.iter().any(|m| m == "Chúc mừng ngươi đã học thành Khinh Công!"));
         assert_eq!(pv.stats.have_magic(210), 1);
         assert_eq!(pv.stats.tasks.get(&33).copied().unwrap_or(0), 10);
+    }
+
+    #[test]
+    fn lua_candidates_env_first() {
+        let candidates = lua_candidates(Some("  /custom/liblua.so  "));
+        assert_eq!(candidates.first().map(String::as_str), Some("/custom/liblua.so"));
+    }
+
+    #[test]
+    fn lua_candidates_blank_env_ignored() {
+        for env_override in [None, Some(""), Some("   ")] {
+            let candidates = lua_candidates(env_override);
+            assert_eq!(candidates.first().map(String::as_str), Some("liblua5.4.so.0"));
+        }
+    }
+
+    #[test]
+    fn lua_candidates_include_linux_and_homebrew_dylib() {
+        let candidates = lua_candidates(None);
+        assert!(candidates.iter().any(|c| c == "liblua5.4.so.0"));
+        assert!(candidates
+            .iter()
+            .any(|c| c == "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib"));
+    }
+
+    #[test]
+    fn active_candidates_valid_env_only() {
+        let candidates = active_candidates(Some("  /custom/liblua.so  "));
+        assert_eq!(candidates, vec!["/custom/liblua.so".to_string()]);
+    }
+
+    #[test]
+    fn active_candidates_blank_env_uses_defaults() {
+        for env_override in [None, Some(""), Some("   ")] {
+            let candidates = active_candidates(env_override);
+            assert!(candidates.iter().any(|c| c == "liblua5.4.so.0"));
+            assert!(candidates
+                .iter()
+                .any(|c| c == "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib"));
+        }
     }
 }
