@@ -1,0 +1,333 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct ServerGuard {
+    child: Child,
+}
+
+impl Drop for ServerGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct TempDb {
+    path: PathBuf,
+}
+
+impl TempDb {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        remove_db_files(&self.path);
+    }
+}
+
+struct Client {
+    reader: BufReader<TcpStream>,
+    writer: TcpStream,
+}
+
+impl Client {
+    fn connect(port: u16, server: &mut ServerGuard) -> Result<Self, String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(status) = server
+                .child
+                .try_wait()
+                .map_err(|e| format!("try_wait gameserver: {e}"))?
+            {
+                return Err(format!("gameserver exited early with {status}"));
+            }
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(10)))
+                        .map_err(|e| e.to_string())?;
+                    let writer = stream.try_clone().map_err(|e| e.to_string())?;
+                    return Ok(Self {
+                        reader: BufReader::new(stream),
+                        writer,
+                    });
+                }
+                Err(e) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let _ = e;
+                }
+                Err(e) => return Err(format!("cannot connect to 127.0.0.1:{port}: {e}")),
+            }
+        }
+    }
+
+    fn command(&mut self, cmd: &str) -> Result<Vec<String>, String> {
+        self.writer
+            .write_all(cmd.as_bytes())
+            .and_then(|()| self.writer.write_all(b"\n"))
+            .and_then(|()| self.writer.flush())
+            .map_err(|e| format!("send {cmd}: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut lines = Vec::new();
+        for _ in 0..100 {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let mut line = String::new();
+            let n = self
+                .reader
+                .read_line(&mut line)
+                .map_err(|e| format!("read after {cmd}: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            let line = line.trim_end_matches(['\r', '\n']).to_string();
+            let done =
+                line.starts_with("ok") || line.starts_with("fail") || line.starts_with("bye");
+            lines.push(line);
+            if done {
+                break;
+            }
+        }
+        Ok(lines)
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .expect("bind ephemeral port")
+        .local_addr()
+        .expect("local addr")
+        .port()
+}
+
+fn start_server(data_root: &Path, db_path: &Path) -> Result<(ServerGuard, u16), String> {
+    let port = free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_gameserver"))
+        .arg(data_root)
+        .arg(port.to_string())
+        .env("JX_DB_PATH", db_path)
+        .env_remove("JX_GAME_ROOT")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn gameserver: {e}"))?;
+    Ok((ServerGuard { child }, port))
+}
+
+fn remove_db_files(path: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+fn find_stat<'a>(lines: &'a [String], needle: &str) -> Option<&'a str> {
+    lines
+        .iter()
+        .map(String::as_str)
+        .find(|line| line.contains(needle))
+}
+
+fn find_deer(lines: &[String], target: (i32, i32)) -> Option<(u32, i32, i32)> {
+    let mut best: Option<(u32, i32, i32, i64)> = None;
+    for line in lines {
+        if !line.starts_with("npc ") || !line.contains("梅花鹿") {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 4 {
+            continue;
+        }
+        let Ok(id) = fields[1].parse::<u32>() else {
+            continue;
+        };
+        let Ok(x) = fields[2].parse::<i32>() else {
+            continue;
+        };
+        let Ok(y) = fields[3].parse::<i32>() else {
+            continue;
+        };
+        let dist = (i64::from(target.0 - x)).pow(2) + (i64::from(target.1 - y)).pow(2);
+        if best.is_none_or(|(_, _, _, d)| (x, y) == target || dist < d) {
+            best = Some((id, x, y, dist));
+        }
+    }
+    best.map(|(id, x, y, _)| (id, x, y))
+}
+
+fn stat_level_exp(lines: &[String]) -> Option<(i32, i32)> {
+    let stat = lines.iter().find(|l| l.starts_with("stat "))?;
+    let mut level = None;
+    let mut exp = None;
+    for tok in stat.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("level=") {
+            level = v.parse().ok();
+        } else if let Some(v) = tok.strip_prefix("exp=") {
+            exp = v.parse().ok();
+        }
+    }
+    Some((level?, exp?))
+}
+
+fn run_scenario(
+    data_root: &Path,
+    db_path: &Path,
+    account: &str,
+    char_name: &str,
+) -> Result<(), String> {
+    {
+        let (mut server, port) = start_server(data_root, db_path)?;
+        let mut client = Client::connect(port, &mut server)?;
+        let reply = client.command(&format!("register {account} pw"))?;
+        if reply != ["ok register"] {
+            return Err(format!("register: {reply:?}"));
+        }
+        let reply = client.command(&format!("login {account} wrongpw"))?;
+        if reply != ["fail password"] {
+            return Err(format!("login wrong password: {reply:?}"));
+        }
+        let reply = client.command(&format!("login {account} pw"))?;
+        if reply != ["ok"] {
+            return Err(format!("login: {reply:?}"));
+        }
+        let reply = client.command(&format!("createchar {char_name}"))?;
+        if reply.len() != 2
+            || !reply[0].starts_with("char ")
+            || !reply[0].contains(char_name)
+            || !reply[1].starts_with("ok createchar")
+        {
+            return Err(format!("createchar: {reply:?}"));
+        }
+        let reply = client.command(&format!("selectchar {char_name}"))?;
+        if reply.len() != 1 || !reply[0].starts_with(&format!("ok {char_name} 53 ")) {
+            return Err(format!("selectchar: {reply:?}"));
+        }
+        let reply = client.command("addexp 500")?;
+        match find_stat(&reply, "level=2") {
+            Some(stat) if stat.contains("exp=400") && stat.contains("cash=50") => {}
+            other => return Err(format!("addexp stat: {other:?} in {reply:?}")),
+        }
+        if !reply.last().is_some_and(|l| l.starts_with("ok addexp")) {
+            return Err(format!("addexp terminator: {reply:?}"));
+        }
+        let reply = client.command("quit")?;
+        if reply != ["bye"] {
+            return Err(format!("quit: {reply:?}"));
+        }
+        drop(client);
+        drop(server);
+    }
+    assert!(
+        db_path.is_file(),
+        "JX_DB_PATH db file not created: {}",
+        db_path.display()
+    );
+
+    {
+        let (mut server, port) = start_server(data_root, db_path)?;
+        let mut client = Client::connect(port, &mut server)?;
+        let reply = client.command(&format!("login {account} pw"))?;
+        if reply != ["ok"] {
+            return Err(format!("login after restart: {reply:?}"));
+        }
+        let reply = client.command("listchars")?;
+        let listed = reply
+            .iter()
+            .any(|l| l.starts_with("char ") && l.contains(&format!("{char_name} 2 53")));
+        if !listed || !reply.last().is_some_and(|l| l.starts_with("ok listchars")) {
+            return Err(format!("listchars after restart: {reply:?}"));
+        }
+        let reply = client.command(&format!("selectchar {char_name}"))?;
+        if reply.len() != 1 || !reply[0].starts_with(&format!("ok {char_name} 53 ")) {
+            return Err(format!("selectchar after restart: {reply:?}"));
+        }
+        let reply = client.command("stats")?;
+        match find_stat(&reply, "level=2") {
+            Some(stat) if stat.contains("exp=400") && stat.contains("cash=50") => {}
+            other => return Err(format!("stats after restart: {other:?} in {reply:?}")),
+        }
+        let reply = client.command("npcs 52148 97217 600")?;
+        let (deer_id, deer_x, deer_y) =
+            find_deer(&reply, (52148, 97217)).ok_or_else(|| format!("deer not found: {reply:?}"))?;
+        let reply = client.command("move 51456 98816")?;
+        if !reply.last().is_some_and(|l| l.starts_with("ok move")) {
+            return Err(format!("move intermediate: {reply:?}"));
+        }
+        let reply = client.command(&format!("move {deer_x} {deer_y}"))?;
+        if !reply.last().is_some_and(|l| l.starts_with("ok move")) {
+            return Err(format!("move to deer: {reply:?}"));
+        }
+        let mut killed = false;
+        let combat_start = Instant::now();
+        let combat_deadline = combat_start + Duration::from_secs(10);
+        let mut attempts = 0u32;
+        for _ in 0..200 {
+            if Instant::now() >= combat_deadline {
+                return Err(format!(
+                    "deer not killed within deadline after {attempts} attacks in {:?}",
+                    combat_start.elapsed()
+                ));
+            }
+            attempts += 1;
+            let reply = client.command(&format!("attack {deer_id}"))?;
+            if reply.iter().any(|l| l.starts_with("warp ")) {
+                return Err(format!("died during combat: {reply:?}"));
+            }
+            if reply.iter().any(|l| l.starts_with("kill ")) {
+                killed = true;
+                break;
+            }
+            if reply.iter().any(|l| l == "fail dead") {
+                break;
+            }
+            if reply.iter().any(|l| l.starts_with("miss ")) {
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        }
+        if !killed {
+            return Err(format!(
+                "deer not killed after {attempts} attacks in {:?}",
+                combat_start.elapsed()
+            ));
+        }
+        let reply = client.command("stats")?;
+        match stat_level_exp(&reply) {
+            Some((level, exp)) if level > 2 || exp > 400 => {}
+            other => return Err(format!("exp did not increase after kill: {other:?} in {reply:?}")),
+        }
+        let reply = client.command("quit")?;
+        if reply != ["bye"] {
+            return Err(format!("quit after restart: {reply:?}"));
+        }
+        drop(client);
+        drop(server);
+    }
+    Ok(())
+}
+
+#[test]
+fn protocol_persistence_survives_restart() {
+    let data_root: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+    if !data_root.is_dir() {
+        eprintln!("skipping: data server dir not found at {}", data_root.display());
+        return;
+    }
+    let pid = std::process::id();
+    let db_path = std::env::temp_dir().join(format!("jx-e2e-persist-{pid}.sqlite"));
+    remove_db_files(&db_path);
+    let db = TempDb { path: db_path };
+    let account = format!("e2eacct{pid}");
+    let char_name = format!("E2eChar{}", pid % 100000);
+    let result = run_scenario(&data_root, db.path(), &account, &char_name);
+    remove_db_files(db.path());
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+}
