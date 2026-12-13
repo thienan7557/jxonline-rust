@@ -12,8 +12,27 @@ use std::process::ExitCode;
 use encoding_rs::GBK;
 use jx_pak::{file_name_to_id, read_package_list, PakFile};
 
-const GAME_ROOT: &str = "/home/serenity/Downloads/Source full JX/JX/swrod3/bin/Client";
-const OUT_ROOT: &str = "/home/serenity/jxonline-rust/data";
+const USAGE: &str = "\
+usage: pak-export [--root <PATH>] [--out <PATH>] [client|spr|ground|npc|player|audio|minimap]
+
+Options:
+  --root <PATH>  game client root (or env JX_GAME_ROOT)
+  --out <PATH>   output root (or env JX_OUT_ROOT; default: data)
+  -h, --help     show this help";
+
+#[derive(Debug, PartialEq)]
+struct Config {
+    game_root: PathBuf,
+    out_root: PathBuf,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Cli {
+    root: Option<PathBuf>,
+    out: Option<PathBuf>,
+    command: Option<String>,
+    help: bool,
+}
 
 const SERVER: u8 = 1;
 const CLIENT: u8 = 2;
@@ -31,8 +50,7 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn open() -> Result<Self, String> {
-        let root = Path::new(GAME_ROOT);
+    fn open(root: &Path) -> Result<Self, String> {
         let list = default_list(root)?;
         let packages = read_package_list(root, &list)?;
         eprintln!("package list: {}", packages.source.display());
@@ -58,17 +76,113 @@ impl Catalog {
     }
 }
 
+fn parse_cli(args: &[String]) -> Result<Cli, String> {
+    let mut cli = Cli::default();
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        match arg.as_str() {
+            "-h" | "--help" => cli.help = true,
+            "--root" => {
+                i += 1;
+                let value = args
+                    .get(i)
+                    .ok_or_else(|| format!("--root needs a path\n{USAGE}"))?;
+                if value.starts_with('-') {
+                    return Err(format!("--root needs a path\n{USAGE}"));
+                }
+                cli.root = Some(PathBuf::from(value));
+            }
+            "--out" => {
+                i += 1;
+                let value = args
+                    .get(i)
+                    .ok_or_else(|| format!("--out needs a path\n{USAGE}"))?;
+                if value.starts_with('-') {
+                    return Err(format!("--out needs a path\n{USAGE}"));
+                }
+                cli.out = Some(PathBuf::from(value));
+            }
+            _ if arg.starts_with("--root=") => {
+                let value = &arg["--root=".len()..];
+                if value.is_empty() {
+                    return Err(format!("--root needs a path\n{USAGE}"));
+                }
+                cli.root = Some(PathBuf::from(value));
+            }
+            _ if arg.starts_with("--out=") => {
+                let value = &arg["--out=".len()..];
+                if value.is_empty() {
+                    return Err(format!("--out needs a path\n{USAGE}"));
+                }
+                cli.out = Some(PathBuf::from(value));
+            }
+            _ => {
+                if arg.starts_with('-') {
+                    eprintln!("warning: unrecognized flag {arg}; treating it as a command");
+                }
+                cli.command = Some(arg.clone());
+                break;
+            }
+        }
+        i += 1;
+    }
+    Ok(cli)
+}
+
+fn resolve_config(
+    cli: &Cli,
+    env_root: Option<String>,
+    env_out: Option<String>,
+) -> Result<Config, String> {
+    let game_root = cli
+        .root
+        .clone()
+        .or_else(|| env_root.filter(|v| !v.trim().is_empty()).map(|v| PathBuf::from(v.trim())))
+        .ok_or_else(|| format!("no game root: pass --root <PATH> or set JX_GAME_ROOT\n{USAGE}"))?;
+    let out_root = cli
+        .out
+        .clone()
+        .or_else(|| env_out.filter(|v| !v.trim().is_empty()).map(|v| PathBuf::from(v.trim())))
+        .unwrap_or_else(|| PathBuf::from("data"));
+    Ok(Config {
+        game_root,
+        out_root,
+    })
+}
+
 fn main() -> ExitCode {
-    let command = env::args().nth(1).unwrap_or_default();
-    let result = match command.as_str() {
-        "client" => fill_client(),
-        "spr" => export_spr(),
-        "ground" => export_ground(),
-        "npc" => export_npc(),
-        "player" => export_player(),
-        "audio" => export_audio(),
-        "minimap" => export_minimap(),
-        _ => run(),
+    let args: Vec<String> = env::args().skip(1).collect();
+    let cli = match parse_cli(&args) {
+        Ok(cli) => cli,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    if cli.help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let config = match resolve_config(
+        &cli,
+        env::var("JX_GAME_ROOT").ok(),
+        env::var("JX_OUT_ROOT").ok(),
+    ) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    let result = match cli.command.as_deref() {
+        Some("client") => fill_client(&config),
+        Some("spr") => export_spr(&config),
+        Some("ground") => export_ground(&config),
+        Some("npc") => export_npc(&config),
+        Some("player") => export_player(&config),
+        Some("audio") => export_audio(&config),
+        Some("minimap") => export_minimap(&config),
+        _ => run(&config),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -79,9 +193,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut catalog = Catalog::open()?;
-    let out_root = PathBuf::from(OUT_ROOT);
+fn run(config: &Config) -> Result<(), String> {
+    let mut catalog = Catalog::open(&config.game_root)?;
+    let out_root = config.out_root.clone();
     fs::create_dir_all(out_root.join("client")).map_err(|e| e.to_string())?;
     fs::create_dir_all(out_root.join("server")).map_err(|e| e.to_string())?;
 
@@ -235,8 +349,8 @@ fn run() -> Result<(), String> {
 ///
 /// A path both sides open is copied from the server tree. A path only the
 /// client opens is unpacked from the 2003 client paks.
-fn fill_client() -> Result<(), String> {
-    let out_root = PathBuf::from(OUT_ROOT);
+fn fill_client(config: &Config) -> Result<(), String> {
+    let out_root = config.out_root.clone();
     let server_root = out_root.join("server");
     let client_root = out_root.join("client");
     fs::create_dir_all(&client_root).map_err(|e| e.to_string())?;
@@ -256,7 +370,7 @@ fn fill_client() -> Result<(), String> {
     }
     eprintln!("shared scripts copied: {shared_script}");
 
-    let mut catalog = Catalog::open()?;
+    let mut catalog = Catalog::open(&config.game_root)?;
     let mut queue: VecDeque<Job> = VecDeque::new();
     for (path, sides) in static_files() {
         if unloaded_item(path) {
@@ -962,14 +1076,17 @@ fn default_list(root: &Path) -> Result<PathBuf, String> {
             return Ok(path);
         }
     }
-    Err("no package list".into())
+    Err(format!(
+        "no package list under {} (expected config.ini/packagexp.ini/package.ini)",
+        root.display()
+    ))
 }
 
 /// Extract every `.spr` / `.wav`-free sprite path named by a client text file.
 /// The paks are hash-indexed, so names must come from ini/txt/lua references.
-fn export_spr() -> Result<(), String> {
-    let client_root = PathBuf::from(OUT_ROOT).join("client");
-    let mut catalog = Catalog::open()?;
+fn export_spr(config: &Config) -> Result<(), String> {
+    let client_root = config.out_root.join("client");
+    let mut catalog = Catalog::open(&config.game_root)?;
     let mut seen: HashSet<String> = HashSet::new();
     let (mut ok, mut miss) = (0u32, Vec::new());
     let mut stack = vec![client_root.clone()];
@@ -1000,7 +1117,7 @@ fn export_spr() -> Result<(), String> {
                             Some(h) if h.eq_ignore_ascii_case("\\spr\\") => format!("\\Spr\\{}", &found[5..]),
                             _ => found.clone(),
                         };
-                        write_side(&PathBuf::from(OUT_ROOT), "client", &canon, &b)?;
+                        write_side(&config.out_root, "client", &canon, &b)?;
                         ok += 1;
                     }
                     Ok(None) => miss.push(found),
@@ -1013,7 +1130,7 @@ fn export_spr() -> Result<(), String> {
         }
     }
     eprintln!("spr exported {ok}, missing {}", miss.len());
-    write_report(&PathBuf::from(OUT_ROOT).join("missing-spr.txt"), &miss)
+    write_report(&config.out_root.join("missing-spr.txt"), &miss)
 }
 
 fn spr_paths(text: &str) -> Vec<String> {
@@ -1059,9 +1176,9 @@ fn ext_paths(text: &str, ext: &str, allow_short: bool) -> Vec<String> {
 }
 
 /// Pull every sprite named by Ground.dat in the client region files.
-fn export_ground() -> Result<(), String> {
-    let root = PathBuf::from(OUT_ROOT);
-    let mut catalog = Catalog::open()?;
+fn export_ground(config: &Config) -> Result<(), String> {
+    let root = config.out_root.clone();
+    let mut catalog = Catalog::open(&config.game_root)?;
     let mut names: HashSet<String> = HashSet::new();
     let mut stack = vec![root.join("client/maps")];
     while let Some(dir) = stack.pop() {
@@ -1145,8 +1262,8 @@ fn ground_names(d: &[u8], out: &mut HashSet<String>) {
 }
 
 /// Stand/walk sprites of every ordinary NPC type (`人物类型.txt` + `普通npc资源.txt`).
-fn export_npc() -> Result<(), String> {
-    let root = PathBuf::from(OUT_ROOT);
+fn export_npc(config: &Config) -> Result<(), String> {
+    let root = config.out_root.clone();
     let cs = root.join("client/settings");
     let types = decode(&fs::read(cs.join("NpcRes/人物类型.txt")).map_err(|e| e.to_string())?);
     let res = decode(&fs::read(cs.join("npcres/普通npc资源.txt")).map_err(|e| e.to_string())?);
@@ -1157,7 +1274,7 @@ fn export_npc() -> Result<(), String> {
         .filter(|c| !c[0].is_empty())
         .map(|c| (c[0].clone(), c))
         .collect();
-    let mut catalog = Catalog::open()?;
+    let mut catalog = Catalog::open(&config.game_root)?;
     let (mut ok, mut miss) = (0u32, Vec::new());
     for line in types.lines().skip(1) {
         let c: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
@@ -1214,15 +1331,15 @@ fn default_equip_idx(path: &Path) -> usize {
 }
 
 /// Export special-NPC (player) resource tables and starter-village sprites + shadows.
-fn export_player() -> Result<(), String> {
-    let root = PathBuf::from(OUT_ROOT);
+fn export_player(config: &Config) -> Result<(), String> {
+    let root = config.out_root.clone();
     let cs = root.join("client/settings");
     let types = decode(&fs::read(cs.join("NpcRes/人物类型.txt")).map_err(|e| e.to_string())?);
     let shadows = decode(&fs::read(cs.join("npcres/主角动作阴影对应表.txt")).map_err(|e| e.to_string())?);
     let helm_equip = default_equip_idx(&cs.join("item/HelmRes.txt"));
     let armor_equip = default_equip_idx(&cs.join("item/ArmorRes.txt"));
 
-    let mut catalog = Catalog::open()?;
+    let mut catalog = Catalog::open(&config.game_root)?;
     let (mut ok, mut miss) = (0u32, Vec::new());
 
     // Action index table
@@ -1395,12 +1512,12 @@ fn normalize_wav_vpath(raw: &str) -> String {
     }
 }
 
-/// Export background MP3s (`GAME_ROOT/Music`) and every `.wav`/`.mp3` referenced by
+/// Export background MP3s (`<game_root>/Music`) and every `.wav`/`.mp3` referenced by
 /// `data/client/settings` and `data/client/Ui` (from `Sound.pak` / paks).
-fn export_audio() -> Result<(), String> {
-    let root = PathBuf::from(OUT_ROOT);
+fn export_audio(config: &Config) -> Result<(), String> {
+    let root = config.out_root.clone();
     let client_root = root.join("client");
-    let music_src = Path::new(GAME_ROOT).join("Music");
+    let music_src = config.game_root.join("Music");
     let music_dst = client_root.join("Music");
     fs::create_dir_all(&music_dst).map_err(|e| e.to_string())?;
 
@@ -1465,7 +1582,7 @@ fn export_audio() -> Result<(), String> {
     wav_refs.sort();
     mp3_refs.sort();
 
-    let mut catalog = Catalog::open()?;
+    let mut catalog = Catalog::open(&config.game_root)?;
     let (mut wav_ok, mut mp3_ok) = (0u32, 0u32);
     let mut miss = Vec::new();
 
@@ -1505,11 +1622,11 @@ fn export_audio() -> Result<(), String> {
 }
 
 /// Export `*24.jpg` minimap images for every map listed in `settings/MapList.ini`.
-fn export_minimap() -> Result<(), String> {
-    let root = PathBuf::from(OUT_ROOT);
+fn export_minimap(config: &Config) -> Result<(), String> {
+    let root = config.out_root.clone();
     let maplist_path = root.join("client/settings/MapList.ini");
     let maplist = decode(&fs::read(&maplist_path).map_err(|e| format!("read {}: {e}", maplist_path.display()))?);
-    let mut catalog = Catalog::open()?;
+    let mut catalog = Catalog::open(&config.game_root)?;
     let (mut ok, mut miss) = (0u32, Vec::new());
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -1532,4 +1649,69 @@ fn export_minimap() -> Result<(), String> {
     }
     eprintln!("minimaps exported {ok}, missing {}", miss.len());
     write_report(&root.join("missing-minimap.txt"), &miss)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn flags_before_subcommand() {
+        let cli = parse_cli(&args(&["--root", "/game", "--out", "./data", "client"])).unwrap();
+        assert_eq!(cli.root, Some(PathBuf::from("/game")));
+        assert_eq!(cli.out, Some(PathBuf::from("./data")));
+        assert_eq!(cli.command.as_deref(), Some("client"));
+        assert!(!cli.help);
+    }
+
+    #[test]
+    fn equals_form() {
+        let cli = parse_cli(&args(&["--root=/game", "--out=./data", "spr"])).unwrap();
+        assert_eq!(cli.root, Some(PathBuf::from("/game")));
+        assert_eq!(cli.out, Some(PathBuf::from("./data")));
+        assert_eq!(cli.command.as_deref(), Some("spr"));
+    }
+
+    #[test]
+    fn missing_root_value_errors() {
+        assert!(parse_cli(&args(&["--root"])).is_err());
+    }
+
+    #[test]
+    fn resolve_uses_env_and_default_out() {
+        let cli = Cli::default();
+        let config = resolve_config(&cli, Some("/env-game".to_string()), None).unwrap();
+        assert_eq!(config.game_root, PathBuf::from("/env-game"));
+        assert_eq!(config.out_root, PathBuf::from("data"));
+    }
+
+    #[test]
+    fn resolve_missing_game_root_errors() {
+        let cli = Cli::default();
+        assert!(resolve_config(&cli, None, None).is_err());
+    }
+
+    #[test]
+    fn separated_out_flag_followed_by_flag_errors() {
+        assert!(parse_cli(&args(&["--out", "--root", "/x"])).is_err());
+    }
+
+    #[test]
+    fn whitespace_env_is_ignored() {
+        let cli = Cli::default();
+        assert!(resolve_config(&cli, Some("   ".to_string()), None).is_err());
+        let config = resolve_config(&cli, Some("/env-game".to_string()), Some("   ".to_string())).unwrap();
+        assert_eq!(config.out_root, PathBuf::from("data"));
+        let config = resolve_config(&cli, Some("  /env-game  ".to_string()), None).unwrap();
+        assert_eq!(config.game_root, PathBuf::from("/env-game"));
+    }
+
+    #[test]
+    fn empty_equals_root_errors() {
+        assert!(parse_cli(&args(&["--root="])).is_err());
+    }
 }

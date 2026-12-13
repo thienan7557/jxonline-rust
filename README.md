@@ -53,11 +53,17 @@ Extract a single file from `.pak` archives:
 cargo run -p pak-unpack -- --root /path/to/jx/Client [--list package.ini] [--out file] '\settings\...'
 ```
 
-Export asset sets into `data/`:
+Export asset sets into `data/` (flags go before the subcommand):
 
 ```bash
-cargo run -p pak-export -- [client|spr|ground|npc|player|audio]
+cargo run -p pak-export -- --root /path/to/Client --out ./data [client|spr|ground|npc|player|audio|minimap]
+cargo run -p pak-export -- --root=/path/to/Client [client|spr|ground|npc|player|audio|minimap]
 ```
+
+Environment variables (used when the corresponding flag is absent):
+
+- `JX_GAME_ROOT=/path/to/Client` — game client root; required if `--root` is not passed.
+- `JX_OUT_ROOT=./data` — output root; defaults to `data` when neither flag nor env is set.
 
 Running `pak-export` without a subcommand performs the default server/client export.
 
