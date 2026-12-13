@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::item::{accrues, equip_slots_for_detail, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
@@ -201,7 +203,7 @@ impl StatKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlayerSkill {
     pub id: u16,
     pub level: i32,

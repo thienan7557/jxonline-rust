@@ -1,6 +1,7 @@
 //! Equipment catalog, ground loot drops, and player equipment/bag items.
 
 use jx_data::{DataRoot, TabFile};
+use serde::{Deserialize, Serialize};
 
 pub const EQUIP_SLOT_COUNT: usize = 10;
 pub const BAG_CAPACITY: usize = 30;
@@ -51,7 +52,7 @@ pub fn accrued_by(dst: u8) -> u8 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MagicLine {
     pub attr_id: u16,
     pub val: i32,
@@ -89,7 +90,7 @@ pub struct ItemTemplate {
     pub defense: i32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ItemInstance {
     pub uid: u32,
     pub name: String,

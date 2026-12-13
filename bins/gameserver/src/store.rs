@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
@@ -7,6 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use argon2::password_hash::{PasswordHash, SaltString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::item::{ItemInstance, BAG_CAPACITY, EQUIP_SLOT_COUNT};
+use crate::player::PlayerSkill;
 
 pub trait Store: Send + Sync {
     fn create_account(&self, name: &str, password: &str) -> Result<i64, StoreError>;
@@ -19,6 +22,7 @@ pub trait Store: Send + Sync {
         snap: &PersistedCharacter,
     ) -> Result<i64, StoreError>;
     fn load_character(&self, character_id: i64) -> Result<Option<PersistedCharacter>, StoreError>;
+    // From v2, save_core stores the whole row.
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError>;
 }
 
@@ -48,6 +52,11 @@ pub struct PersistedCharacter {
     pub y: i32,
     pub created_at: i64,
     pub updated_at: i64,
+    pub skills: Vec<PlayerSkill>,
+    pub bag: Vec<ItemInstance>,
+    pub equipped: Vec<Option<ItemInstance>>,
+    pub tasks: HashMap<i32, i32>,
+    pub event_items: HashMap<String, i32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +115,36 @@ CREATE TABLE IF NOT EXISTS characters (
   FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS idx_characters_account ON characters(account_id);";
 
+const SCHEMA_V2: &str = "\
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS characters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  series INTEGER NOT NULL DEFAULT 1,
+  level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 200),
+  exp INTEGER NOT NULL DEFAULT 0 CHECK (exp >= 0),
+  life INTEGER NOT NULL, life_max INTEGER NOT NULL,
+  mana INTEGER NOT NULL, mana_max INTEGER NOT NULL,
+  stamina INTEGER NOT NULL, stamina_max INTEGER NOT NULL,
+  strength INTEGER NOT NULL, dexterity INTEGER NOT NULL,
+  vitality INTEGER NOT NULL, energy INTEGER NOT NULL,
+  attr_points INTEGER NOT NULL, skill_points INTEGER NOT NULL,
+  cash INTEGER NOT NULL DEFAULT 0 CHECK (cash >= 0),
+  world INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  skills TEXT NOT NULL DEFAULT '[]',
+  bag TEXT NOT NULL DEFAULT '[]',
+  equipped TEXT NOT NULL DEFAULT '[null,null,null,null,null,null,null,null,null,null]',
+  tasks TEXT NOT NULL DEFAULT '{}',
+  event_items TEXT NOT NULL DEFAULT '{}',
+  FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS idx_characters_account ON characters(account_id);";
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -137,6 +176,33 @@ fn validate_snap(snap: &PersistedCharacter) -> Result<(), StoreError> {
     if snap.cash < 0 {
         return Err(StoreError::Db(format!("cash {} must be >= 0", snap.cash)));
     }
+    if snap.bag.len() > BAG_CAPACITY {
+        return Err(StoreError::Db(format!(
+            "bag len {} exceeds capacity {BAG_CAPACITY}",
+            snap.bag.len()
+        )));
+    }
+    if snap.equipped.len() != EQUIP_SLOT_COUNT {
+        return Err(StoreError::Db(format!(
+            "equipped len {} != {EQUIP_SLOT_COUNT}",
+            snap.equipped.len()
+        )));
+    }
+    for skill in &snap.skills {
+        if skill.level < 0 {
+            return Err(StoreError::Db(format!(
+                "skill {} level {} must be >= 0",
+                skill.id, skill.level
+            )));
+        }
+    }
+    let mut seen_uids = HashSet::new();
+    let all_items = snap.bag.iter().chain(snap.equipped.iter().flatten());
+    for item in all_items {
+        if !seen_uids.insert(item.uid) {
+            return Err(StoreError::Db(format!("duplicate item uid {}", item.uid)));
+        }
+    }
     Ok(())
 }
 
@@ -162,8 +228,28 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
         .is_ok()
 }
 
+fn parse_json_column<T>(text: String, column: &str, character_id: i64, fallback: T) -> T
+where
+    T: serde::de::DeserializeOwned,
+{
+    match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(e) => {
+            eprintln!("character {character_id}: invalid {column} json: {e}");
+            fallback
+        }
+    }
+}
+
+fn to_json<T>(value: &T) -> Result<String, StoreError>
+where
+    T: serde::Serialize,
+{
+    serde_json::to_string(value).map_err(|e| StoreError::Db(e.to_string()))
+}
+
 fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharacter> {
-    Ok(PersistedCharacter {
+    let mut character = PersistedCharacter {
         id: row.get(0)?,
         account_id: row.get(1)?,
         name: row.get(2)?,
@@ -188,7 +274,34 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
         y: row.get(21)?,
         created_at: row.get(22)?,
         updated_at: row.get(23)?,
-    })
+        skills: Vec::new(),
+        bag: Vec::new(),
+        equipped: Vec::new(),
+        tasks: HashMap::new(),
+        event_items: HashMap::new(),
+    };
+    let character_id = character.id;
+    character.skills = parse_json_column(row.get(24)?, "skills", character_id, Vec::new());
+    character.bag = parse_json_column(row.get(25)?, "bag", character_id, Vec::new());
+    let mut equipped: Vec<Option<ItemInstance>> = parse_json_column(
+        row.get(26)?,
+        "equipped",
+        character_id,
+        vec![None; EQUIP_SLOT_COUNT],
+    );
+    if equipped.len() != EQUIP_SLOT_COUNT {
+        eprintln!(
+            "load character {character_id}: equipped has {} slots, expected {EQUIP_SLOT_COUNT}; normalizing",
+            equipped.len()
+        );
+        equipped.resize(EQUIP_SLOT_COUNT, None);
+        equipped.truncate(EQUIP_SLOT_COUNT);
+    }
+    character.equipped = equipped;
+    character.tasks = parse_json_column(row.get(27)?, "tasks", character_id, HashMap::new());
+    character.event_items =
+        parse_json_column(row.get(28)?, "event_items", character_id, HashMap::new());
+    Ok(character)
 }
 
 fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
@@ -198,13 +311,48 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
     match version {
         0 => {
             let tx = conn.transaction().map_err(db_err)?;
-            tx.execute_batch(SCHEMA_V1).map_err(db_err)?;
-            tx.execute_batch("PRAGMA user_version = 1;")
+            tx.execute_batch(SCHEMA_V2).map_err(db_err)?;
+            tx.execute_batch("PRAGMA user_version = 2;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        1 => Ok(()),
+        1 => {
+            let tx = conn.transaction().map_err(db_err)?;
+            let existing: Vec<String> = {
+                let mut stmt = tx
+                    .prepare("PRAGMA table_info(characters)")
+                    .map_err(db_err)?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(db_err)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+            };
+            let additions: [(&str, &str); 5] = [
+                ("skills", "TEXT NOT NULL DEFAULT '[]'"),
+                ("bag", "TEXT NOT NULL DEFAULT '[]'"),
+                (
+                    "equipped",
+                    "TEXT NOT NULL DEFAULT '[null,null,null,null,null,null,null,null,null,null]'",
+                ),
+                ("tasks", "TEXT NOT NULL DEFAULT '{}'"),
+                ("event_items", "TEXT NOT NULL DEFAULT '{}'"),
+            ];
+            for (name, def) in additions {
+                if !existing.iter().any(|c| c == name) {
+                    tx.execute(
+                        &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                        [],
+                    )
+                    .map_err(db_err)?;
+                }
+            }
+            tx.execute_batch("PRAGMA user_version = 2;")
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            Ok(())
+        }
+        2 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -334,12 +482,18 @@ impl Store for SqliteStore {
             return Err(StoreError::NotFound);
         }
         let now = now_unix();
+        let skills_json = to_json(&snap.skills)?;
+        let bag_json = to_json(&snap.bag)?;
+        let equipped_json = to_json(&snap.equipped)?;
+        let tasks_json = to_json(&snap.tasks)?;
+        let event_items_json = to_json(&snap.event_items)?;
         conn.execute(
             "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
              mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
-             attr_points, skill_points, cash, world, x, y, created_at, updated_at) \
+             attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+             skills, bag, equipped, tasks, event_items) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
             params![
                 account_id,
                 snap.name,
@@ -363,7 +517,12 @@ impl Store for SqliteStore {
                 snap.x,
                 snap.y,
                 now,
-                now
+                now,
+                skills_json,
+                bag_json,
+                equipped_json,
+                tasks_json,
+                event_items_json
             ],
         )
         .map_err(|e| {
@@ -380,7 +539,8 @@ impl Store for SqliteStore {
         let conn = self.lock()?;
         let sql = "SELECT id, account_id, name, series, level, exp, life, life_max, \
 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
-attr_points, skill_points, cash, world, x, y, created_at, updated_at \
+attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+skills, bag, equipped, tasks, event_items \
 FROM characters WHERE id = ?1";
         conn.query_row(&sql, params![character_id], row_to_character)
             .optional()
@@ -412,13 +572,20 @@ FROM characters WHERE id = ?1";
         if account_exists.is_none() {
             return Err(StoreError::NotFound);
         }
+        let skills_json = to_json(&snap.skills)?;
+        let bag_json = to_json(&snap.bag)?;
+        let equipped_json = to_json(&snap.equipped)?;
+        let tasks_json = to_json(&snap.tasks)?;
+        let event_items_json = to_json(&snap.event_items)?;
         let affected = conn
             .execute(
                 "UPDATE characters SET account_id = ?1, name = ?2, series = ?3, level = ?4, \
                  exp = ?5, life = ?6, life_max = ?7, mana = ?8, mana_max = ?9, \
                  stamina = ?10, stamina_max = ?11, strength = ?12, dexterity = ?13, \
                  vitality = ?14, energy = ?15, attr_points = ?16, skill_points = ?17, \
-                 cash = ?18, world = ?19, x = ?20, y = ?21, updated_at = ?22 WHERE id = ?23",
+                 cash = ?18, world = ?19, x = ?20, y = ?21, updated_at = ?22, \
+                 skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27 \
+                 WHERE id = ?28",
                 params![
                     snap.account_id,
                     snap.name,
@@ -442,6 +609,11 @@ FROM characters WHERE id = ?1";
                     snap.x,
                     snap.y,
                     now_unix(),
+                    skills_json,
+                    bag_json,
+                    equipped_json,
+                    tasks_json,
+                    event_items_json,
                     snap.id
                 ],
             )
@@ -649,6 +821,32 @@ mod tests {
             y: 100864,
             created_at: 0,
             updated_at: 0,
+            skills: vec![PlayerSkill { id: 53, level: 1 }],
+            bag: Vec::new(),
+            equipped: vec![None; EQUIP_SLOT_COUNT],
+            tasks: HashMap::new(),
+            event_items: HashMap::new(),
+        }
+    }
+
+    fn sample_item(uid: u32, name: &str, magic: Vec<crate::item::MagicLine>) -> ItemInstance {
+        ItemInstance {
+            uid,
+            name: name.to_string(),
+            detail: 0,
+            particular: 1,
+            series: 0,
+            level: 1,
+            req_level: 1,
+            req_sex: None,
+            quality: 1,
+            price: 100,
+            icon: String::new(),
+            obj_idx: 0,
+            min_dmg: 5,
+            max_dmg: 9,
+            defense: 2,
+            magic,
         }
     }
 
@@ -760,6 +958,35 @@ mod tests {
         mutated.world = 54;
         mutated.x = 999;
         mutated.life = 10;
+        mutated.skills = vec![
+            PlayerSkill { id: 53, level: 1 },
+            PlayerSkill { id: 1, level: 3 },
+            PlayerSkill { id: 210, level: 0 },
+        ];
+        mutated.bag = vec![sample_item(
+            7,
+            "铁匕首",
+            vec![
+                crate::item::MagicLine {
+                    attr_id: 85,
+                    val: 15,
+                },
+                crate::item::MagicLine {
+                    attr_id: 101,
+                    val: 5,
+                },
+            ],
+        )];
+        mutated.equipped[2] = Some(sample_item(
+            9,
+            "铁剑",
+            vec![crate::item::MagicLine {
+                attr_id: 85,
+                val: 20,
+            }],
+        ));
+        mutated.tasks = HashMap::from([(33, 4)]);
+        mutated.event_items = HashMap::from([("evt".to_string(), 2)]);
         s.save_core(&mutated).expect("save core");
         let reloaded = s
             .load_character(first_id)
@@ -772,6 +999,11 @@ mod tests {
         assert_eq!(reloaded.life, 10);
         assert_eq!(reloaded.created_at, loaded.created_at);
         assert!(reloaded.updated_at >= loaded.updated_at);
+        assert_eq!(reloaded.skills, mutated.skills);
+        assert_eq!(reloaded.bag, mutated.bag);
+        assert_eq!(reloaded.equipped, mutated.equipped);
+        assert_eq!(reloaded.tasks, mutated.tasks);
+        assert_eq!(reloaded.event_items, mutated.event_items);
 
         let mut invalid = reloaded.clone();
         invalid.exp = -1;
@@ -787,6 +1019,25 @@ mod tests {
             s.save_core(&wrong_account),
             Err(StoreError::NotFound)
         ));
+        let mut bad_bag = reloaded.clone();
+        bad_bag.bag = (0..31)
+            .map(|i| sample_item(1000 + i, "铁匕首", Vec::new()))
+            .collect();
+        assert!(matches!(s.save_core(&bad_bag), Err(StoreError::Db(_))));
+        let unchanged_bag = s
+            .load_character(first_id)
+            .expect("load after bad bag")
+            .expect("load exists");
+        assert_eq!(unchanged_bag.bag, reloaded.bag);
+        let mut bad_skill = reloaded.clone();
+        bad_skill.skills.push(PlayerSkill { id: 53, level: -1 });
+        assert!(matches!(s.save_core(&bad_skill), Err(StoreError::Db(_))));
+        let mut dup_uid = reloaded.clone();
+        dup_uid.bag = vec![
+            sample_item(7, "铁匕首", Vec::new()),
+            sample_item(7, "铁匕首", Vec::new()),
+        ];
+        assert!(matches!(s.save_core(&dup_uid), Err(StoreError::Db(_))));
 
         let mut ghost = sample_character(account_id, "Ghost");
         ghost.id = 999_999;
@@ -842,6 +1093,94 @@ mod tests {
         assert_eq!(loaded.world, 53);
         assert_eq!(loaded.x, 50432);
         assert_eq!(loaded.y, 100864);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn sqlite_migration_v1_to_v2() {
+        let path =
+            std::env::temp_dir().join(format!("jx-store-migrate-{}.sqlite", std::process::id()));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let (account_id, character_id) = {
+            let conn = Connection::open(&path).expect("open raw connection");
+            conn.execute_batch(SCHEMA_V1).expect("create v1 schema");
+            conn.execute_batch("PRAGMA user_version = 1;")
+                .expect("set user_version 1");
+            let hash = hash_password("pw").expect("hash password");
+            conn.execute(
+                "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+                params!["migtester", hash, now_unix()],
+            )
+            .expect("insert account");
+            let account_id = conn.last_insert_rowid();
+            let now = now_unix();
+            conn.execute(
+                "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
+                 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
+                 attr_points, skill_points, cash, world, x, y, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                params![
+                    account_id, "MigChar", 1, 3, 77, 90, 95, 40, 44, 80, 90, 21, 36, 22, 26, 4, 2,
+                    321, 52, 12345, 67890, now, now
+                ],
+            )
+            .expect("insert character");
+            (account_id, conn.last_insert_rowid())
+        };
+
+        let store = SqliteStore::open(&path).expect("open migrates to v2");
+        let loaded = store
+            .load_character(character_id)
+            .expect("load migrated")
+            .expect("load exists");
+        assert_eq!(loaded.account_id, account_id);
+        assert_eq!(loaded.name, "MigChar");
+        assert_eq!(loaded.series, 1);
+        assert_eq!(loaded.level, 3);
+        assert_eq!(loaded.exp, 77);
+        assert_eq!(loaded.life, 90);
+        assert_eq!(loaded.life_max, 95);
+        assert_eq!(loaded.mana, 40);
+        assert_eq!(loaded.mana_max, 44);
+        assert_eq!(loaded.stamina, 80);
+        assert_eq!(loaded.stamina_max, 90);
+        assert_eq!(loaded.strength, 21);
+        assert_eq!(loaded.dexterity, 36);
+        assert_eq!(loaded.vitality, 22);
+        assert_eq!(loaded.energy, 26);
+        assert_eq!(loaded.attr_points, 4);
+        assert_eq!(loaded.skill_points, 2);
+        assert_eq!(loaded.cash, 321);
+        assert_eq!(loaded.world, 52);
+        assert_eq!(loaded.x, 12345);
+        assert_eq!(loaded.y, 67890);
+        assert!(loaded.skills.is_empty());
+        assert!(loaded.bag.is_empty());
+        assert_eq!(loaded.equipped.len(), EQUIP_SLOT_COUNT);
+        assert!(loaded.equipped.iter().all(|item| item.is_none()));
+        assert!(loaded.tasks.is_empty());
+        assert!(loaded.event_items.is_empty());
+        let version: i64 = {
+            let conn = store.conn.lock().expect("lock conn");
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version")
+        };
+        assert_eq!(version, 2);
+        drop(store);
+
+        let store = SqliteStore::open(&path).expect("second open is idempotent");
+        assert!(store
+            .load_character(character_id)
+            .expect("reload")
+            .is_some());
         drop(store);
         cleanup(&path);
     }

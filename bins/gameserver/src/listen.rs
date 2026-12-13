@@ -426,11 +426,21 @@ fn snapshot(role: &Role) -> PersistedCharacter {
         level: role.stats.level,
         exp: role.stats.exp,
         life: role.stats.life,
-        life_max: role.stats.life_max,
+        life_max: role
+            .stats
+            .life_max
+            .saturating_sub(role.stats.equip_hp_bonus)
+            .max(1),
         mana: role.stats.mana,
-        mana_max: role.stats.mana_max,
+        mana_max: role
+            .stats
+            .mana_max
+            .saturating_sub(role.stats.equip_mp_bonus),
         stamina: role.stats.stamina,
-        stamina_max: role.stats.stamina_max,
+        stamina_max: role
+            .stats
+            .stamina_max
+            .saturating_sub(role.stats.equip_sp_bonus),
         strength: role.stats.strength,
         dexterity: role.stats.dexterity,
         vitality: role.stats.vitality,
@@ -443,6 +453,11 @@ fn snapshot(role: &Role) -> PersistedCharacter {
         y: role.y,
         created_at: 0,
         updated_at: 0,
+        skills: role.stats.skills.clone(),
+        bag: role.stats.bag.clone(),
+        equipped: role.stats.equipped.iter().cloned().collect(),
+        tasks: role.stats.tasks.clone(),
+        event_items: role.stats.event_items.clone(),
     }
 }
 
@@ -471,6 +486,29 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     stats.skill_points = row.skill_points;
     stats.cash = row.cash;
     stats.next_exp = world.player_tables.next_exp(row.level);
+    if !row.skills.is_empty() {
+        stats.skills = row.skills.clone();
+    }
+    stats.bag = row.bag.clone();
+    let mut equipped: [Option<crate::item::ItemInstance>; crate::item::EQUIP_SLOT_COUNT] =
+        std::array::from_fn(|_| None);
+    for (slot, item) in row
+        .equipped
+        .iter()
+        .take(crate::item::EQUIP_SLOT_COUNT)
+        .enumerate()
+    {
+        equipped[slot] = item.clone();
+    }
+    stats.equipped = equipped;
+    stats.tasks = row.tasks.clone();
+    stats.event_items = row.event_items.clone();
+    stats.recalc_equip_bonuses(&world.player_tables);
+    for item in stats.bag.iter().chain(stats.equipped.iter().flatten()) {
+        world
+            .next_uid
+            .fetch_max(item.uid.saturating_add(1), Ordering::Relaxed);
+    }
     let (world_id, x, y) = if world.loaded_worlds.contains_key(&row.world) {
         (row.world, row.x, row.y)
     } else {
@@ -908,6 +946,11 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 y: world.spawn_y,
                 created_at: 0,
                 updated_at: 0,
+                skills: stats.skills.clone(),
+                bag: stats.bag.clone(),
+                equipped: stats.equipped.iter().cloned().collect(),
+                tasks: stats.tasks.clone(),
+                event_items: stats.event_items.clone(),
             };
             match world.store.create_character(account_id, &snap) {
                 Ok(id) => format!(
