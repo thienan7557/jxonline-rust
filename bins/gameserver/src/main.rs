@@ -5,6 +5,7 @@ mod listen;
 mod lua_vm;
 mod player;
 mod region;
+mod store;
 mod world;
 
 use std::env;
