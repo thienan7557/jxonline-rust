@@ -1,5 +1,6 @@
 //! Audio playback (BGM + UI/action SFX) decoded with pure-Rust `symphonia`
-//! and output via runtime `dlopen` of `libpulse-simple.so.0` (fallback `libasound.so.2`).
+//! and output via runtime `dlopen` of `libpulse-simple.so.0` (fallback `libasound.so.2`);
+//! on macOS via `cpal` (CoreAudio) first.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
@@ -457,6 +458,98 @@ pub(crate) fn decode_sfx_44100(bytes: Vec<u8>, hint_ext: Option<&str>) -> Result
     Ok(resampled)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn convert_channels(samples: &[f32], src_ch: usize, dst_ch: usize) -> Vec<f32> {
+    if src_ch == 0 || dst_ch == 0 {
+        return Vec::new();
+    }
+    if src_ch == dst_ch {
+        return samples.to_vec();
+    }
+    let frames = samples.len() / src_ch;
+    let mut out = Vec::with_capacity(frames * dst_ch);
+    for frame in samples[..frames * src_ch].chunks_exact(src_ch) {
+        let mono = frame.iter().sum::<f32>() / src_ch as f32;
+        out.extend(std::iter::repeat(mono).take(dst_ch));
+    }
+    out
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resampler_frame<'a>(
+    samples: &'a [f32],
+    channels: usize,
+    frames: usize,
+    prev_last: Option<&'a [f32]>,
+    idx: i64,
+) -> Option<&'a [f32]> {
+    if idx == -1 {
+        prev_last
+    } else if idx >= 0 && (idx as usize) < frames {
+        let s = idx as usize;
+        Some(&samples[s * channels..(s + 1) * channels])
+    } else {
+        None
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+struct LinearResampler {
+    channels: usize,
+    step: f64,
+    pos: f64,
+    prev_last: Option<Vec<f32>>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl LinearResampler {
+    fn new(channels: usize, src_rate: u32, dst_rate: u32) -> Self {
+        Self {
+            channels,
+            step: if src_rate == 0 || dst_rate == 0 {
+                1.0
+            } else {
+                src_rate as f64 / dst_rate as f64
+            },
+            pos: 0.0,
+            prev_last: None,
+        }
+    }
+
+    fn push(&mut self, samples: &[f32]) -> Vec<f32> {
+        if self.channels == 0 {
+            return Vec::new();
+        }
+        let frames = samples.len() / self.channels;
+        if frames == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        loop {
+            let i0 = self.pos.floor() as i64;
+            let prev = self.prev_last.as_deref();
+            let (Some(f0), Some(f1)) = (
+                resampler_frame(samples, self.channels, frames, prev, i0),
+                resampler_frame(samples, self.channels, frames, prev, i0 + 1),
+            ) else {
+                break;
+            };
+            let t = (self.pos - i0 as f64) as f32;
+            for ch in 0..self.channels {
+                let a = f0[ch];
+                let b = f1[ch];
+                out.push(a + (b - a) * t);
+            }
+            self.pos += self.step;
+        }
+        self.prev_last = Some(
+            samples[(frames - 1) * self.channels..frames * self.channels].to_vec(),
+        );
+        self.pos -= frames as f64;
+        out
+    }
+}
+
 #[repr(C)]
 struct PaSampleSpec {
     format: c_int,
@@ -649,9 +742,142 @@ impl Drop for AlsaPcm {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct CpalBackend {
+    _stream: cpal::Stream,
+    ring: Arc<std::sync::Mutex<std::collections::VecDeque<f32>>>,
+    failed: Arc<std::sync::atomic::AtomicBool>,
+    channels: usize,
+    rate: u32,
+    resampler: LinearResampler,
+}
+
+#[cfg(target_os = "macos")]
+fn build_cpal_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    ring: Arc<std::sync::Mutex<std::collections::VecDeque<f32>>>,
+    failed: Arc<std::sync::atomic::AtomicBool>,
+    convert: fn(f32) -> T,
+) -> Result<cpal::Stream, String>
+where
+    T: cpal::SizedSample + Send + 'static,
+{
+    use cpal::traits::DeviceTrait;
+    let ring_cb = ring.clone();
+    let failed_cb = failed.clone();
+    device
+        .build_output_stream(
+            config,
+            move |data: &mut [T], _info: &cpal::OutputCallbackInfo| {
+                let mut guard = match ring_cb.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                for slot in data.iter_mut() {
+                    let v = guard.pop_front().unwrap_or(0.0);
+                    *slot = convert(v);
+                }
+            },
+            move |_err| {
+                failed_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+            },
+            None,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+impl CpalBackend {
+    fn open() -> Result<Self, String> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "no default output device".to_string())?;
+        let name = device.name().unwrap_or_default();
+        let supported = device
+            .default_output_config()
+            .map_err(|e| e.to_string())?;
+        let format = supported.sample_format();
+        let config = supported.config();
+        let channels = config.channels as usize;
+        let rate = config.sample_rate.0;
+        let ring = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stream = match format {
+            cpal::SampleFormat::F32 => build_cpal_stream::<f32>(
+                &device,
+                &config,
+                ring.clone(),
+                failed.clone(),
+                |v| v,
+            )?,
+            cpal::SampleFormat::I16 => build_cpal_stream::<i16>(
+                &device,
+                &config,
+                ring.clone(),
+                failed.clone(),
+                |v| (v.clamp(-1.0, 1.0) * 32767.0) as i16,
+            )?,
+            cpal::SampleFormat::U16 => build_cpal_stream::<u16>(
+                &device,
+                &config,
+                ring.clone(),
+                failed.clone(),
+                |v| ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0) as u16,
+            )?,
+            other => return Err(format!("unsupported sample format {other:?}")),
+        };
+        stream.play().map_err(|e| e.to_string())?;
+        info!("audio output: cpal (macOS) {name} ({rate} Hz, {channels} ch)");
+        Ok(Self {
+            _stream: stream,
+            ring,
+            failed,
+            channels,
+            rate,
+            resampler: LinearResampler::new(channels, OUT_RATE, rate),
+        })
+    }
+
+    fn write(&mut self, samples: &[i16]) -> bool {
+        if self.failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        let f32s: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+        let converted_ch = convert_channels(&f32s, 2, self.channels);
+        let converted = self.resampler.push(&converted_ch);
+        let max_len = ((self.rate as usize) * self.channels / 4).max(8192);
+        let mut waited = 0u32;
+        loop {
+            {
+                let mut guard = match self.ring.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if guard.len() <= max_len {
+                    guard.extend(converted.iter().copied());
+                    return true;
+                }
+            }
+            if self.failed.load(std::sync::atomic::Ordering::Relaxed) {
+                return false;
+            }
+            waited += 1;
+            if waited >= 400 {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
 enum AudioBackend {
     Pulse(PulseSimple),
     Alsa(AlsaPcm),
+    #[cfg(target_os = "macos")]
+    Cpal(CpalBackend),
 }
 
 impl AudioBackend {
@@ -659,6 +885,13 @@ impl AudioBackend {
         if std::env::var_os("JX_NO_AUDIO").is_some() {
             info!("audio disabled via JX_NO_AUDIO");
             return None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            match CpalBackend::open() {
+                Ok(b) => return Some(Self::Cpal(b)),
+                Err(e) => warn!("cpal audio output failed: {e}; falling back to pulse/alsa"),
+            }
         }
         if let Some(p) = PulseSimple::open() {
             info!("audio backend: pulse-simple ({OUT_RATE} Hz stereo)");
@@ -668,6 +901,9 @@ impl AudioBackend {
             info!("audio backend: alsa default ({OUT_RATE} Hz stereo)");
             return Some(Self::Alsa(a));
         }
+        #[cfg(target_os = "macos")]
+        warn!("audio output unavailable; running muted (cpal and pulse/alsa failed)");
+        #[cfg(not(target_os = "macos"))]
         warn!("audio output unavailable; running muted");
         None
     }
@@ -676,6 +912,8 @@ impl AudioBackend {
         match self {
             Self::Pulse(p) => p.write(samples),
             Self::Alsa(a) => a.write(samples),
+            #[cfg(target_os = "macos")]
+            Self::Cpal(c) => c.write(samples),
         }
     }
 }
@@ -1063,5 +1301,66 @@ mod tests {
             }
             assert!(peak > 0.001, "{mp3} decoded silent (peak={peak})");
         }
+    }
+
+    #[test]
+    fn convert_channels_stereo_mono_and_back() {
+        assert_eq!(
+            convert_channels(&[1.0, -1.0, 0.5, 0.25], 2, 1),
+            vec![0.0, 0.375]
+        );
+        assert_eq!(
+            convert_channels(&[0.5, -0.25], 1, 2),
+            vec![0.5, 0.5, -0.25, -0.25]
+        );
+    }
+
+    #[test]
+    fn stateful_resampler_down_and_up() {
+        let mut down = LinearResampler::new(1, 48_000, 24_000);
+        assert_eq!(down.push(&[0.0, 1.0, 2.0, 3.0]), vec![0.0, 2.0]);
+        let mut up = LinearResampler::new(1, 24_000, 48_000);
+        assert_eq!(up.push(&[0.0, 2.0]), vec![0.0, 1.0]);
+    }
+
+    #[test]
+    fn stateful_resampler_continuous_across_chunks() {
+        let whole = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+        let mut one = LinearResampler::new(1, 24_000, 48_000);
+        let one_out = one.push(&whole);
+        let mut two = LinearResampler::new(1, 24_000, 48_000);
+        let mut two_out = two.push(&whole[..3]);
+        two_out.extend(two.push(&whole[3..]));
+        assert!(!two_out.is_empty());
+        assert_eq!(one_out.len(), two_out.len());
+        assert_eq!(&one_out[..two_out.len()], &two_out[..]);
+    }
+
+    #[test]
+    fn stateful_resampler_empty_chunk_is_noop() {
+        let mut with_empty = LinearResampler::new(1, 24_000, 48_000);
+        assert!(with_empty.push(&[]).is_empty());
+        let mut plain = LinearResampler::new(1, 24_000, 48_000);
+        let first = with_empty.push(&[0.0, 1.0, 2.0]);
+        assert_eq!(first, plain.push(&[0.0, 1.0, 2.0]));
+        assert!(with_empty.push(&[]).is_empty());
+        let second = with_empty.push(&[3.0, 4.0, 5.0]);
+        assert_eq!(second, plain.push(&[3.0, 4.0, 5.0]));
+    }
+
+    #[test]
+    fn convert_channels_identity_and_downmix3() {
+        assert_eq!(convert_channels(&[0.25, -0.5], 1, 1), vec![0.25, -0.5]);
+        assert_eq!(
+            convert_channels(&[1.0, 2.0, 3.0, 0.0, 3.0, 6.0], 3, 1),
+            vec![2.0, 3.0]
+        );
+    }
+
+    #[test]
+    fn stateful_resampler_preserves_stereo_channel_order() {
+        let mut resampler = LinearResampler::new(2, 24_000, 48_000);
+        let out = resampler.push(&[0.0, 100.0, 10.0, 110.0, 20.0, 120.0]);
+        assert_eq!(out, vec![0.0, 100.0, 5.0, 105.0, 10.0, 110.0, 15.0, 115.0]);
     }
 }

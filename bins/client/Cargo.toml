@@ -17,3 +17,6 @@ icu_provider = { version = "2.4", features = ["logging"] }
 # Pure-Rust MP3/WAV decoder + runtime dlopen for libpulse-simple / libasound (no pkg-config/dev headers)
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "adpcm"] }
 libloading = "0.8"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "0.15"
