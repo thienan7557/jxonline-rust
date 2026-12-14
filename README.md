@@ -69,6 +69,8 @@ SKIP_BUILD=1 ./packaging/macos/build_app.sh # reuse an existing target/{release,
 
 The bundle is ad-hoc signed for local use only (no Developer ID notarization yet). Built locally it carries no quarantine attribute, so it opens normally; only if the file gains a quarantine flag (for example downloaded or copied from another machine) will Gatekeeper require a right-click → **Open** on first launch. With `LINK_DATA=1` the data symlink is absolute, so the bundle only works in place on this machine — moving it breaks the link (rebuild in the default copy mode to take it elsewhere). There is no app icon yet.
 
+On macOS, function keys F1–F12 need the **Fn** key held down (Mission Control claims F3/F4 by default). For development, `JX_WINDOW=1280x720` sets the window size at startup.
+
 ## Asset Tooling
 
 Extract a single file from `.pak` archives:

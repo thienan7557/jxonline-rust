@@ -699,6 +699,16 @@ struct Sync {
     snap: Option<Vec2>,
 }
 
+pub fn parse_window_size(s: &str) -> Option<(u32, u32)> {
+    let sep = s.find(|c| c == 'x' || c == 'X')?;
+    let w: u32 = s[..sep].trim().parse().ok()?;
+    let h: u32 = s[sep + 1..].trim().parse().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some((w.max(320), h.max(320)))
+}
+
 pub fn resolve_data_root(explicit: Option<&str>, exe_dir: &Path, cwd: &Path) -> PathBuf {
     if let Some(path) = explicit {
         return PathBuf::from(path);
@@ -740,6 +750,11 @@ fn main() {
         }
     }
 
+    let (win_w, win_h) = std::env::var("JX_WINDOW")
+        .ok()
+        .and_then(|v| parse_window_size(&v))
+        .unwrap_or((W as u32, H as u32));
+
     App::new()
         .add_plugins(DefaultPlugins.set(bevy::log::LogPlugin {
             // the text shaper warns once per Chinese string; it is harmless
@@ -748,8 +763,9 @@ fn main() {
         }).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "JX Online".into(),
-                resolution: (W as u32, H as u32).into(),
+                resolution: (win_w, win_h).into(),
                 resizable: true,
+                ime_enabled: true,
                 ..default()
             }),
             ..default()
@@ -780,6 +796,7 @@ fn main() {
         .add_systems(
             Update,
             (
+                sync_ime_enabled,
                 typing,
                 ui::buttons,
                 handle_clicks,
@@ -905,7 +922,48 @@ fn spawn_login(
     charsel_ui::spawn_charsel_ui(commands, font_handle);
 }
 
-fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Net>) {
+pub fn insert_text(field: &mut String, text: &str) {
+    for ch in text.chars().filter(|c| !c.is_whitespace()) {
+        if field.chars().count() >= 80 {
+            break;
+        }
+        field.push(ch);
+    }
+}
+
+fn insert_into_focused(f: &mut Form, text: &str) {
+    if f.auth.phase == Phase::CharSelect {
+        if f.auth.creating {
+            insert_text(&mut f.auth.new_char_name, text);
+        }
+    } else if f.auth.phase == Phase::Login {
+        if f.focus_pass {
+            insert_text(&mut f.password, text);
+        } else {
+            insert_text(&mut f.account, text);
+        }
+    }
+}
+
+pub fn ime_should_enable(phase: Phase, creating: bool, in_game: bool) -> bool {
+    !in_game && (phase == Phase::Login || (phase == Phase::CharSelect && creating))
+}
+
+fn sync_ime_enabled(f: Res<Form>, mut win_q: Query<&mut Window>) {
+    let target = ime_should_enable(f.auth.phase, f.auth.creating, f.in_game);
+    for mut w in &mut win_q {
+        if w.ime_enabled != target {
+            w.ime_enabled = target;
+        }
+    }
+}
+
+fn typing(
+    mut ev: MessageReader<KeyboardInput>,
+    mut ime_ev: MessageReader<Ime>,
+    mut f: ResMut<Form>,
+    net: Res<Net>,
+) {
     for e in ev.read() {
         if !e.state.is_pressed() || f.in_game {
             continue;
@@ -938,21 +996,17 @@ fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Ne
             }
             _ => {
                 if let Some(t) = &e.text {
-                    for ch in t.chars().filter(|c| !c.is_control() && !c.is_whitespace()) {
-                        if creating {
-                            if f.auth.new_char_name.len() < 80 {
-                                f.auth.new_char_name.push(ch);
-                            }
-                        } else if f.auth.phase == Phase::Login {
-                            let s =
-                                if f.focus_pass { &mut f.password } else { &mut f.account };
-                            if s.len() < 80 {
-                                s.push(ch);
-                            }
-                        }
-                    }
+                    insert_into_focused(&mut f, t);
                 }
             }
+        }
+    }
+    for e in ime_ev.read() {
+        if f.in_game {
+            continue;
+        }
+        if let Ime::Commit { value, .. } = e {
+            insert_into_focused(&mut f, value);
         }
     }
 }
@@ -3920,5 +3974,59 @@ mod tests {
         std::fs::write(base.join("a.txt"), b"x").expect("write file");
         assert!(!Files::scan(&base).is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_window_size_cases() {
+        assert_eq!(parse_window_size("800x600"), Some((800, 600)));
+        assert_eq!(parse_window_size("1280x720"), Some((1280, 720)));
+        assert_eq!(parse_window_size("800"), None);
+        assert_eq!(parse_window_size("800x"), None);
+        assert_eq!(parse_window_size("0x600"), None);
+        assert_eq!(parse_window_size("800x0"), None);
+        assert_eq!(parse_window_size("axb"), None);
+        assert_eq!(parse_window_size("800x600x2"), None);
+        assert_eq!(parse_window_size("800X600"), Some((800, 600)));
+        assert_eq!(parse_window_size("1x600"), Some((320, 600)));
+    }
+
+    #[test]
+    fn insert_text_cases() {
+        let mut field = String::new();
+        insert_text(&mut field, "Nguyễn");
+        assert_eq!(field, "Nguyễn");
+        insert_text(&mut field, " a b\tc ");
+        assert_eq!(field, "Nguyễnabc");
+        let before = field.clone();
+        insert_text(&mut field, "");
+        assert_eq!(field, before);
+
+        let mut long = "x".repeat(79);
+        insert_text(&mut long, "áé");
+        assert_eq!(long.chars().count(), 80);
+        assert!(long.ends_with('á'));
+        insert_text(&mut long, "y");
+        assert_eq!(long.chars().count(), 80);
+
+        let mut full = "z".repeat(80);
+        insert_text(&mut full, "more");
+        assert_eq!(full, "z".repeat(80));
+        let mut blank = String::new();
+        insert_text(&mut blank, "   \t  ");
+        assert!(blank.is_empty());
+    }
+
+    #[test]
+    fn ime_should_enable_truth_table() {
+        assert!(ime_should_enable(Phase::Login, false, false));
+        assert!(ime_should_enable(Phase::Login, true, false));
+        assert!(ime_should_enable(Phase::CharSelect, true, false));
+        assert!(!ime_should_enable(Phase::CharSelect, false, false));
+        assert!(!ime_should_enable(Phase::Selecting, true, false));
+        assert!(!ime_should_enable(Phase::Selecting, false, false));
+        for phase in [Phase::Login, Phase::CharSelect, Phase::Selecting] {
+            assert!(!ime_should_enable(phase, false, true));
+            assert!(!ime_should_enable(phase, true, true));
+        }
     }
 }

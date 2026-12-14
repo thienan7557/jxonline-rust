@@ -162,6 +162,7 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
+                overflow: Overflow::clip(),
                 ..default()
             },
             CharListContainer,
@@ -315,9 +316,14 @@ pub fn sync_charsel_ui(
     f: Res<Form>,
     font: Res<crate::CjkFont>,
     mouse: Res<ButtonInput<MouseButton>>,
+    win: Query<&Window>,
     mut state: ResMut<CharSelectState>,
     mut commands: Commands,
-    mut overlay_q: Query<&mut Node, (With<CharSelectOverlay>, Without<CharExtraText>)>,
+    mut overlay_q: Query<
+        &mut Node,
+        (With<CharSelectOverlay>, Without<CharExtraText>, Without<CharListContainer>),
+    >,
+    mut list_q: Query<&mut Node, (With<CharListContainer>, Without<CharExtraText>, Without<CharSelectOverlay>)>,
     mut status_q: Query<
         &mut Text,
         (With<CharStatusText>, Without<CharNameText>, Without<CharExtraText>),
@@ -333,6 +339,7 @@ pub fn sync_charsel_ui(
             Without<CharStatusText>,
             Without<CharNameText>,
             Without<CharSelectOverlay>,
+            Without<CharListContainer>,
         ),
     >,
     mut row_q: Query<
@@ -343,6 +350,17 @@ pub fn sync_charsel_ui(
     let open = f.auth.phase == Phase::CharSelect && !f.in_game;
     for mut n in &mut overlay_q {
         n.display = if open { Display::Flex } else { Display::None };
+    }
+
+    let win_h = win.iter().next().map(|w| w.height()).unwrap_or(600.0);
+    let overhead = if extra_char_count(f.auth.chars.len()) > 0 {
+        308.0
+    } else {
+        279.0
+    };
+    let list_cap = (win_h - 40.0 - overhead).max(80.0);
+    for mut n in &mut list_q {
+        n.max_height = Val::Px(list_cap);
     }
 
     let sig = char_signature(&f.auth.chars);
