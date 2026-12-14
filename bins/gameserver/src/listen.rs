@@ -58,7 +58,7 @@ pub(crate) struct Account {
     pub account_id: i64,
     pub role: Option<Role>,
     // Disconnected characters must not keep simulating while SQLite is unavailable.
-    pending_close: Option<PersistedCharacter>,
+    pub(crate) pending_close: Option<PersistedCharacter>,
 }
 
 #[derive(Default)]

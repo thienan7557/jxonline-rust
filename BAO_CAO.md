@@ -96,3 +96,31 @@
 - Nguyên nhân: `emit_script_outcome` (`bins/gameserver/src/listen.rs`) không gửi `inv_lines()`; client chỉ thay danh sách túi khi nhận `inv_end` (lệnh `inv` chỉ chạy lúc vào game), nên "[草鞋]" xuất hiện trong hội thoại nhưng túi trên client trống tới khi đăng nhập lại. Nhặt đồ và mua shop đã gửi lại túi nên không bị.
 - Sửa: thêm cờ `ScriptOutcome.bag_changed` (`lua_vm.rs`), đặt `true` ngay sau `stats.bag.push(item)` trong `cb_add_item`; `emit_script_outcome` gửi `role.stats.inv_lines()` (gồm `bag …` + `inv_end`) khi cờ bật. `DelItem`/`AddEventItem`/`HaveItem` chỉ đụng `event_items` (không phải `stats.bag`) nên không cần cờ; `cb_add_item` là điểm duy nhất trong `lua_vm.rs` sửa `stats.bag`.
 - Test mới (tầng `command`, chạy `talk`/`choose` qua `run_role_script`): `newbie_task_46_reward_over_protocol_resends_bag_to_client` — chuỗi 小渔 → `choose 0` → 天王帮众 → 小渔, nam nhận 草鞋 (5,0,1) và nữ nhận 绣鞋 (5,2,1); khẳng định phản hồi bước nhận thưởng chứa `bag 0 <uid> 5 <particular> …` trước `inv_end`, và lần nói chuyện sau không gửi lại `inv_end`. Đã kiểm: tắt bước gửi `inv_lines` thì test fail.
+
+## M3.1 — hồi sinh sau khi chết về đúng điểm đã lưu (`rev_pos`)
+
+### Ngữ nghĩa đã chốt
+
+- `stats.rev_pos = (rev_world, rev_index)` (`player.rs`; lưu/đọc qua cột `rev_world`/`rev_index` ở `store.rs` và `listen.rs`; mặc định `(53, 0)`). Script đặt bằng `SetRevPos(world, idx)` (`lua_vm.rs` `cb_set_rev_pos`), ví dụ `SetRevPos(25,15)` ở `巴陵县_唐门弟子对话.lua`.
+- `rev_index` là khóa trong `\settings\RevivePos.ini`, mục `[rev_world]`: dòng `idx=x,y` (đơn vị tọa độ scene, cùng hệ với `role.x/y` và `loaded_worlds`); dòng `region=a,b` chỉ là khoảng chỉ số, bỏ qua. Nguồn đối chiếu: bản gốc `KSubWorldSet::GetRevivalPosFromId` (`original-jxonline-minhphung/shared/Core/Src/KSubWorldSet.cpp`) tra đúng `[world]` + khóa `idx`. Ví dụ: `(25,15)` → (128896,165856), `(25,16)` → (132800,163200), `(53,19)` → (52032,101696); mặc định `(53,0)` không có trong ini nên không phải điểm hồi sinh thật.
+- Không cần thêm cột schema: tọa độ suy từ `RevivePos.ini` (nạp trong `build_npcs`, `combat.rs::parse_revive_points`/`register_revive_points`), không bịa tọa độ.
+
+### Hành vi chết/hồi sinh (`combat.rs`, nhánh chết trong `tick_npcs`)
+
+- Điểm đến = điểm đã lưu nếu thỏa cả ba: `(rev_world, rev_index)` có trong `RevivePos.ini`, `rev_world` đã nạp (`loaded_worlds`), và điểm đi được trên dữ liệu chướng ngại. Khi đó `role.world`, `role.x/y` và `pending_warp` đều đặt theo điểm này (kể cả đổi world, ví dụ chết ở map luyện với `rev_world=25` thì về Đường Môn).
+- Ngược lại fallback đúng như cũ: tâm/spawn của world hiện tại (`loaded_worlds[role.world]`). Không panic với `rev_pos` lạ/chưa đặt.
+- Giữ nguyên: hồi đầy sinh lực/nội lực/thể lực, `fight_state = 0`, không phạt thêm khi chết, `save_pending = true`.
+- Cổng đã kiểm trên dữ liệu thật: mọi điểm trong `RevivePos.ini` thuộc world 25 và 53 đều đi được (test `real_revive_points_of_loaded_worlds_are_walkable`).
+
+### Test (trong `combat.rs`)
+
+- `death_warps_to_saved_revive_point_in_another_world`, `death_warps_to_saved_revive_point_in_same_world`, `death_falls_back_to_current_world_center_without_valid_revive_point` (5 trường hợp: `(53,0)`, index lạ, world chưa nạp, điểm bị chặn, `(-1,-1)`), `killed_npc_disappears_then_revives_at_spawn_after_revive_ticks`, `template_revive_ticks_never_below_minimum_for_walking_monsters`, `parse_revive_points_*`, `real_revive_pos_ini_matches_known_points`.
+- Đã kiểm: vô hiệu hóa việc dùng điểm đã lưu (hành vi cũ) thì hai test `death_warps_to_saved_revive_point_*` fail; các test còn lại vẫn pass.
+- Test dựng `Account` nên `pending_close` ở `listen.rs` đổi từ private sang `pub(crate)` (thay đổi duy nhất ở `listen.rs`).
+
+### Giới hạn còn lại
+
+- `SetRevPos(idx)` một đối số (các script rương/储物箱 như `襄阳-储物箱1.lua`: `SetRevPos(29)`): bản gốc coi là world hiện tại + `idx`; `cb_set_rev_pos` hiện lưu `(idx, 0)` nên lúc chết sẽ không tra được và rơi về fallback. Sửa `cb_set_rev_pos` thuộc `lua_vm.rs` (ngoài phạm vi lát này, đang có thay đổi song song) — việc riêng.
+- `rev_pos` chỉ dùng cho nhánh quái giết người; chưa có luồng chết do PK/bẫy/sự kiện khác, chưa có `SetTempRevPos`/`SetLogoutRV`.
+- Đoạn trên M2.2 nói “chưa có luồng chết/hồi sinh dùng `rev_pos`” là đúng trước lát này; từ M3.1 chết do quái sẽ dùng `rev_pos`.
+- Các trường lưu vẫn chỉ gồm `rev_world`/`rev_index`; điểm hồi sinh luôn là điểm cố định trong ini, không lưu tọa độ tự do.

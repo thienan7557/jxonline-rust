@@ -1,6 +1,7 @@
 //! Monster template loading (`NpcS.txt`), Lua-driven level stat scaling, combat math, and 18 FPS AI.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 use jx_data::{is_blocked, locate, DataRoot, Obstacles, TabFile};
 
@@ -161,7 +162,60 @@ impl NpcInstance {
     }
 }
 
+pub type RevivePoints = HashMap<(i32, i32), (i32, i32)>;
+
+/// `\settings\RevivePos.ini`: `[world_id]` sections, `region=a,b`, then `index=x,y` (scene units).
+/// The saved `rev_pos = (world_id, index)` is looked up exactly as `KSubWorldSet::GetRevivalPosFromId` does.
+pub fn parse_revive_points(txt: &str) -> RevivePoints {
+    let mut out = RevivePoints::new();
+    let mut world: Option<i32> = None;
+    for line in txt.lines() {
+        let line = line.trim();
+        if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            world = sec.trim().parse().ok();
+            continue;
+        }
+        let (Some(w), Some((k, v))) = (world, line.split_once('=')) else {
+            continue;
+        };
+        let (Ok(idx), Some((xs, ys))) = (k.trim().parse::<i32>(), v.split_once(',')) else {
+            continue;
+        };
+        if let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>()) {
+            out.insert((w, idx), (x, y));
+        }
+    }
+    out
+}
+
+fn revive_registry() -> &'static Mutex<RevivePoints> {
+    static REGISTRY: OnceLock<Mutex<RevivePoints>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(RevivePoints::new()))
+}
+
+pub fn register_revive_points(points: RevivePoints) {
+    revive_registry().lock().expect("revive points").extend(points);
+}
+
+pub fn revive_point(rev_pos: (i32, i32)) -> Option<(i32, i32)> {
+    revive_registry().lock().expect("revive points").get(&rev_pos).copied()
+}
+
+/// Saved revive point if its world is loaded and the point is walkable; `None` means use the old fallback.
+fn resolve_revive_target(
+    rev_pos: (i32, i32),
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+) -> Option<(i32, i32, i32)> {
+    let (x, y) = revive_point(rev_pos)?;
+    let world = rev_pos.0;
+    (loaded_worlds.contains_key(&world) && walkable(obstacles, world, x, y)).then_some((world, x, y))
+}
+
 pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTable) -> Vec<NpcInstance> {
+    if let Ok(txt) = root.read_text(r"\settings\RevivePos.ini") {
+        register_revive_points(parse_revive_points(&txt));
+    }
     let mut eval = NpcLevelScriptEvaluator::new(root);
     let mut cache: HashMap<(i32, i16), NpcComputedStats> = HashMap::new();
     let mut out = Vec::new();
@@ -378,10 +432,16 @@ pub fn tick_npcs(
                         role.pending_events.push(format!("phit {} {dmg}", npc.id));
                         role.stat_dirty = true;
                         if role.stats.life <= 0 {
-                            let (sx, sy) = loaded_worlds
-                                .get(&role.world)
-                                .copied()
-                                .unwrap_or((role.x, role.y));
+                            let (dw, sx, sy) =
+                                resolve_revive_target(role.stats.rev_pos, loaded_worlds, obstacles)
+                                    .unwrap_or_else(|| {
+                                        let (fx, fy) = loaded_worlds
+                                            .get(&role.world)
+                                            .copied()
+                                            .unwrap_or((role.x, role.y));
+                                        (role.world, fx, fy)
+                                    });
+                            role.world = dw;
                             role.x = sx;
                             role.y = sy;
                             role.stats.fight_state = 0;
@@ -389,7 +449,7 @@ pub fn tick_npcs(
                             role.stats.mana = role.stats.mana_max;
                             role.stats.stamina = role.stats.stamina_max;
                             role.pending_msgs.push("Bạn bị trọng thương và đã hồi thành!".into());
-                            role.pending_warp = Some((role.world, sx, sy));
+                            role.pending_warp = Some((dw, sx, sy));
                             role.save_pending = true;
                             npc.aggro = None;
                         }
@@ -482,5 +542,261 @@ pub fn tick_npcs(
                 npc.state = NpcState::Stand;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listen::{Account, Role};
+    use crate::player::{CharacterStats, PlayerTables};
+    use std::path::Path;
+
+    const TRAIN: i32 = 9001;
+    const HOME: i32 = 9025;
+    const TRAIN_SPAWN: (i32, i32) = (2000, 2000);
+    const HOME_SPAWN: (i32, i32) = (7000, 7000);
+
+    fn open_root() -> Option<DataRoot> {
+        DataRoot::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server")).ok()
+    }
+
+    fn open_grid() -> Obstacles {
+        Box::new([0u8; 16 * 32])
+    }
+
+    fn grid_for(obstacles: &mut HashMap<(i32, i32, i32), Obstacles>, world: i32, x: i32, y: i32) {
+        let ((rx, ry), _) = locate(x, y);
+        obstacles.entry((world, rx, ry)).or_insert_with(open_grid);
+    }
+
+    fn make_role(tables: &PlayerTables, rev_pos: (i32, i32)) -> Role {
+        let mut stats = CharacterStats::new_wood(tables);
+        stats.rev_pos = rev_pos;
+        stats.fight_state = 1;
+        stats.life = 1;
+        Role {
+            name: "R".into(),
+            world: TRAIN,
+            x: 2000,
+            y: 2000,
+            stats,
+            stat_dirty: false,
+            last_combat_tick: 0,
+            last_trap_id: 0,
+            dialog: None,
+            active_sale: None,
+            pending_events: Vec::new(),
+            pending_msgs: Vec::new(),
+            pending_warp: None,
+            character_id: 1,
+            account_id: 1,
+            save_pending: false,
+        }
+    }
+
+    fn make_npc(kind: i16) -> NpcInstance {
+        NpcInstance {
+            id: 1,
+            world: TRAIN,
+            template: 0,
+            name: "wolf".into(),
+            script: String::new(),
+            kind,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 2000,
+            spawn_y: 2000,
+            x: 2000,
+            y: 2040,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 4,
+            revive_ticks: 360,
+            has_drops: false,
+            state: NpcState::Stand,
+            aggro: Some("acct".into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+        }
+    }
+
+    fn account_with(role: Role) -> HashMap<String, Account> {
+        let mut accounts = HashMap::new();
+        accounts.insert(
+            "acct".to_string(),
+            Account {
+                account_id: 1,
+                role: Some(role),
+                pending_close: None,
+            },
+        );
+        accounts
+    }
+
+    /// Ticks until the NPC kills the role; returns the role as left by the death branch.
+    fn run_until_death(
+        rev_pos: (i32, i32),
+        loaded: &HashMap<i32, (i32, i32)>,
+        obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    ) -> Option<Role> {
+        let root = open_root()?;
+        let tables = PlayerTables::load(&root);
+        let mut accounts = account_with(make_role(&tables, rev_pos));
+        let mut npcs = vec![make_npc(0)];
+        let safe = HashMap::new();
+        for now in 1..=400u64 {
+            tick_npcs(now, &mut accounts, &mut npcs, obstacles, loaded, &safe);
+            let role = accounts.get("acct").and_then(|a| a.role.as_ref()).unwrap();
+            if role.pending_warp.is_some() {
+                return accounts.remove("acct").and_then(|a| a.role);
+            }
+        }
+        panic!("npc never killed the role");
+    }
+
+    fn two_world_setup() -> (HashMap<i32, (i32, i32)>, HashMap<(i32, i32, i32), Obstacles>) {
+        let loaded = HashMap::from([(TRAIN, TRAIN_SPAWN), (HOME, HOME_SPAWN)]);
+        let mut obstacles = HashMap::new();
+        grid_for(&mut obstacles, TRAIN, 2000, 2000);
+        grid_for(&mut obstacles, TRAIN, 2000, 2040);
+        grid_for(&mut obstacles, HOME, 7000, 7000);
+        grid_for(&mut obstacles, HOME, 8000, 9000);
+        (loaded, obstacles)
+    }
+
+    #[test]
+    fn parse_revive_points_reads_sections_and_skips_region_lines() {
+        let pts = parse_revive_points("[25]\r\nregion=15,16\r\n15=128896,165856\r\n16=132800,163200\r\n\r\n[53]\r\nregion=19,19\r\n19=52032,101696\r\n");
+        assert_eq!(pts.get(&(25, 15)), Some(&(128896, 165856)));
+        assert_eq!(pts.get(&(25, 16)), Some(&(132800, 163200)));
+        assert_eq!(pts.get(&(53, 19)), Some(&(52032, 101696)));
+        assert_eq!(pts.len(), 3);
+        assert_eq!(pts.get(&(53, 0)), None);
+    }
+
+    #[test]
+    fn real_revive_pos_ini_matches_known_points() {
+        let Some(root) = open_root() else { return };
+        let txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+        let pts = parse_revive_points(&txt);
+        assert_eq!(pts.get(&(25, 15)), Some(&(128896, 165856)));
+        assert_eq!(pts.get(&(53, 19)), Some(&(52032, 101696)));
+        assert_eq!(pts.get(&(53, 0)), None, "default rev_pos (53,0) is not a real revive point");
+    }
+
+    #[test]
+    fn death_warps_to_saved_revive_point_in_another_world() {
+        register_revive_points(HashMap::from([((HOME, 15), (8000, 9000))]));
+        let (loaded, obstacles) = two_world_setup();
+        let Some(role) = run_until_death((HOME, 15), &loaded, &obstacles) else { return };
+        assert_eq!(role.pending_warp, Some((HOME, 8000, 9000)));
+        assert_eq!((role.world, role.x, role.y), (HOME, 8000, 9000));
+        assert_eq!(role.stats.life, role.stats.life_max);
+        assert_eq!(role.stats.fight_state, 0);
+        assert!(role.save_pending);
+    }
+
+    #[test]
+    fn death_warps_to_saved_revive_point_in_same_world() {
+        register_revive_points(HashMap::from([((TRAIN, 3), (2000, 2040))]));
+        let (loaded, obstacles) = two_world_setup();
+        let Some(role) = run_until_death((TRAIN, 3), &loaded, &obstacles) else { return };
+        assert_eq!(role.pending_warp, Some((TRAIN, 2000, 2040)));
+    }
+
+    #[test]
+    fn death_falls_back_to_current_world_center_without_valid_revive_point() {
+        register_revive_points(HashMap::from([
+            ((9777, 1), (100, 100)),
+            ((HOME, 40), (50_000, 50_000)),
+        ]));
+        let (loaded, obstacles) = two_world_setup();
+        let expected = Some((TRAIN, TRAIN_SPAWN.0, TRAIN_SPAWN.1));
+        for rev_pos in [
+            (53, 0),
+            (HOME, 99),
+            (9777, 1),
+            (HOME, 40),
+            (-1, -1),
+        ] {
+            let Some(role) = run_until_death(rev_pos, &loaded, &obstacles) else { return };
+            assert_eq!(role.pending_warp, expected, "rev_pos {rev_pos:?}");
+            assert_eq!((role.world, role.x, role.y), (TRAIN, TRAIN_SPAWN.0, TRAIN_SPAWN.1));
+            assert_eq!(role.stats.life, role.stats.life_max);
+        }
+    }
+
+    #[test]
+    fn killed_npc_disappears_then_revives_at_spawn_after_revive_ticks() {
+        let (loaded, obstacles) = two_world_setup();
+        let mut npc = make_npc(0);
+        npc.aggro = None;
+        npc.hp = 0;
+        npc.x = 2500;
+        npc.y = 2600;
+        let death_tick = 1000u64;
+        let revive_at = death_tick + npc.revive_ticks;
+        npc.state = NpcState::Dead { death_tick, revive_at };
+        let mut npcs = vec![npc];
+        let mut accounts: HashMap<String, Account> = HashMap::new();
+        let safe = HashMap::new();
+
+        assert!(npcs[0].visible_at(death_tick + 45));
+        assert!(!npcs[0].visible_at(death_tick + 46));
+        tick_npcs(revive_at - 1, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+        assert!(matches!(npcs[0].state, NpcState::Dead { .. }));
+        assert_eq!(npcs[0].hp, 0);
+        assert_eq!((npcs[0].x, npcs[0].y), (2500, 2600));
+
+        tick_npcs(revive_at, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+        assert_eq!(npcs[0].state, NpcState::Stand);
+        assert_eq!(npcs[0].hp, npcs[0].hp_max);
+        assert_eq!((npcs[0].x, npcs[0].y), (npcs[0].spawn_x, npcs[0].spawn_y));
+        assert!(npcs[0].visible_at(revive_at));
+    }
+
+    #[test]
+    fn template_revive_ticks_never_below_minimum_for_walking_monsters() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        assert!(!table.rows.is_empty());
+        for tpl in &table.rows {
+            if tpl.walk_speed == 0 {
+                assert!(tpl.revive_ticks >= 27);
+            } else {
+                assert!(tpl.revive_ticks >= 180, "revive_ticks {}", tpl.revive_ticks);
+            }
+        }
+    }
+
+    #[test]
+    fn real_revive_points_of_loaded_worlds_are_walkable() {
+        let Some(root) = open_root() else { return };
+        let report = crate::boot::boot(&root);
+        let slots: Vec<_> = report.worlds.into_iter().filter(|w| w.id == 25 || w.id == 53).collect();
+        let maps = crate::region::load_all(&root, &slots);
+        let txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+        let pts = parse_revive_points(&txt);
+        let mut obstacles: HashMap<(i32, i32, i32), Obstacles> = HashMap::new();
+        for m in &maps {
+            for (k, g) in &m.obstacles {
+                obstacles.insert((m.id, k.0, k.1), g.clone());
+            }
+        }
+        let mut checked = 0;
+        for ((w, idx), (x, y)) in &pts {
+            if maps.iter().any(|m| m.id == *w) {
+                assert!(walkable(&obstacles, *w, *x, *y), "revive point ({w},{idx}) = ({x},{y}) not walkable");
+                checked += 1;
+            }
+        }
+        assert!(maps.is_empty() || checked >= 3, "checked {checked}");
     }
 }
