@@ -234,6 +234,10 @@ fn display_map_name(dir: Option<&Path>) -> String {
     match raw.as_str() {
         "" => "Giang Hồ".to_string(),
         "巴陵县" => "Ba Lăng Huyện".to_string(),
+        "唐门" => "Đường Môn".to_string(),
+        "武陵山" => "Vũ Lăng Sơn".to_string(),
+        "白水洞迷宫" => "Bạch Thủy Động Mê Cung".to_string(),
+        "伏流洞迷宫" => "Phục Lưu Động Mê Cung".to_string(),
         "南岳镇" => "Nam Nhạc Trấn".to_string(),
         "桃花源" => "Đào Hoa Nguyên".to_string(),
         "稻香村" => "Đạo Hương Thôn".to_string(),
@@ -1006,6 +1010,26 @@ mod tests {
         assert!(evw > COMPACT_VP_W && evh > COMPACT_VP_H);
         assert!(esc > 0.25 && esc <= 1.5);
         assert_eq!((eox, eoy), (0.0, 0.0));
+    }
+
+    #[test]
+    fn display_map_name_covers_loaded_tier1_maps() {
+        let cases = [
+            ("53", "两湖区/巴陵县", "Ba Lăng Huyện"),
+            ("25", "西南北区/唐门", "Đường Môn"),
+            ("70", "两湖区/武陵山/武陵山", "Vũ Lăng Sơn"),
+            ("71", "两湖区/武陵山/白水洞迷宫", "Bạch Thủy Động Mê Cung"),
+            ("73", "两湖区/武陵山/伏流洞迷宫", "Phục Lưu Động Mê Cung"),
+        ];
+        for (world, rel, want) in cases {
+            let dir = Path::new("data/client/maps").join(rel);
+            let got = display_map_name(Some(&dir));
+            assert_eq!(got, want, "world {world} ({rel})");
+            assert!(
+                !got.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                "world {world} ({rel}) still contains Han characters: {got}"
+            );
+        }
     }
 
     #[test]

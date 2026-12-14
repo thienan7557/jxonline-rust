@@ -307,3 +307,18 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - **Boot**: `boot()` gọi `ViOverlay::load(root)` và trả trong `BootReport.vi_overlay` (giữ nguyên mọi trường/khẳng định cũ; `boots_the_gameserver_tree` chỉ thêm assert `vi_overlay.len() > 0`); `print_report` in dòng `vi overlay 46 entries` sau dòng travel. Chạy thử server với DB tạm (`JX_DB_PATH` file tạm, cổng 0): có file → `vi overlay 46 entries`, `JX_VI_OVERLAY` trỏ file không tồn tại → `vi overlay 0 entries`, cả hai `boot finished`, `tables 55 loaded, 0 missing`.
 - **Test**: `cargo test -p gameserver vi_overlay` 6/6 pass (`tcvn3_table_maps_every_byte_exactly`, `tcvn3_passes_ascii_and_keeps_unknown_bytes_as_latin1`, `translate_prefers_longest_key_and_keeps_unknown_text`, `overlay_translations_are_not_retranslated`, `overlay_path_uses_env_override_or_data_root_parent`, `real_overlay_and_keys_in_repository_scripts`); `boots_the_gameserver_tree` pass.
 - **Chưa làm / lát sau**: chưa nối `translate` vào emit hội thoại (`Say`/`Talk`/`Msg2Player`) trong `listen.rs`/`lua_vm.rs` — thuộc lát wiring sau khi M2.2/M2.4 land. Module hiện để `#![allow(dead_code)]` tạm cho `translate`/`tcvn3_to_unicode`; sẽ bỏ allow khi wiring. Không chạm DB thật, không sửa `listen.rs`/`lua_vm.rs`/script Đường Môn.
+
+## M2.5-client — tên tiếng Việt cho bản đồ tier 1 trên minimap/title
+
+- **Nguyên nhân**: `display_map_name` (`bins/client/src/minimap.rs`) chỉ có danh sách viết cứng 8 tên Hán→Việt, nên các map tier 1 khác đều rơi về fallback nguyên chữ Hán từ tên thư mục (`唐门`, `武陵山`, `白水洞迷宫`, `伏流洞迷宫`).
+- **Đường dẫn đối chiếu**: `data/client/settings/MapList.ini` (GBK, khớp `data/server/settings/MapList.ini` và cấu trúc `data/client/maps/...`), `map_dir` (`bins/client/src/world.rs:53`) lấy `file_name` của thư mục:
+  - world 53 `两湖区\巴陵县` → file `巴陵县` → `Ba Lăng Huyện` (đã có, giữ nguyên).
+  - world 25 `西南北区\唐门\唐门` → file `唐门` → thêm `Đường Môn`.
+  - world 70 `两湖区\武陵山\武陵山` → file `武陵山` → thêm `Vũ Lăng Sơn`.
+  - world 71 `两湖区\武陵山\白水洞迷宫` → file `白水洞迷宫` → thêm `Bạch Thủy Động Mê Cung`.
+  - world 73 `两湖区\武陵山\伏流洞迷宫` → file `伏流洞迷宫` → thêm `Phục Lưu Động Mê Cung`.
+- **Không nối `ui_state.map_name`**: đã kiểm tra cả hai nơi gán (`main.rs:1778`, `main.rs:2754`) — cả hai gán `d.file_name()` thô (tên Hán), không phải tên Việt, và không có nơi nào đọc trường này trong client (`hud_ui.rs:324` chỉ khai báo). Vì vậy sửa tối thiểu là bổ sung 4 mục vào `display_map_name`, không đổi `main.rs`/`hud_ui.rs`.
+- **Test**: thêm unit test `minimap::tests::display_map_name_covers_loaded_tier1_maps` kiểm đủ 5 map tier 1 (53, 25, 70, 71, 73) với đường dẫn thư mục thật theo MapList, khẳng định chuỗi trả về đúng tên Việt và không chứa ký tự Hán (U+4E00..U+9FFF). `cargo test -p client`: 83/83 pass. Gate `~/harness/gates/verify.sh .`: PASS (cargo test toàn workspace).
+- **Ảnh** (local, `out/` đã gitignore, không commit): `out/shots/m2-tangmen-mapname.png` — 800x600, nhân vật `TestHero` đứng ở Đường Môn (world 25, tọa độ `127424, 167520` = 3982, 5235 × 32), minimap/title hiện `Đường Môn` dưới tọa độ `1274, 1675`, không còn `唐门`.
+  - Cách đặt nhân vật: sao lưu DB thật sang file tạm (`JX_DB_PATH=<tạm>/server.sqlite`), sửa trực tiếp trong DB tạm `characters.world=25, x=127424, y=167520` cho `TestHero` (không đụng `data/server.sqlite`), không dùng warp giao thức.
+  - Ghi chú chụp: màn hình máy đang khóa nên `JX_SHOT` mặc định (surface cửa sổ) ra ảnh đen; đã dùng hook local tạm thời trong `main.rs` (camera `RenderTarget::Image` offscreen + `IsDefaultUiCamera`, env `JX_OFFSCREEN=800x600`) để lấy đúng frame render của client thật, sau đó khôi phục `main.rs` (không nằm trong commit).
