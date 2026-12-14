@@ -49,6 +49,10 @@ pub struct NpcTables {
     info: HashMap<String, Vec<String>>,
 }
 
+fn is_normal_npc_type(kind: &str) -> bool {
+    kind == "普通npc" || kind == "NormalNpc"
+}
+
 fn rows(text: &str) -> Vec<Vec<String>> {
     text.lines()
         .map(|l| l.trim_end_matches('\r').split('\t').map(|c| c.trim().to_string()).collect())
@@ -83,7 +87,7 @@ impl NpcTables {
         }
         if let Some(types) = files.text("settings/NpcRes/人物类型.txt") {
             for row in rows(&types).iter().skip(1) {
-                if row.len() > 2 && row[1] == "普通npc" {
+                if row.len() > 2 && is_normal_npc_type(&row[1]) {
                     t.folders.insert(row[0].clone(), row[2].clone());
                 }
             }
@@ -682,5 +686,14 @@ mod tests {
         assert_eq!(smith.dirs, 1);
         let child = npcs.stand_anim(360).expect("child template 360");
         assert_eq!(child.dirs, 8);
+    }
+
+    #[test]
+    fn normal_npc_type_accepts_old_and_new_labels() {
+        assert!(is_normal_npc_type("普通npc"));
+        assert!(is_normal_npc_type("NormalNpc"));
+        assert!(!is_normal_npc_type("特殊npc"));
+        assert!(!is_normal_npc_type("SpecialNpc"));
+        assert!(!is_normal_npc_type(""));
     }
 }

@@ -3,7 +3,7 @@
 //! Layout: `data/client/...` and `data/server/...`, mirroring the virtual
 //! path. `\settings\tong\TongSet.ini` becomes `settings/tong/TongSet.ini`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,8 +45,17 @@ struct Job {
     required: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct SkippedEntry {
+    path: String,
+    pak: PathBuf,
+    fallback_pak: Option<PathBuf>,
+}
+
 struct Catalog {
     paks: Vec<PakFile>,
+    skipped: Vec<SkippedEntry>,
+    read_was_skipped: bool,
 }
 
 impl Catalog {
@@ -61,15 +70,95 @@ impl Catalog {
             eprintln!("ok");
             paks.push(pak);
         }
-        Ok(Self { paks })
+        Ok(Self {
+            paks,
+            skipped: Vec::new(),
+            read_was_skipped: false,
+        })
+    }
+
+    fn last_read_skipped(&self) -> bool {
+        self.read_was_skipped
+    }
+
+    fn write_skipped_report(&self, path: &Path) -> Result<(), String> {
+        let mut by_pak: BTreeMap<PathBuf, usize> = BTreeMap::new();
+        let mut total = 0usize;
+        let mut recovered = 0usize;
+        let mut seen: HashSet<(String, PathBuf, Option<PathBuf>)> = HashSet::new();
+        let mut content = String::new();
+        for entry in &self.skipped {
+            if !seen.insert((
+                entry.path.clone(),
+                entry.pak.clone(),
+                entry.fallback_pak.clone(),
+            )) {
+                continue;
+            }
+            match &entry.fallback_pak {
+                None => {
+                    total += 1;
+                    *by_pak.entry(entry.pak.clone()).or_default() += 1;
+                    content.push_str(&format!("{}\t{}\n", entry.path, entry.pak.display()));
+                }
+                Some(used) => {
+                    recovered += 1;
+                    content.push_str(&format!(
+                        "FALLBACK\t{}\t{}\t{}\n",
+                        entry.path,
+                        entry.pak.display(),
+                        used.display()
+                    ));
+                }
+            }
+        }
+        std::fs::write(path, &content).map_err(|e| format!("write {}: {e}", path.display()))?;
+        let groups: Vec<String> = by_pak
+            .iter()
+            .map(|(pak, n)| {
+                let name = pak
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| pak.display().to_string());
+                format!("{name}×{n}")
+            })
+            .collect();
+        eprintln!(
+            "skipped unsupported compression: {total} entries ({}); {recovered} recovered via fallback",
+            groups.join(", ")
+        );
+        Ok(())
     }
 
     fn read(&mut self, virtual_path: &str) -> Result<Option<Vec<u8>>, String> {
         let gbk = encode_virtual_path(virtual_path)?;
         let id = file_name_to_id(&gbk);
+        self.read_was_skipped = false;
+        let mut skipped_here: Vec<PathBuf> = Vec::new();
         for pak in &mut self.paks {
-            if let Some(bytes) = pak.read_id(id)? {
-                return Ok(Some(bytes));
+            match pak.read_id(id) {
+                Ok(Some(bytes)) => {
+                    for skipped_pak in skipped_here {
+                        self.skipped.push(SkippedEntry {
+                            path: virtual_path.to_string(),
+                            pak: skipped_pak,
+                            fallback_pak: Some(pak.path.clone()),
+                        });
+                    }
+                    return Ok(Some(bytes));
+                }
+                Ok(None) => {}
+                Err(e) if e.starts_with("unsupported compression ") => {
+                    self.read_was_skipped = true;
+                    self.skipped.push(SkippedEntry {
+                        path: virtual_path.to_string(),
+                        pak: pak.path.clone(),
+                        fallback_pak: None,
+                    });
+                    skipped_here.push(pak.path.clone());
+                    continue;
+                }
+                Err(e) => return Err(e),
             }
         }
         Ok(None)
@@ -235,7 +324,9 @@ fn run(config: &Config) -> Result<(), String> {
         let bytes = match catalog.read(&job.path)? {
             Some(bytes) => bytes,
             None => {
-                if job.required {
+                if catalog.last_read_skipped() {
+                    // Recorded in the skipped report; not a missing/region-miss file.
+                } else if job.required {
                     if need_server {
                         missing_server.push(job.path.clone());
                     }
@@ -328,6 +419,7 @@ fn run(config: &Config) -> Result<(), String> {
     missing_client.sort();
     write_report(&out_root.join("missing-server.txt"), &missing_server)?;
     write_report(&out_root.join("missing-client.txt"), &missing_client)?;
+    catalog.write_skipped_report(&out_root.join("skipped-unsupported.txt"))?;
 
     eprintln!();
     eprintln!("server files written: {wrote_server}");
@@ -414,7 +506,9 @@ fn fill_client(config: &Config) -> Result<(), String> {
             match catalog.read(&job.path)? {
                 Some(bytes) => bytes,
                 None => {
-                    if job.required {
+                    if catalog.last_read_skipped() {
+                        // Recorded in the skipped report; not a missing/region-miss file.
+                    } else if job.required {
                         missing.push(job.path);
                     } else if job.path.to_ascii_lowercase().contains("region_c.dat") {
                         region_miss += 1;
@@ -514,6 +608,7 @@ fn fill_client(config: &Config) -> Result<(), String> {
     missing.sort();
     missing.dedup();
     write_report(&out_root.join("missing-client.txt"), &missing)?;
+    catalog.write_skipped_report(&out_root.join("skipped-client.txt"))?;
     eprintln!();
     eprintln!("shared script files copied: {shared_script}");
     eprintln!("shared settings copied: {shared_settings}");
@@ -1120,7 +1215,11 @@ fn export_spr(config: &Config) -> Result<(), String> {
                         write_side(&config.out_root, "client", &canon, &b)?;
                         ok += 1;
                     }
-                    Ok(None) => miss.push(found),
+                    Ok(None) => {
+                        if !catalog.last_read_skipped() {
+                            miss.push(found);
+                        }
+                    }
                     Err(e) => {
                         eprintln!("skip {found}: {e}");
                         miss.push(found);
@@ -1130,6 +1229,7 @@ fn export_spr(config: &Config) -> Result<(), String> {
         }
     }
     eprintln!("spr exported {ok}, missing {}", miss.len());
+    catalog.write_skipped_report(&config.out_root.join("skipped-spr.txt"))?;
     write_report(&config.out_root.join("missing-spr.txt"), &miss)
 }
 
@@ -1204,7 +1304,11 @@ fn export_ground(config: &Config) -> Result<(), String> {
                 write_side(&root, "client", &n, &b)?;
                 ok += 1;
             }
-            Ok(None) => miss.push(n),
+            Ok(None) => {
+                if !catalog.last_read_skipped() {
+                    miss.push(n);
+                }
+            }
             Err(e) => {
                 eprintln!("skip {n}: {e}");
                 miss.push(n);
@@ -1212,6 +1316,7 @@ fn export_ground(config: &Config) -> Result<(), String> {
         }
     }
     eprintln!("ground exported {ok}, missing {}", miss.len());
+    catalog.write_skipped_report(&root.join("skipped-ground.txt"))?;
     write_report(&root.join("missing-ground.txt"), &miss)
 }
 
@@ -1261,6 +1366,14 @@ fn ground_names(d: &[u8], out: &mut HashSet<String>) {
     }
 }
 
+fn is_normal_npc_type(kind: &str) -> bool {
+    kind == "普通npc" || kind == "NormalNpc"
+}
+
+fn is_special_npc_type(kind: &str) -> bool {
+    kind == "特殊npc" || kind == "SpecialNpc"
+}
+
 /// Stand/walk sprites of every ordinary NPC type (`人物类型.txt` + `普通npc资源.txt`).
 fn export_npc(config: &Config) -> Result<(), String> {
     let root = config.out_root.clone();
@@ -1278,7 +1391,7 @@ fn export_npc(config: &Config) -> Result<(), String> {
     let (mut ok, mut miss) = (0u32, Vec::new());
     for line in types.lines().skip(1) {
         let c: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-        if c.len() < 3 || c[1] != "普通npc" {
+        if c.len() < 3 || !is_normal_npc_type(c[1]) {
             continue;
         }
         let Some(row) = rows.get(c[0]) else { continue };
@@ -1295,11 +1408,17 @@ fn export_npc(config: &Config) -> Result<(), String> {
                     write_side(&root, "client", &canon, &b)?;
                     ok += 1;
                 }
-                _ => miss.push(path),
+                Ok(None) => {
+                    if !catalog.last_read_skipped() {
+                        miss.push(path);
+                    }
+                }
+                Err(_) => miss.push(path),
             }
         }
     }
     eprintln!("npc sprites exported {ok}, missing {}", miss.len());
+    catalog.write_skipped_report(&root.join("skipped-npc.txt"))?;
     write_report(&root.join("missing-npc.txt"), &miss)
 }
 
@@ -1349,7 +1468,12 @@ fn export_player(config: &Config) -> Result<(), String> {
             write_client_canon(&root, action_tbl, &b)?;
             ok += 1;
         }
-        _ => miss.push(action_tbl.to_string()),
+        Ok(None) => {
+            if !catalog.last_read_skipped() {
+                miss.push(action_tbl.to_string());
+            }
+        }
+        Err(_) => miss.push(action_tbl.to_string()),
     }
 
     let mut wanted_actions: Vec<String> = [
@@ -1373,7 +1497,7 @@ fn export_player(config: &Config) -> Result<(), String> {
 
     for line in types.lines().skip(1) {
         let c: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-        if c.len() < 3 || c[1] != "特殊npc" {
+        if c.len() < 3 || !is_special_npc_type(c[1]) {
             continue;
         }
         let name = c[0].trim();
@@ -1409,7 +1533,12 @@ fn export_player(config: &Config) -> Result<(), String> {
                     }
                     part_tables.push((col_idx, b));
                 }
-                _ => miss.push(vpath),
+                Ok(None) => {
+                    if !catalog.last_read_skipped() {
+                        miss.push(vpath);
+                    }
+                }
+                Err(_) => miss.push(vpath),
             }
             // Also export `<stem>信息.txt` counterpart if present
             if let Some(stem) = file.strip_suffix(".txt") {
@@ -1462,7 +1591,12 @@ fn export_player(config: &Config) -> Result<(), String> {
                             write_client_canon(&root, &spr_path, &b)?;
                             ok += 1;
                         }
-                        _ => miss.push(spr_path),
+                        Ok(None) => {
+                            if !catalog.last_read_skipped() {
+                                miss.push(spr_path);
+                            }
+                        }
+                        Err(_) => miss.push(spr_path),
                     }
                 }
             }
@@ -1489,13 +1623,19 @@ fn export_player(config: &Config) -> Result<(), String> {
                         write_client_canon(&root, &spr_path, &b)?;
                         ok += 1;
                     }
-                    _ => miss.push(spr_path),
+                    Ok(None) => {
+                        if !catalog.last_read_skipped() {
+                            miss.push(spr_path);
+                        }
+                    }
+                    Err(_) => miss.push(spr_path),
                 }
             }
         }
     }
 
     eprintln!("player assets exported {ok}, missing {}", miss.len());
+    catalog.write_skipped_report(&root.join("skipped-player.txt"))?;
     write_report(&root.join("missing-player.txt"), &miss)
 }
 
@@ -1592,7 +1732,11 @@ fn export_audio(config: &Config) -> Result<(), String> {
                 write_client_canon(&root, &vpath, &b)?;
                 wav_ok += 1;
             }
-            Ok(None) => miss.push(vpath),
+            Ok(None) => {
+                if !catalog.last_read_skipped() {
+                    miss.push(vpath);
+                }
+            }
             Err(e) => {
                 eprintln!("skip {vpath}: {e}");
                 miss.push(vpath);
@@ -1605,7 +1749,11 @@ fn export_audio(config: &Config) -> Result<(), String> {
                 write_client_canon(&root, &vpath, &b)?;
                 mp3_ok += 1;
             }
-            Ok(None) => miss.push(vpath),
+            Ok(None) => {
+                if !catalog.last_read_skipped() {
+                    miss.push(vpath);
+                }
+            }
             Err(e) => {
                 eprintln!("skip {vpath}: {e}");
                 miss.push(vpath);
@@ -1618,6 +1766,7 @@ fn export_audio(config: &Config) -> Result<(), String> {
         "audio exported: {mp3_copied} Music/*.mp3 copied, {mp3_ok} mp3 from pak, {wav_ok} wav from pak, {} missing",
         miss.len()
     );
+    catalog.write_skipped_report(&root.join("skipped-audio.txt"))?;
     write_report(&root.join("missing-audio.txt"), &miss)
 }
 
@@ -1644,10 +1793,15 @@ fn export_minimap(config: &Config) -> Result<(), String> {
                 write_side(&root, "client", &vpath, &bytes)?;
                 ok += 1;
             }
-            None => miss.push(vpath),
+            None => {
+                if !catalog.last_read_skipped() {
+                    miss.push(vpath);
+                }
+            }
         }
     }
     eprintln!("minimaps exported {ok}, missing {}", miss.len());
+    catalog.write_skipped_report(&root.join("skipped-minimap.txt"))?;
     write_report(&root.join("missing-minimap.txt"), &miss)
 }
 
@@ -1713,5 +1867,127 @@ mod tests {
     #[test]
     fn empty_equals_root_errors() {
         assert!(parse_cli(&args(&["--root="])).is_err());
+    }
+
+    #[test]
+    fn catalog_read_skips_unsupported_compression_entry() {
+        let root = std::env::temp_dir()
+            .join(format!("jx-pak-unsupported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).expect("create data dir");
+        let vpath = "\\settings\\x.txt";
+        let id = file_name_to_id(&encode_virtual_path(vpath).expect("encode virtual path"));
+        let mut pak = Vec::new();
+        pak.extend_from_slice(b"PACK");
+        pak.extend_from_slice(&1u32.to_le_bytes());
+        pak.extend_from_slice(&32u32.to_le_bytes());
+        pak.resize(32, 0);
+        pak.extend_from_slice(&id.to_le_bytes());
+        pak.extend_from_slice(&48u32.to_le_bytes());
+        pak.extend_from_slice(&10i32.to_le_bytes());
+        pak.extend_from_slice(&0x2000_0005u32.to_le_bytes());
+        pak.extend_from_slice(&[1, 2, 3, 4, 5]);
+        std::fs::write(root.join("data/test.pak"), &pak).expect("write synthetic pak");
+        std::fs::write(
+            root.join("package.ini"),
+            "[Package]\nPath=\\data\n0=test.pak\n",
+        )
+        .expect("write package.ini");
+
+        let mut pak_file = PakFile::open(root.join("data/test.pak")).expect("open synthetic pak");
+        let direct = pak_file.read_id(id).expect_err("jx-pak layer still errors");
+        assert!(direct.contains("unsupported compression"), "{direct}");
+
+        let mut catalog = Catalog::open(&root).expect("open catalog");
+        assert_eq!(catalog.read(vpath).expect("catalog read"), None);
+        assert!(catalog.last_read_skipped());
+        assert_eq!(
+            catalog.read("\\settings\\other.txt").expect("catalog read other"),
+            None
+        );
+        assert!(!catalog.last_read_skipped());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normal_npc_type_matches_old_and_new_client_labels() {
+        assert!(is_normal_npc_type("普通npc"));
+        assert!(is_normal_npc_type("NormalNpc"));
+        assert!(!is_normal_npc_type("特殊npc"));
+        assert!(!is_normal_npc_type("SpecialNpc"));
+        assert!(!is_normal_npc_type(""));
+        assert!(is_special_npc_type("特殊npc"));
+        assert!(is_special_npc_type("SpecialNpc"));
+        assert!(!is_special_npc_type("普通npc"));
+        assert!(!is_special_npc_type("NormalNpc"));
+    }
+
+    fn synthetic_pak(entries: &[(u32, i32, u32, &[u8])]) -> Vec<u8> {
+        let count = entries.len() as u32;
+        let mut blob = Vec::new();
+        blob.extend_from_slice(b"PACK");
+        blob.extend_from_slice(&count.to_le_bytes());
+        blob.extend_from_slice(&32u32.to_le_bytes());
+        blob.resize(32, 0);
+        let mut off = 32 + 16 * count;
+        for (id, size, flag, data) in entries {
+            blob.extend_from_slice(&id.to_le_bytes());
+            blob.extend_from_slice(&off.to_le_bytes());
+            blob.extend_from_slice(&size.to_le_bytes());
+            blob.extend_from_slice(&flag.to_le_bytes());
+            off += data.len() as u32;
+        }
+        for (_, _, _, data) in entries {
+            blob.extend_from_slice(data);
+        }
+        blob
+    }
+
+    fn make_catalog_root(tag: &str, paks: &[(&str, Vec<u8>)]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("jx-pak-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).expect("create data dir");
+        let mut ini = String::from("[Package]\nPath=\\data\n");
+        for (i, (name, bytes)) in paks.iter().enumerate() {
+            std::fs::write(root.join("data").join(name), bytes).expect("write pak");
+            ini.push_str(&format!("{i}={name}\n"));
+        }
+        std::fs::write(root.join("package.ini"), ini).expect("write package.ini");
+        root
+    }
+
+    #[test]
+    fn catalog_read_falls_back_after_unsupported_entry() {
+        let vpath = "\\settings\\x.txt";
+        let id = file_name_to_id(&encode_virtual_path(vpath).expect("encode virtual path"));
+        let pak1 = synthetic_pak(&[(id, 10, 0x2000_0005, &[1, 2, 3, 4, 5])]);
+        let pak2 = synthetic_pak(&[(id, 5, 5, b"hello")]);
+        let root = make_catalog_root("fallback", &[("p1.pak", pak1), ("p2.pak", pak2)]);
+        let mut catalog = Catalog::open(&root).expect("open catalog");
+        assert_eq!(catalog.read(vpath).expect("catalog read"), Some(b"hello".to_vec()));
+        assert!(catalog.last_read_skipped());
+        let report_path = root.join("skipped.txt");
+        catalog
+            .write_skipped_report(&report_path)
+            .expect("write skipped report");
+        let text = std::fs::read_to_string(&report_path).expect("read skipped report");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].starts_with(&format!("{vpath}\t")), "{}", lines[0]);
+        assert!(lines[0].contains("p1.pak"), "{}", lines[0]);
+        assert!(lines[1].starts_with("FALLBACK\t"), "{}", lines[1]);
+        assert!(lines[1].contains("p1.pak") && lines[1].contains("p2.pak"), "{}", lines[1]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn catalog_read_returns_err_for_truncated_entry() {
+        let vpath = "\\settings\\x.txt";
+        let id = file_name_to_id(&encode_virtual_path(vpath).expect("encode virtual path"));
+        let pak = synthetic_pak(&[(id, 10, 100, &[1, 2, 3, 4, 5])]);
+        let root = make_catalog_root("truncated", &[("p1.pak", pak)]);
+        let mut catalog = Catalog::open(&root).expect("open catalog");
+        assert!(catalog.read(vpath).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
