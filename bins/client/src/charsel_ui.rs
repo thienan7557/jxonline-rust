@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use crate::files::frame_image;
+use crate::files::{frame_image, Files};
 use crate::npcres::{PlayerAction, PlayerRes, PLAYER_PARTS};
 use crate::ui::LoginUi;
 use crate::{CharEntry, Form, Phase};
@@ -30,7 +30,8 @@ pub struct CharSelectState {
     pub list_container: Option<Entity>,
     pub preview_container: Option<Entity>,
     pub preview_entities: Vec<Entity>,
-    pub preview_sex: Option<i32>,
+    pub preview_key: Option<(bool, i64, i32)>,
+    pub selected_idx: usize,
     pub row_entities: Vec<Entity>,
     pub last_sig: Vec<(i64, String, i32, i32, i32)>,
     pub last_name_text: String,
@@ -79,14 +80,60 @@ pub struct CharNameText;
 #[derive(Component)]
 pub struct CharPreviewContainer;
 
-pub const PREVIEW_ANCHOR_X: f32 = 120.0;
-pub const PREVIEW_ANCHOR_Y: f32 = 105.0;
+#[derive(Component)]
+pub struct CharSelView;
+
+#[derive(Component)]
+pub struct CharCreateView;
+
+#[derive(Component)]
+pub struct CharOkBtn;
+
+#[derive(Component)]
+pub struct CharPrevBtn;
+
+#[derive(Component)]
+pub struct CharNextBtn;
+
+#[derive(Component)]
+pub struct CharCancelCreateBtn;
+
+#[derive(Component)]
+pub struct CharPlateName;
+
+#[derive(Component)]
+pub struct CharPlateLevel;
+
+#[derive(Component)]
+pub struct CharPropertyText;
+
+pub const PREVIEW_ANCHOR_X: f32 = 130.0;
+pub const PREVIEW_ANCHOR_Y: f32 = 280.0;
+pub const PREVIEW_SCALE: f32 = 3.0;
 
 pub fn preview_part_pos(offset_x: i16, offset_y: i16, cx: i32, cy: i32) -> (f32, f32) {
     (
         PREVIEW_ANCHOR_X + (offset_x as i32 - cx) as f32,
         PREVIEW_ANCHOR_Y + (offset_y as i32 - cy) as f32,
     )
+}
+
+pub fn preview_part_pos_scaled(offset_x: i16, offset_y: i16, cx: i32, cy: i32, scale: f32) -> (f32, f32) {
+    (
+        PREVIEW_ANCHOR_X + (offset_x as i32 - cx) as f32 * scale,
+        PREVIEW_ANCHOR_Y + (offset_y as i32 - cy) as f32 * scale,
+    )
+}
+
+pub fn series_description(series: i32) -> &'static str {
+    match series {
+        0 => "Kim: công thủ cân bằng, nội lực vững chắc.",
+        1 => "Mộc: hồi phục mạnh, thiện trường dùng độc.",
+        2 => "Thủy: nội công thâm hậu, thân pháp linh hoạt.",
+        3 => "Hỏa: sát thương bùng nổ, ra chiêu nhanh.",
+        4 => "Thổ: sinh lực dồi dào, phòng ngự kiên cường.",
+        _ => "",
+    }
 }
 
 pub fn visible_char_count(total: usize) -> usize {
@@ -135,7 +182,80 @@ fn button_node() -> Node {
     }
 }
 
-pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
+fn abs_node(left: f32, top: f32, w: f32, h: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(left),
+        top: Val::Px(top),
+        width: Val::Px(w),
+        height: Val::Px(h),
+        ..default()
+    }
+}
+
+fn spawn_sprite_child(
+    btn: &mut EntityCommands,
+    files: &Files,
+    images: &mut Assets<Image>,
+    vpath: &str,
+    w: f32,
+    h: f32,
+) {
+    btn.with_children(|b| {
+        if let Some(spr) = files.spr(vpath) {
+            if let Some(img) = frame_image(&spr, 0) {
+                b.spawn((
+                    Node {
+                        width: Val::Px(w - 3.0),
+                        height: Val::Px(h - 3.0),
+                        ..default()
+                    },
+                    ImageNode::new(images.add(img)),
+                ));
+            }
+        }
+    });
+}
+
+fn spawn_abs_button(
+    commands: &mut Commands,
+    parent: Entity,
+    left: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+    vpath: &str,
+    files: &Files,
+    images: &mut Assets<Image>,
+) -> Entity {
+    let mut btn = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(left),
+            top: Val::Px(top),
+            width: Val::Px(w),
+            height: Val::Px(h),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.5)),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(BORDER_DIM),
+    ));
+    spawn_sprite_child(&mut btn, files, images, vpath, w, h);
+    let id = btn.id();
+    commands.entity(parent).add_child(id);
+    id
+}
+
+pub fn spawn_charsel_ui(
+    commands: &mut Commands,
+    font: Handle<Font>,
+    files: &Files,
+    images: &mut Assets<Image>,
+) {
     let root = commands
         .spawn((
             Node {
@@ -144,8 +264,6 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
                 top: Val::Px(0.0),
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
                 display: Display::None,
                 ..default()
             },
@@ -154,276 +272,279 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
             LoginUi,
         ))
         .id();
-    let panel = commands
-        .spawn((
-            Node {
-                width: Val::Px(480.0),
-                max_width: Val::Percent(92.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(12.0),
-                padding: UiRect::all(Val::Px(14.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(12.0)),
-                ..default()
-            },
-            BackgroundColor(BG_PANEL),
-            BorderColor::all(BORDER_GOLD),
-        ))
-        .id();
-    commands.entity(root).add_child(panel);
 
     let text_font = |size: f32| TextFont {
         font: font.clone().into(),
         font_size: FontSize::Px(size),
         ..default()
     };
+    let nowrap = || TextLayout {
+        linebreak: LineBreak::NoWrap,
+        ..default()
+    };
 
-    let title = commands
-        .spawn((
-            Text::new("Chọn nhân vật"),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
-            text_font(17.0),
-            TextColor(TEXT_GOLD),
-        ))
-        .id();
-    commands.entity(panel).add_child(title);
+    let sel_view = commands.spawn((abs_node(0.0, 0.0, 800.0, 600.0), CharSelView)).id();
+    commands.entity(root).add_child(sel_view);
 
     let status = commands
         .spawn((
+            abs_node(16.0, 12.0, 768.0, 18.0),
             Text::new(""),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
+            nowrap(),
             text_font(14.0),
             TextColor(Color::srgb(1.0, 0.4, 0.4)),
             CharStatusText,
         ))
         .id();
-    commands.entity(panel).add_child(status);
+    commands.entity(sel_view).add_child(status);
 
     let list_container = commands
         .spawn((
             Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
+                position_type: PositionType::Absolute,
+                left: Val::Px(24.0),
+                top: Val::Px(44.0),
+                width: Val::Px(752.0),
+                height: Val::Px(34.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0),
                 overflow: Overflow::clip(),
                 ..default()
             },
             CharListContainer,
         ))
         .id();
-    commands.entity(panel).add_child(list_container);
+    commands.entity(sel_view).add_child(list_container);
 
     let extra = commands
         .spawn((
             Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(600.0),
+                top: Val::Px(478.0),
+                width: Val::Px(176.0),
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::FlexEnd,
+                align_items: AlignItems::Center,
                 display: Display::None,
                 ..default()
             },
             Text::new(""),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
-                ..default()
-            },
-            text_font(14.0),
+            nowrap(),
+            text_font(13.0),
             TextColor(TEXT_DIM),
             CharExtraText,
         ))
         .id();
-    commands.entity(panel).add_child(extra);
+    commands.entity(sel_view).add_child(extra);
 
-    let new_btn = commands
-        .spawn((button_node(), BackgroundColor(BG_OPT), BorderColor::all(BORDER_DIM), CharNewBtn))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("Tạo nhân vật mới"),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
+    let plate_name = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(301.0),
+                top: Val::Px(466.0),
+                width: Val::Px(194.0),
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Text::new(""),
+            nowrap(),
+            text_font(14.0),
+            TextColor(Color::srgb_u8(218, 255, 165)),
+            CharPlateName,
+        ))
+        .id();
+    commands.entity(sel_view).add_child(plate_name);
+
+    let plate_level = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(301.0),
+                top: Val::Px(485.0),
+                width: Val::Px(194.0),
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Text::new(""),
+            nowrap(),
+            text_font(14.0),
+            TextColor(Color::srgb_u8(251, 255, 137)),
+            CharPlateLevel,
+        ))
+        .id();
+    commands.entity(sel_view).add_child(plate_level);
+
+    let ok_btn = spawn_abs_button(commands, sel_view, 88.0, 547.0, 120.0, 30.0, "\\spr\\ui3\\login\\button_xac_dinh.spr", files, images);
+    commands.entity(ok_btn).insert(CharOkBtn);
+    let new_btn = spawn_abs_button(commands, sel_view, 214.0, 547.0, 186.0, 30.0, "\\spr\\ui3\\login\\button_register_create_role.spr", files, images);
+    commands.entity(new_btn).insert(CharNewBtn);
+    let del_btn = spawn_abs_button(commands, sel_view, 404.0, 547.0, 186.0, 30.0, "\\spr\\ui3\\login\\button_register_del_role.spr", files, images);
+    commands.entity(del_btn).insert(crate::hud_ui::UiBlocker);
+    let logout_btn = spawn_abs_button(commands, sel_view, 594.0, 547.0, 120.0, 30.0, "\\spr\\ui3\\login\\button_huy.spr", files, images);
+    commands.entity(logout_btn).insert(CharLogoutBtn);
+    let prev_btn = spawn_abs_button(commands, sel_view, 32.0, 513.0, 28.0, 28.0, "\\Spr\\Ui3\\登入界面\\人物选择向左.spr", files, images);
+    commands.entity(prev_btn).insert(CharPrevBtn);
+    let next_btn = spawn_abs_button(commands, sel_view, 740.0, 513.0, 28.0, 28.0, "\\Spr\\Ui3\\登入界面\\人物选择向右.spr", files, images);
+    commands.entity(next_btn).insert(CharNextBtn);
+
+    let create_view = commands.spawn((abs_node(0.0, 0.0, 800.0, 600.0), CharCreateView)).id();
+    commands.entity(root).add_child(create_view);
+
+    let sex_row = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(32.0),
+                width: Val::Px(800.0),
+                height: Val::Px(440.0),
+                ..default()
+            },
+            CharSexRow,
+        ))
+        .id();
+    commands.entity(create_view).add_child(sex_row);
+    for (value, left) in [(0, 0.0), (1, 400.0)] {
+        let zone = commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(left),
+                    top: Val::Px(0.0),
+                    width: Val::Px(400.0),
+                    height: Val::Px(440.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
                     ..default()
                 },
-                text_font(15.0),
-                TextColor(TEXT_MAIN),
-            ));
-        })
+                BackgroundColor(Color::NONE),
+                BorderColor::all(Color::NONE),
+                CharSexBtn(value),
+            ))
+            .id();
+        commands.entity(sex_row).add_child(zone);
+    }
+
+    let series_row = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(1.0),
+                top: Val::Px(20.0),
+                width: Val::Px(105.0),
+                height: Val::Px(200.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            CharSeriesRow,
+        ))
         .id();
-    commands.entity(panel).add_child(new_btn);
+    commands.entity(create_view).add_child(series_row);
+    for (value, vpath) in [
+        (0, "\\spr\\ui3\\login\\button_create_role_kim.spr"),
+        (1, "\\spr\\ui3\\login\\button_create_role_moc.spr"),
+        (2, "\\spr\\ui3\\login\\button_create_role_thuy.spr"),
+        (3, "\\spr\\ui3\\login\\button_create_role_hoa.spr"),
+        (4, "\\spr\\ui3\\login\\button_create_role_tho.spr"),
+    ] {
+        let mut btn = commands.spawn((
+            Node {
+                width: Val::Px(105.0),
+                height: Val::Px(40.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.5)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            BorderColor::all(BORDER_DIM),
+            CharSeriesBtn(value),
+        ));
+        spawn_sprite_child(&mut btn, files, images, vpath, 105.0, 40.0);
+        let id = btn.id();
+        commands.entity(series_row).add_child(id);
+    }
+
+    commands.entity(create_view).with_children(|p| {
+        crate::hud_ui::spawn_ui_sprite(p, files, images, "\\spr\\ui3\\login\\frame_create_role_name.spr", 305.0, 488.0, 137.0, 16.0);
+    });
 
     let name_text = commands
         .spawn((
-            Text::new("Nhập tên nhân vật..."),
-            TextLayout {
-                linebreak: LineBreak::NoWrap,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(305.0),
+                top: Val::Px(488.0),
+                width: Val::Px(137.0),
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
             },
-            text_font(15.0),
-            TextColor(TEXT_MAIN),
+            Text::new("Nhập tên nhân vật..."),
+            nowrap(),
+            text_font(14.0),
+            TextColor(Color::srgb_u8(255, 252, 178)),
             CharNameText,
         ))
         .id();
-    commands.entity(panel).add_child(name_text);
+    commands.entity(create_view).add_child(name_text);
 
-    let series_row = commands
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            align_items: AlignItems::Center,
-            width: Val::Percent(100.0),
-            display: Display::None,
-            ..default()
-        }, CharSeriesRow))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("Ngũ hành:"),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
-                    ..default()
-                },
-                text_font(15.0),
-                TextColor(TEXT_DIM),
-            ));
-            for (value, label) in [(0, "Kim"), (1, "Mộc"), (2, "Thủy"), (3, "Hỏa"), (4, "Thổ")] {
-                b.spawn((
-                    Node {
-                        width: Val::Px(66.0),
-                        height: Val::Px(36.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_OPT),
-                    BorderColor::all(BORDER_DIM),
-                    CharSeriesBtn(value),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(label),
-                        TextLayout {
-                            linebreak: LineBreak::NoWrap,
-                            ..default()
-                        },
-                        text_font(14.0),
-                        TextColor(TEXT_MAIN),
-                    ));
-                });
-            }
-        })
+    let property_text = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(200.0),
+                top: Val::Px(529.0),
+                width: Val::Px(397.0),
+                height: Val::Px(28.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            Text::new(""),
+            TextLayout {
+                linebreak: LineBreak::WordBoundary,
+                ..default()
+            },
+            text_font(12.0),
+            TextColor(Color::srgb_u8(218, 255, 165)),
+            CharPropertyText,
+        ))
         .id();
-    commands.entity(panel).add_child(series_row);
+    commands.entity(create_view).add_child(property_text);
 
-    let sex_row = commands
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
-            align_items: AlignItems::Center,
-            width: Val::Percent(100.0),
-            display: Display::None,
-            ..default()
-        }, CharSexRow))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("Giới tính:"),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
-                    ..default()
-                },
-                text_font(15.0),
-                TextColor(TEXT_DIM),
-            ));
-            for (value, label) in [(0, "Nam"), (1, "Nữ")] {
-                b.spawn((
-                    Node {
-                        width: Val::Px(84.0),
-                        height: Val::Px(36.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_OPT),
-                    BorderColor::all(BORDER_DIM),
-                    CharSexBtn(value),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(label),
-                        TextLayout {
-                            linebreak: LineBreak::NoWrap,
-                            ..default()
-                        },
-                        text_font(14.0),
-                        TextColor(TEXT_MAIN),
-                    ));
-                });
-            }
-        })
-        .id();
-    commands.entity(panel).add_child(sex_row);
+    let create_btn = spawn_abs_button(commands, create_view, 445.0, 482.0, 63.0, 30.0, "\\spr\\ui3\\login\\button_create_role_xac_nhan.spr", files, images);
+    commands.entity(create_btn).insert(CharCreateBtn);
+    let cancel_btn = spawn_abs_button(commands, create_view, 530.0, 482.0, 63.0, 30.0, "\\spr\\ui3\\login\\button_create_role_huy.spr", files, images);
+    commands.entity(cancel_btn).insert(CharCancelCreateBtn);
 
     let preview_container = commands
         .spawn((
             Node {
-                position_type: PositionType::Relative,
-                width: Val::Px(240.0),
-                height: Val::Px(120.0),
-                align_self: AlignSelf::Center,
-                overflow: Overflow::clip(),
+                position_type: PositionType::Absolute,
+                left: Val::Px(270.0),
+                top: Val::Px(120.0),
+                width: Val::Px(260.0),
+                height: Val::Px(330.0),
+                overflow: Overflow::visible(),
                 display: Display::None,
                 ..default()
             },
             CharPreviewContainer,
         ))
         .id();
-    commands.entity(panel).add_child(preview_container);
-
-    let create_btn = commands
-        .spawn((
-            button_node(),
-            BackgroundColor(BG_OPT),
-            BorderColor::all(BORDER_DIM),
-            CharCreateBtn,
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("Tạo nhân vật"),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
-                    ..default()
-                },
-                text_font(15.0),
-                TextColor(TEXT_MAIN),
-            ));
-        })
-        .id();
-    commands.entity(panel).add_child(create_btn);
-
-    let logout_btn = commands
-        .spawn((
-            button_node(),
-            BackgroundColor(BG_CLOSE),
-            BorderColor::all(BORDER_GOLD),
-            CharLogoutBtn,
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("Đăng xuất"),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
-                    ..default()
-                },
-                text_font(15.0),
-                TextColor(TEXT_MAIN),
-            ));
-        })
-        .id();
-    commands.entity(panel).add_child(logout_btn);
+    commands.entity(root).add_child(preview_container);
 
     commands.insert_resource(CharSelectState {
         hovered: None,
@@ -433,13 +554,15 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
         list_container: Some(list_container),
         preview_container: Some(preview_container),
         preview_entities: Vec::new(),
-        preview_sex: None,
+        preview_key: None,
         row_entities: Vec::new(),
         last_sig: Vec::new(),
         last_name_text: String::new(),
         last_status_text: String::new(),
+        selected_idx: 0,
     });
 }
+
 
 pub fn update_charsel_ui(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -452,6 +575,10 @@ pub fn update_charsel_ui(
     logout_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharLogoutBtn>>,
     series_q: Query<(&CharSeriesBtn, &ComputedNode, &UiGlobalTransform)>,
     sex_q: Query<(&CharSexBtn, &ComputedNode, &UiGlobalTransform)>,
+    ok_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharOkBtn>>,
+    prev_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharPrevBtn>>,
+    next_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharNextBtn>>,
+    cancel_create_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharCancelCreateBtn>>,
 ) {
     if f.auth.phase != Phase::CharSelect || f.in_game {
         state.hovered = None;
@@ -465,8 +592,8 @@ pub fn update_charsel_ui(
     });
     state.hovered = hot_row.and_then(|id| f.auth.chars.iter().position(|c| c.id == id));
     if mouse.just_released(MouseButton::Left) {
-        if let Some(id) = hot_row {
-            state.pending_select = Some(id);
+        if let Some(idx) = state.hovered {
+            state.selected_idx = idx;
             return;
         }
         let hot = |cn: &ComputedNode, tf: &UiGlobalTransform| {
@@ -480,12 +607,28 @@ pub fn update_charsel_ui(
             .find_map(|(btn, cn, tf)| hot(cn, tf).then_some(btn.0));
         if let Some(v) = hot_series {
             f.auth.create_series = v;
-        } else if let Some(v) = hot_sex {
-            f.auth.create_sex = v;
         } else if new_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             f.auth.creating = true;
         } else if create_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             state.pending_create = true;
+        } else if cancel_create_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            f.auth.creating = false;
+        } else if ok_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            if let Some(c) = f.auth.chars.get(state.selected_idx) {
+                state.pending_select = Some(c.id);
+            }
+        } else if prev_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            let len = visible_char_count(f.auth.chars.len());
+            if len > 0 {
+                state.selected_idx = (state.selected_idx + len - 1) % len;
+            }
+        } else if next_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            let len = visible_char_count(f.auth.chars.len());
+            if len > 0 {
+                state.selected_idx = (state.selected_idx + 1) % len;
+            }
+        } else if let Some(v) = hot_sex {
+            f.auth.create_sex = v;
         } else if logout_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             state.pending_logout = true;
         }
@@ -582,18 +725,9 @@ pub fn sync_charsel_ui(
         n.display = if open { Display::Flex } else { Display::None };
     }
 
-    let win_h = win.iter().next().map(|w| w.height()).unwrap_or(600.0);
-    let mut overhead = if extra_char_count(f.auth.chars.len()) > 0 {
-        308.0
-    } else {
-        279.0
-    };
-    if f.auth.creating {
-        overhead += 228.0;
-    }
-    let list_cap = (win_h - 40.0 - overhead).max(0.0);
+    let _ = win.iter().next();
     for mut n in &mut list_q {
-        n.max_height = Val::Px(list_cap);
+        n.display = Display::Flex;
     }
     for mut n in &mut series_row_q {
         n.display = if f.auth.creating {
@@ -622,10 +756,9 @@ pub fn sync_charsel_ui(
                 let row = commands
                     .spawn((
                         Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Px(40.0),
-                            padding: UiRect::axes(Val::Px(14.0), Val::Px(0.0)),
-                            justify_content: JustifyContent::FlexStart,
+                            height: Val::Px(32.0),
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(0.0)),
+                            justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             border: UiRect::all(Val::Px(1.5)),
                             border_radius: BorderRadius::all(Val::Px(8.0)),
@@ -698,32 +831,84 @@ pub fn sync_charsel_ui(
     let pressed = mouse.pressed(MouseButton::Left);
     for (idx, (_row, mut bg, mut border)) in row_q.iter_mut().enumerate() {
         let hot = state.hovered == Some(idx);
+        let selected = state.selected_idx == idx;
         bg.0 = if hot && pressed {
             BG_OPT_PRESS
-        } else if hot {
+        } else if hot || selected {
             BG_OPT_HOVER
         } else {
             BG_OPT
         };
-        *border = BorderColor::all(if hot { BORDER_GOLD_HI } else { BORDER_DIM });
+        *border = BorderColor::all(if hot || selected {
+            BORDER_GOLD_HI
+        } else {
+            BORDER_DIM
+        });
     }
     for (btn, mut bg, mut border) in &mut series_btn_q {
         let selected = f.auth.create_series == btn.0;
-        bg.0 = if selected { BG_OPT_HOVER } else { BG_OPT };
+        bg.0 = Color::NONE;
         *border = BorderColor::all(if selected {
             BORDER_GOLD_HI
         } else {
             BORDER_DIM
         });
     }
-    for (btn, mut bg, mut border) in &mut sex_btn_q {
-        let selected = f.auth.create_sex == btn.0;
-        bg.0 = if selected { BG_OPT_HOVER } else { BG_OPT };
-        *border = BorderColor::all(if selected {
-            BORDER_GOLD_HI
+    for (_btn, mut bg, mut border) in &mut sex_btn_q {
+        bg.0 = Color::NONE;
+        *border = BorderColor::all(Color::NONE);
+    }
+}
+
+pub fn sync_charsel_views(
+    f: Res<Form>,
+    mut state: ResMut<CharSelectState>,
+    mut selview_q: Query<&mut Node, (With<CharSelView>, Without<CharSelectOverlay>, Without<CharCreateView>)>,
+    mut createview_q: Query<&mut Node, (With<CharCreateView>, Without<CharSelectOverlay>, Without<CharSelView>)>,
+    mut plate_name_q: Query<&mut Text, (With<CharPlateName>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateLevel>, Without<CharPropertyText>)>,
+    mut plate_level_q: Query<&mut Text, (With<CharPlateLevel>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateName>, Without<CharPropertyText>)>,
+    mut property_q: Query<&mut Text, (With<CharPropertyText>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateName>, Without<CharPlateLevel>)>,
+) {
+    let visible_len = visible_char_count(f.auth.chars.len());
+    if visible_len > 0 && state.selected_idx >= visible_len {
+        state.selected_idx = visible_len - 1;
+    }
+    for mut n in &mut selview_q {
+        n.display = if f.auth.creating {
+            Display::None
         } else {
-            BORDER_DIM
-        });
+            Display::Flex
+        };
+    }
+    for mut n in &mut createview_q {
+        n.display = if f.auth.creating {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    let selected_char = f.auth.chars.get(state.selected_idx);
+    let plate_name = selected_char.map(|c| c.name.clone()).unwrap_or_default();
+    for mut t in &mut plate_name_q {
+        if t.0 != plate_name {
+            t.0 = plate_name.clone();
+        }
+    }
+    let plate_level = selected_char.map(|c| format!("Cấp {}", c.level)).unwrap_or_default();
+    for mut t in &mut plate_level_q {
+        if t.0 != plate_level {
+            t.0 = plate_level.clone();
+        }
+    }
+    let property = if f.auth.creating {
+        series_description(f.auth.create_series).to_string()
+    } else {
+        String::new()
+    };
+    for mut t in &mut property_q {
+        if t.0 != property {
+            t.0 = property.clone();
+        }
     }
 }
 
@@ -736,24 +921,33 @@ pub fn sync_preview(
     mut commands: Commands,
     mut preview_q: Query<&mut Node, With<CharPreviewContainer>>,
 ) {
-    let want_preview = f.auth.creating && f.auth.phase == Phase::CharSelect;
+    let in_select = f.auth.phase == Phase::CharSelect && !f.in_game;
+    let (want_preview, preview_key, preview_sex) = if !in_select {
+        (false, None, 0)
+    } else if f.auth.creating {
+        (true, Some((true, -1, f.auth.create_sex)), f.auth.create_sex)
+    } else if let Some(c) = f.auth.chars.get(state.selected_idx) {
+        (true, Some((false, c.id, c.sex)), c.sex)
+    } else {
+        (false, None, 0)
+    };
     if want_preview {
-        if state.preview_sex != Some(f.auth.create_sex) {
+        if state.preview_key != preview_key {
             for e in state.preview_entities.drain(..) {
                 commands.entity(e).try_despawn();
             }
-            state.preview_sex = Some(f.auth.create_sex);
+            state.preview_key = preview_key;
             if let Some(container) = state.preview_container {
                 let app = player_res.default_appearance();
                 let dir = 0usize;
                 let mut parts: Vec<(usize, u8)> = PLAYER_PARTS
                     .iter()
-                    .map(|&part| (player_res.layer_rank_for(f.auth.create_sex, dir, part), part))
+                    .map(|&part| (player_res.layer_rank_for(preview_sex, dir, part), part))
                     .collect();
                 parts.sort_by_key(|&(rank, _)| rank);
                 for (_, part_id) in parts {
                     let Some(vpath) = player_res.part_path_for(
-                        f.auth.create_sex,
+                        preview_sex,
                         PlayerAction::Stand,
                         part_id,
                         app,
@@ -773,16 +967,21 @@ pub fn sync_preview(
                         continue;
                     };
                     let (cx, cy) = spr.ref_spot();
-                    let (left, top) =
-                        preview_part_pos(frame.offset_x, frame.offset_y, cx, cy);
+                    let (left, top) = preview_part_pos_scaled(
+                        frame.offset_x,
+                        frame.offset_y,
+                        cx,
+                        cy,
+                        PREVIEW_SCALE,
+                    );
                     let e = commands
                         .spawn((
                             Node {
                                 position_type: PositionType::Absolute,
                                 left: Val::Px(left),
                                 top: Val::Px(top),
-                                width: Val::Px(frame.width as f32),
-                                height: Val::Px(frame.height as f32),
+                                width: Val::Px(frame.width as f32 * PREVIEW_SCALE),
+                                height: Val::Px(frame.height as f32 * PREVIEW_SCALE),
                                 ..default()
                             },
                             ImageNode::new(images.add(img)),
@@ -794,11 +993,11 @@ pub fn sync_preview(
 
             }
         }
-    } else if state.preview_sex.is_some() {
+    } else if state.preview_key.is_some() {
         for e in state.preview_entities.drain(..) {
             commands.entity(e).try_despawn();
         }
-        state.preview_sex = None;
+        state.preview_key = None;
     }
     for mut n in &mut preview_q {
         n.display = if want_preview {
@@ -859,9 +1058,12 @@ mod tests {
 
     #[test]
     fn preview_part_pos_anchors_on_ref_spot() {
-        assert_eq!(preview_part_pos(10, 20, 5, 5), (125.0, 120.0));
+        assert_eq!(preview_part_pos(10, 20, 5, 5), (135.0, 295.0));
         assert_eq!(preview_part_pos(0, 0, 0, 0), (PREVIEW_ANCHOR_X, PREVIEW_ANCHOR_Y));
-        assert_eq!(preview_part_pos(-4, -6, 2, 3), (114.0, 96.0));
+        assert_eq!(preview_part_pos(-4, -6, 2, 3), (124.0, 271.0));
+        assert_eq!(preview_part_pos_scaled(10, 20, 5, 5, 3.0), (145.0, 325.0));
+        assert_eq!(series_description(1), "Mộc: hồi phục mạnh, thiện trường dùng độc.");
+        assert_eq!(series_description(9), "");
     }
 
     #[test]

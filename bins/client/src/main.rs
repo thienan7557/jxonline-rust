@@ -925,6 +925,7 @@ fn main() {
             (settings_ui::update_settings_ui, settings_ui::sync_settings_ui),
         )
         .add_systems(Update, sync_login_visibility)
+        .add_systems(Update, charsel_ui::sync_charsel_views.before(charsel_ui::sync_preview))
         .run();
 }
 
@@ -1003,7 +1004,7 @@ fn spawn_login(
         5.0,
     ));
     commands.insert_resource(layout);
-    charsel_ui::spawn_charsel_ui(commands, font_handle);
+    charsel_ui::spawn_charsel_ui(commands, font_handle, files, images);
 }
 
 pub fn insert_text(field: &mut String, text: &str) {
