@@ -2,6 +2,8 @@
 
 use bevy::prelude::*;
 
+use crate::files::frame_image;
+use crate::npcres::{PlayerAction, PlayerRes, PLAYER_PARTS};
 use crate::ui::LoginUi;
 use crate::{CharEntry, Form, Phase};
 
@@ -26,6 +28,9 @@ pub struct CharSelectState {
     pub pending_create: bool,
     pub pending_logout: bool,
     pub list_container: Option<Entity>,
+    pub preview_container: Option<Entity>,
+    pub preview_entities: Vec<Entity>,
+    pub preview_sex: Option<i32>,
     pub row_entities: Vec<Entity>,
     pub last_sig: Vec<(i64, String, i32, i32, i32)>,
     pub last_name_text: String,
@@ -70,6 +75,19 @@ pub struct CharExtraText;
 
 #[derive(Component)]
 pub struct CharNameText;
+
+#[derive(Component)]
+pub struct CharPreviewContainer;
+
+pub const PREVIEW_ANCHOR_X: f32 = 120.0;
+pub const PREVIEW_ANCHOR_Y: f32 = 105.0;
+
+pub fn preview_part_pos(offset_x: i16, offset_y: i16, cx: i32, cy: i32) -> (f32, f32) {
+    (
+        PREVIEW_ANCHOR_X + (offset_x as i32 - cx) as f32,
+        PREVIEW_ANCHOR_Y + (offset_y as i32 - cy) as f32,
+    )
+}
 
 pub fn visible_char_count(total: usize) -> usize {
     total.min(MAX_VISIBLE_CHARS)
@@ -349,6 +367,22 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
         .id();
     commands.entity(panel).add_child(sex_row);
 
+    let preview_container = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Relative,
+                width: Val::Px(240.0),
+                height: Val::Px(120.0),
+                align_self: AlignSelf::Center,
+                overflow: Overflow::clip(),
+                display: Display::None,
+                ..default()
+            },
+            CharPreviewContainer,
+        ))
+        .id();
+    commands.entity(panel).add_child(preview_container);
+
     let create_btn = commands
         .spawn((
             button_node(),
@@ -397,6 +431,9 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
         pending_create: false,
         pending_logout: false,
         list_container: Some(list_container),
+        preview_container: Some(preview_container),
+        preview_entities: Vec::new(),
+        preview_sex: None,
         row_entities: Vec::new(),
         last_sig: Vec::new(),
         last_name_text: String::new(),
@@ -470,6 +507,7 @@ pub fn sync_charsel_ui(
             Without<CharListContainer>,
             Without<CharSeriesRow>,
             Without<CharSexRow>,
+            Without<CharPreviewContainer>,
         ),
     >,
     mut list_q: Query<
@@ -480,6 +518,7 @@ pub fn sync_charsel_ui(
             Without<CharSelectOverlay>,
             Without<CharSeriesRow>,
             Without<CharSexRow>,
+            Without<CharPreviewContainer>,
         ),
     >,
     mut status_q: Query<
@@ -500,6 +539,7 @@ pub fn sync_charsel_ui(
             Without<CharListContainer>,
             Without<CharSeriesRow>,
             Without<CharSexRow>,
+            Without<CharPreviewContainer>,
         ),
     >,
     mut row_q: Query<
@@ -522,6 +562,7 @@ pub fn sync_charsel_ui(
             Without<CharListContainer>,
             Without<CharSexRow>,
             Without<CharExtraText>,
+            Without<CharPreviewContainer>,
         ),
     >,
     mut sex_row_q: Query<
@@ -532,6 +573,7 @@ pub fn sync_charsel_ui(
             Without<CharListContainer>,
             Without<CharSeriesRow>,
             Without<CharExtraText>,
+            Without<CharPreviewContainer>,
         ),
     >,
 ) {
@@ -547,9 +589,9 @@ pub fn sync_charsel_ui(
         279.0
     };
     if f.auth.creating {
-        overhead += 96.0;
+        overhead += 228.0;
     }
-    let list_cap = (win_h - 40.0 - overhead).max(80.0);
+    let list_cap = (win_h - 40.0 - overhead).max(0.0);
     for mut n in &mut list_q {
         n.max_height = Val::Px(list_cap);
     }
@@ -685,6 +727,89 @@ pub fn sync_charsel_ui(
     }
 }
 
+pub fn sync_preview(
+    f: Res<Form>,
+    player_res: Res<PlayerRes>,
+    files: Res<crate::Files>,
+    mut images: ResMut<Assets<Image>>,
+    mut state: ResMut<CharSelectState>,
+    mut commands: Commands,
+    mut preview_q: Query<&mut Node, With<CharPreviewContainer>>,
+) {
+    let want_preview = f.auth.creating && f.auth.phase == Phase::CharSelect;
+    if want_preview {
+        if state.preview_sex != Some(f.auth.create_sex) {
+            for e in state.preview_entities.drain(..) {
+                commands.entity(e).try_despawn();
+            }
+            state.preview_sex = Some(f.auth.create_sex);
+            if let Some(container) = state.preview_container {
+                let app = player_res.default_appearance();
+                let dir = 0usize;
+                let mut parts: Vec<(usize, u8)> = PLAYER_PARTS
+                    .iter()
+                    .map(|&part| (player_res.layer_rank_for(f.auth.create_sex, dir, part), part))
+                    .collect();
+                parts.sort_by_key(|&(rank, _)| rank);
+                for (_, part_id) in parts {
+                    let Some(vpath) = player_res.part_path_for(
+                        f.auth.create_sex,
+                        PlayerAction::Stand,
+                        part_id,
+                        app,
+                    ) else {
+                        continue;
+                    };
+                    let Some(spr) = files.spr(vpath) else {
+                        continue;
+                    };
+                    let dirs = (spr.directions as usize).max(1);
+                    let fpd = (spr.frames.len() / dirs).max(1);
+                    let frame_idx = (dir % dirs) * fpd;
+                    let Some(frame) = spr.frame(frame_idx) else {
+                        continue;
+                    };
+                    let Some(img) = frame_image(&spr, frame_idx) else {
+                        continue;
+                    };
+                    let (cx, cy) = spr.ref_spot();
+                    let (left, top) =
+                        preview_part_pos(frame.offset_x, frame.offset_y, cx, cy);
+                    let e = commands
+                        .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(left),
+                                top: Val::Px(top),
+                                width: Val::Px(frame.width as f32),
+                                height: Val::Px(frame.height as f32),
+                                ..default()
+                            },
+                            ImageNode::new(images.add(img)),
+                        ))
+                        .id();
+                    commands.entity(container).add_child(e);
+                    state.preview_entities.push(e);
+                }
+
+            }
+        }
+    } else if state.preview_sex.is_some() {
+        for e in state.preview_entities.drain(..) {
+            commands.entity(e).try_despawn();
+        }
+        state.preview_sex = None;
+    }
+    for mut n in &mut preview_q {
+        n.display = if want_preview {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,6 +855,13 @@ mod tests {
         assert_eq!(sex_label(0), "Nam");
         assert_eq!(sex_label(1), "Nữ");
         assert_eq!(sex_label(-1), "?");
+    }
+
+    #[test]
+    fn preview_part_pos_anchors_on_ref_spot() {
+        assert_eq!(preview_part_pos(10, 20, 5, 5), (125.0, 120.0));
+        assert_eq!(preview_part_pos(0, 0, 0, 0), (PREVIEW_ANCHOR_X, PREVIEW_ANCHOR_Y));
+        assert_eq!(preview_part_pos(-4, -6, 2, 3), (114.0, 96.0));
     }
 
     #[test]

@@ -367,6 +367,9 @@ pub enum PanelAction {
         series: i32,
         sex: i32,
     },
+    OpenCreate {
+        sex: i32,
+    },
     Logout,
 }
 
@@ -381,6 +384,15 @@ pub fn parse_panel_action(s: &str) -> Option<PanelAction> {
             return None;
         }
         return Some(PanelAction::Select(token.to_string()));
+    }
+    if trimmed == "opencreate" {
+        return Some(PanelAction::OpenCreate { sex: 0 });
+    }
+    if let Some(rest) = trimmed.strip_prefix("opencreate:") {
+        return match rest.trim().parse::<i32>() {
+            Ok(v) if (0..=1).contains(&v) => Some(PanelAction::OpenCreate { sex: v }),
+            _ => None,
+        };
     }
     if let Some(rest) = trimmed.strip_prefix("create:") {
         let parts: Vec<&str> = rest.split(':').collect();
@@ -883,6 +895,7 @@ fn main() {
                     charsel_ui::update_charsel_ui,
                     send_charsel_actions,
                     charsel_ui::sync_charsel_ui,
+                    charsel_ui::sync_preview,
                 )
                     .chain(),
                 animate_player,
@@ -1585,11 +1598,16 @@ fn enter_game(
     mut images: ResMut<Assets<Image>>,
     mut audio: ResMut<audio::Audio>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
+    mut stats: ResMut<hud_ui::PlayerStats>,
 ) {
     if !f.in_game || f.started {
         return;
     }
     f.started = true;
+    if let Some(entry) = f.auth.chars.iter().find(|c| c.name == f.role) {
+        stats.sex = entry.sex;
+        stats.series = u8::try_from(entry.series).unwrap_or(1);
+    }
     sync.since_report = 10.0;
     sync.since_move = 0.25;
     let Some((wid, x, y)) = f.spawn else { return };
@@ -2715,7 +2733,7 @@ fn animate_player(
 
     for (mut sp, mut tf, mut vis) in &mut shadow_q {
         set_part(
-            player_res.shadow_path(action, appearance.weapon),
+            player_res.shadow_path_for(stats.sex, action, appearance.weapon),
             -0.00004,
             0.0,
             &mut cache,
@@ -2727,10 +2745,10 @@ fn animate_player(
     }
     for (part, mut sp, mut tf, mut vis) in &mut part_q {
         sp.color = hurt_tint;
-        let rank = player_res.layer_rank(dir, part.0);
+        let rank = player_res.layer_rank_for(stats.sex, dir, part.0);
         let z = -0.00003 + rank as f32 * 0.000005;
         set_part(
-            player_res.part_path(action, part.0, appearance),
+            player_res.part_path_for(stats.sex, action, part.0, appearance),
             z,
             jump_h,
             &mut cache,
@@ -3401,6 +3419,11 @@ fn panel_driver(
             }
             f.panel_driver_done = true;
         }
+        PanelAction::OpenCreate { sex } => {
+            f.auth.creating = true;
+            f.auth.create_sex = sex;
+            f.panel_driver_done = true;
+        }
         PanelAction::Logout => {
             match net.tx.send("logout".to_string()) {
                 Ok(()) => f.panel_logout_sent = true,
@@ -3452,6 +3475,9 @@ fn shot(
     {
         match action {
             PanelAction::Select(_) | PanelAction::Create { .. } => in_game_ready,
+            PanelAction::OpenCreate { .. } => {
+                f.panel_driver_done && f.auth.creating && f.auth.phase == Phase::CharSelect
+            }
             PanelAction::Logout => f.panel_logout_sent && f.auth.phase == Phase::Login,
         }
     } else if std::env::var("JX_AUTOPANEL").is_ok() {
@@ -3990,6 +4016,15 @@ mod tests {
         assert_eq!(parse_panel_action("create:Hero:5"), None);
         assert_eq!(parse_panel_action("create:Hero:2:2"), None);
         assert_eq!(parse_panel_action("create:Hero:x"), None);
+        assert_eq!(
+            parse_panel_action("opencreate"),
+            Some(PanelAction::OpenCreate { sex: 0 })
+        );
+        assert_eq!(
+            parse_panel_action("opencreate:1"),
+            Some(PanelAction::OpenCreate { sex: 1 })
+        );
+        assert_eq!(parse_panel_action("opencreate:2"), None);
         assert_eq!(parse_panel_action("logout"), Some(PanelAction::Logout));
         assert_eq!(parse_panel_action("  logout  "), Some(PanelAction::Logout));
         assert_eq!(parse_panel_action("frobnicate"), None);
