@@ -59,7 +59,7 @@ crates/jx-spr      Parser sprite SPR dùng chung
 crates/jx-data     Đọc TabFile/INI/data roots dùng chung
 crates/jx-pak      Định dạng/trích xuất pak dùng chung
 data/client        Dữ liệu client đã trích + sprite bổ sung chọn lọc (~1.1G, toàn bộ được git theo dõi: 21.836 file)
-data/server        Settings/script/map của server (7k+ script Lua gốc)
+data/server        Settings/script/map của server (861 script Lua gốc)
 packaging/macos    build_app.sh + Info.plist + JXOnline.icns
 ```
 
@@ -153,8 +153,8 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 
 ## 7. Cách phát triển sâu tiếp (gợi ý theo thứ tự giá trị)
 
-1. **Chiều sâu gameplay từ dữ liệu gốc**: server đã nạp 861 script Lua và 53 file settings (đếm qua `git ls-files`) từ
-   `data/server` (tham chiếu `server clone/server1`). Phần lớn quest/NPC hội thoại đã chạy qua
+1. **Chiều sâu gameplay từ dữ liệu gốc**: repo chứa 861 script Lua và 53 file settings (đếm qua `git ls-files`) trong
+   `data/server`; boot chỉ đếm/lập chỉ mục file, script được đọc và chạy khi dùng (tham chiếu `server clone/server1`). Phần lớn quest/NPC hội thoại đã chạy qua
    lua_vm (Talk/Say/GetTask/SetTask/HaveItem/DelItem/Sale...). Việc lớn tiếp theo là rà soát các
    hàm Lua còn là stub/no-op trong `lua_vm.rs` (tìm "chưa mở" / `cb_noop`) và nối dần vào protocol.
 2. **Độ trung thực của catalog cửa hàng**: mã trong `buysell.txt` hiện được hiểu là chỉ số-1 vào

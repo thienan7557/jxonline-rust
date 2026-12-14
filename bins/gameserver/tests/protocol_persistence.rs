@@ -1,8 +1,9 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 struct ServerGuard {
@@ -100,14 +101,6 @@ impl Client {
     }
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("bind ephemeral port")
-        .local_addr()
-        .expect("local addr")
-        .port()
-}
-
 fn start_server(data_root: &Path, db_path: &Path) -> Result<(ServerGuard, u16), String> {
     start_server_dev(data_root, db_path, true)
 }
@@ -117,21 +110,40 @@ fn start_server_dev(
     db_path: &Path,
     dev: bool,
 ) -> Result<(ServerGuard, u16), String> {
-    let port = free_port();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_gameserver"));
-    cmd.arg(data_root).arg(port.to_string()).env("JX_DB_PATH", db_path);
+    cmd.arg(data_root).arg("0").env("JX_DB_PATH", db_path);
     if dev {
         cmd.env("JX_DEV", "1");
     } else {
         cmd.env_remove("JX_DEV");
     }
-    let child = cmd
+    let mut child = cmd
         .env_remove("JX_GAME_ROOT")
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("spawn gameserver: {e}"))?;
-    Ok((ServerGuard { child }, port))
+    let stdout = child.stdout.take().ok_or("gameserver stdout not piped")?;
+    let guard = ServerGuard { child };
+    let (tx, rx) = mpsc::channel::<u16>();
+    std::thread::spawn(move || {
+        let mut sent = false;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if !sent {
+                if let Some(rest) = line.strip_prefix("listening ") {
+                    if let Some(port) = rest.rsplit(':').next().and_then(|p| p.parse().ok()) {
+                        sent = true;
+                        let _ = tx.send(port);
+                    }
+                }
+            }
+        }
+    });
+    match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(port) => Ok((guard, port)),
+        Err(e) => Err(format!("gameserver did not report its port: {e}")),
+    }
 }
 
 fn remove_db_files(path: &Path) {
@@ -559,5 +571,92 @@ fn failed_item_transfers_and_disconnect_recover_without_duplicates() -> Result<(
         1
     );
     assert_eq!(b.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+fn npc_id_named(lines: &[String], suffix: &str) -> Option<String> {
+    lines
+        .iter()
+        .find(|l| l.starts_with("npc ") && l.ends_with(suffix))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .map(str::to_string)
+}
+
+fn cash_of(lines: &[String]) -> Option<i64> {
+    lines
+        .iter()
+        .find(|l| l.starts_with("stat "))?
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("cash=")?.parse().ok())
+}
+
+#[test]
+fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
+    let (db, root) = fixture("smithsale");
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register smith pw")?;
+    assert_eq!(a.command("login smith pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    conn.execute(
+        "UPDATE characters SET cash=100000,x=50756,y=100944",
+        [],
+    )
+    .unwrap();
+    a.command("selectchar Hero")?;
+    assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
+    assert_eq!(a.command("sell 1")?, ["fail no_shop"]);
+    assert_eq!(a.command("openshop 37")?, ["fail dev_disabled"]);
+
+    let npcs = a.command("npcs 50756 100944 600")?;
+    let smith = npc_id_named(&npcs, " 铁匠").ok_or("Baling smith not found")?;
+    let talk = a.command(&format!("talk {smith}"))?;
+    assert!(
+        talk.iter().any(|l| l.starts_with("dlg_opt 0 ")),
+        "{talk:?}"
+    );
+    assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
+    let opened = a.command("choose 0")?;
+    assert!(opened.iter().any(|l| l.starts_with("shop 37 ")), "{opened:?}");
+    assert_eq!(opened.last().unwrap(), "ok choose");
+
+    let cash_before = cash_of(&a.command("stats")?).ok_or("cash before")?;
+    assert_eq!(cash_before, 100000);
+    let bought = a.command("buy 37 375")?;
+    assert_eq!(bought.last().unwrap(), "ok buy 375", "{bought:?}");
+    let cash_after = cash_of(&bought).ok_or("cash after buy")?;
+    assert!(cash_after < cash_before, "{cash_before} -> {cash_after}");
+    let uid = bought
+        .iter()
+        .filter(|l| l.starts_with("bag "))
+        .filter_map(|l| l.split_whitespace().nth(2))
+        .next_back()
+        .ok_or("bag uid")?
+        .to_string();
+    let sold = a.command(&format!("sell {uid}"))?;
+    assert_eq!(sold.last().unwrap(), &format!("ok sell {uid}"), "{sold:?}");
+    let cash_sold = cash_of(&sold).ok_or("cash after sell")?;
+    assert!(cash_sold > cash_after && cash_sold < cash_before);
+
+    let others: Vec<String> = npcs
+        .iter()
+        .filter(|l| l.starts_with("npc ") && !l.ends_with(" 铁匠"))
+        .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+        .collect();
+    let mut closed = false;
+    for id in others {
+        let reply = a.command(&format!("talk {id}"))?;
+        if reply.last().is_some_and(|l| l == "ok talk")
+            && reply.iter().any(|l| l.starts_with("dlg_text "))
+            && !reply.iter().any(|l| l.starts_with("shop "))
+        {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "no non-shop NPC dialog reachable near the smith");
+    assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
+    assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())
 }

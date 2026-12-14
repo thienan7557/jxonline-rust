@@ -1,4 +1,4 @@
-# Báo cáo M0 + M1
+# Báo cáo M0 + M1 + M1.1
 
 ## M0 — nền và bằng chứng
 
@@ -25,10 +25,17 @@
 - Test tích hợp `protocol_persistence` chạy server như tiến trình con nên đặt env theo từng tiến trình: `start_server` mặc định `JX_DEV=1`, thêm `start_server_dev(.., false)`.
 - Test duy nhất đụng env toàn cục là `dev_enabled_requires_exactly_one`, có khóa `ENV_LOCK` và khôi phục giá trị cũ.
 - Client: tách `f9_add_exp(pressed, dev, next_exp)` thuần để unit test.
-- `HANDOFF.md` dòng 62 (“7k+ script Lua gốc”) cũng sai nhưng nằm ngoài 3 chỗ được phép sửa nên giữ nguyên.
+- `HANDOFF.md` dòng 62 (“7k+ script Lua gốc”) đã sửa ở M1.1.
 
 ### Số đếm sửa HANDOFF
 
 - `git ls-files data/client | wc -l` = 21.836 (toàn bộ được git theo dõi; trên đĩa 21.848 file, chênh là file bị bỏ qua như `.DS_Store`).
 - `.lua` dưới `data/server/script`: 861 (`git ls-files` và `find` khớp nhau); settings: 53 file qua `git ls-files data/server/settings`.
 - CI: job macOS gần đây không được GitHub cấp máy, không phải lỗi code.
+
+## M1.1 — fix-forward sau verifier
+
+- Race cổng: gameserver nhận cổng `0`, bind xong in `listening 0.0.0.0:<cổng thực>` (listen.rs); `protocol_persistence.rs` spawn với stdout `piped`, thread đọc stdout lấy cổng thực (timeout 60s) rồi mới connect. `free_port()` đã bỏ, mọi test dùng đường start mới.
+- Test Sale đường thật: `baling_smith_sale_via_real_npc_talk_without_jx_dev` (JX_DEV tắt): NPC `铁匠` Ba Lăng (`巴陵县_铁匠对话.lua`, `Sale(37)`): chưa talk → buy/sell `fail no_shop`; talk + choose 0 mở shop 37; buy trừ tiền thật, sell cộng lại; talk NPC không bán → shop đóng, buy lại `fail no_shop`. Test unit cũ đổi tên `buy_sell_not_gated_by_jx_dev_flag` (chỉ chứng minh buy/sell không bị gate).
+- `active_sale` bị xóa khi đổi world/dịch chuyển: trap warp trong `move`, hội thoại `talk`/`choose` (gồm `NewWorld`/`SetPos`), `pending_warp` (hồi sinh khi chết). Test `warp_clears_active_sale` (đã kiểm: fail khi bỏ fix).
+- Giới hạn còn lại: đi xa trong cùng world bằng `move` thường (không warp) vẫn giữ `active_sale` nên mua được ở xa NPC; `buy`/`sell` không kiểm khoảng cách. Chưa xử lý để giữ thay đổi tối thiểu.

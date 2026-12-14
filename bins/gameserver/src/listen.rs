@@ -344,7 +344,7 @@ pub fn serve(
     });
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     listener.set_nonblocking(true)?;
-    println!("listening 0.0.0.0:{port}");
+    println!("listening 0.0.0.0:{}", listener.local_addr()?.port());
     println!("login:  login <account> <password>");
     println!("enter:  enter <role name>");
     println!("spawn world {spawn_world} at {spawn_x},{spawn_y}");
@@ -744,6 +744,7 @@ fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
         out.push_str(&format!("msg {}\n", clean_line(&msg)));
     }
     if let Some((w, x, y)) = role.pending_warp.take() {
+        role.active_sale = None;
         out.push_str(&format!("warp {w} {x} {y}\n"));
     }
     if role.stat_dirty {
@@ -1350,6 +1351,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let mut trap_warped = false;
             if let Some((outcome, snap)) = trap_result {
                 let keep_move = role.stats.move_state;
+                if snap.world != role.world || outcome.warped.is_some() {
+                    role.active_sale = None;
+                }
                 role.world = snap.world;
                 role.x = snap.x;
                 role.y = snap.y;
@@ -1582,6 +1586,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return "fail enter first\n".to_string();
             };
             let before = role.clone();
+            if snap.world != role.world || outcome.warped.is_some() {
+                role.active_sale = None;
+            }
             role.world = snap.world;
             role.x = snap.x;
             role.y = snap.y;
@@ -1679,6 +1686,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return "fail enter first\n".to_string();
             };
             let before = role.clone();
+            if snap.world != role.world || outcome.warped.is_some() {
+                role.active_sale = None;
+            }
             role.world = snap.world;
             role.x = snap.x;
             role.y = snap.y;
@@ -3004,7 +3014,7 @@ mod tests {
     }
 
     #[test]
-    fn dev_commands_disabled_without_flag_but_sale_path_works() {
+    fn buy_sell_not_gated_by_jx_dev_flag() {
         let Some(world) = test_world() else { return };
         let off = |line: &str, session: &mut Session| command_with_dev(line, session, &world, false);
         let mut session = Session::default();
@@ -3061,6 +3071,67 @@ mod tests {
         assert!(on.ends_with("ok addexp 1\n"), "{on}");
         let on = command_with_dev("openshop 10", &mut session, &world, true);
         assert!(on.ends_with("ok openshop 10\n"), "{on}");
+    }
+
+    #[test]
+    fn warp_clears_active_sale() {
+        let Some(mut world) = test_world() else { return };
+        let gate = index_trap_scripts(&world.root.lock().expect("root"))
+            .into_values()
+            .find(|v| v.ends_with("巴陵县东门.lua"))
+            .expect("Baling east gate trap script");
+        let tid = 7_000_001u32;
+        world.trap_scripts.insert(tid, gate);
+        world
+            .traps
+            .insert((53, 50464i32.div_euclid(32), 100864i32.div_euclid(32)), tid);
+        let mut session = Session::default();
+        assert_eq!(command("register warper pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login warper pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Warp", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert!(command("selectchar Warp", &mut session, &world).starts_with("ok Warp 53 "));
+        let set_sale = |sale: Option<i32>| {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("warper")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.active_sale = sale;
+            role.stats.cash = 100_000;
+        };
+        let sale = |world: &World| {
+            world
+                .accounts
+                .lock()
+                .expect("accounts")
+                .get("warper")
+                .and_then(|a| a.role.as_ref())
+                .and_then(|r| r.active_sale)
+        };
+
+        set_sale(Some(10));
+        let tpl_idx = *world.item_catalog.shop_goods(10).first().expect("goods");
+        let out = command("move 50464 100864", &mut session, &world);
+        assert!(out.contains("warp 53 "), "{out}");
+        assert_eq!(sale(&world), None);
+        assert_eq!(
+            command(&format!("buy 10 {tpl_idx}"), &mut session, &world),
+            "fail no_shop\n"
+        );
+
+        set_sale(Some(10));
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("warper")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.pending_warp = Some((53, 50432, 100864));
+            let mut out = String::new();
+            flush_pending(role, &world.player_tables, &mut out);
+            assert!(out.contains("warp 53 50432 100864"), "{out}");
+            assert!(role.active_sale.is_none());
+        }
     }
 
     #[test]
