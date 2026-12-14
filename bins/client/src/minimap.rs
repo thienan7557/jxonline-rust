@@ -288,10 +288,11 @@ pub fn spawn_minimap_ui(
                 root.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(2.0),
-                        top: Val::Px(1.0),
-                        width: Val::Px(112.0),
+                        left: Val::Px(0.0),
+                        top: Val::Px(144.0),
+                        width: Val::Px(130.0),
                         height: Val::Px(14.0),
+                        justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
                     },
@@ -653,8 +654,20 @@ pub fn sync_minimap_ui(
         ),
     >,
     mut title_q: Query<
-        &mut Text,
-        (With<MinimapTitle>, Without<MinimapToggleLabel>, Without<MinimapScenePos>),
+        (&mut Text, &mut Node),
+        (
+            With<MinimapTitle>,
+            Without<MinimapToggleLabel>,
+            Without<MinimapScenePos>,
+            Without<MinimapWrap>,
+            Without<MinimapViewport>,
+            Without<MinimapImage>,
+            Without<MinimapPlayerDot>,
+            Without<MinimapTargetDot>,
+            Without<MinimapNpcDot>,
+            Without<MinimapPathDot>,
+            Without<MinimapFooter>,
+        ),
     >,
     mut toggle_lbl_q: Query<
         &mut Text,
@@ -827,8 +840,19 @@ pub fn sync_minimap_ui(
     } else {
         map_name
     };
-    for mut t in &mut title_q {
+    for (mut t, mut n) in &mut title_q {
         t.0 = title_str.clone();
+        if state.expanded {
+            n.position_type = PositionType::Relative;
+            n.left = Val::Auto;
+            n.top = Val::Auto;
+            n.width = Val::Px(vp_w);
+        } else {
+            n.position_type = PositionType::Absolute;
+            n.left = Val::Px(0.0);
+            n.top = Val::Px(144.0);
+            n.width = Val::Px(130.0);
+        }
     }
     for (mut t, mut n) in &mut scene_pos_q {
         n.display = if state.expanded {

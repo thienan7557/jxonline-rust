@@ -232,3 +232,15 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - Tách nhãn heuristic: file tự nằm trong thư mục event/activity (`HOOK_TOPS`) vẫn `backlog_tag=tier1-side`; script T1 lõi chỉ `Include` event đổi sang `backlog_tag=tier1-event-hook`, decision giữ `adapt`. Các thẻ `task47-obj`/`wine-timer`/`songjin-pk` giữ nguyên.
 - CSV tái sinh hai lần cho md5 giống hệt từng file; `git diff data/parity/` chỉ còn 11 dòng `scripts.csv` đổi `backlog_tag` từ `tier1-side` sang `tier1-event-hook` (gồm `tmnpc01`–`04`, `tmnpc07`, `dailogsys/dailog.lua`, `global/map_helper.lua`, `task/150skilltask/g_task.lua`, `task/newtask/master/extent_prize.lua`, `task/partner/task_award.lua`, `vng_lib/bittask_lib.lua`), không đổi decision/tier.
 - `--check-blocklist`: 38425 file được theo dõi, HIT=0 ở `data/server`, WARN duy nhất `data/client/settings/ServerList.ini` như cũ.
+
+## M6.3 — sửa tên bản đồ bị minimap che
+
+- Nguyên nhân: entity `MinimapTitle` (`bins/client/src/minimap.rs`, spawn ở dòng 288-300) đặt `Absolute` tại `(left 2, top 1)` rộng `112x14` bên trong `MinimapRoot`, trùng đúng vùng khung bản đồ `MinimapViewport` ở `(left 1, top 1)` rộng `128x128` (`minimap.rs:360-370`). Ở chế độ thu gọn chữ nằm đè lên ảnh minimap/vùng khung che; ở chế độ mở rộng viewport được đổi sang `Relative` và chiếm trọn cột giữa, title vẫn `Absolute (2,1)` nên bị bản đồ mở rộng phủ/lẫn vào nền.
+- Sửa: chỉ đổi neo/z-layout của title, giữ nguyên chuỗi `title_str` (tên map + tọa độ/hover) và vòng cập nhật cũ. `sync_minimap_ui` mở rộng query title thành `(&mut Text, &mut Node)` (`minimap.rs:656-671`) rồi đặt vị trí theo mode (`minimap.rs:843-858`):
+  - Thu gọn: `Absolute`, `left 0`, `top 144`, `width 130`, căn giữa — nằm ngay dưới khối minimap thu gọn (khối cao 144px, gồm hàng tọa độ/nút ở top 129), không đè hộp 128px.
+  - Mở rộng: `Relative`, bỏ `left/top`, rộng bằng `vp_w` — title là con đầu tiên trong cột flex của root, tách hàng riêng phía trên bản đồ mở rộng, không bị viewport phủ.
+- Test: `cargo test -p client` 82/82 pass (không thêm test mới vì chỉ đổi thuộc tính layout Node, không tách hàm tính toán mới).
+- Ảnh (local, `out/` đã gitignore, không commit; server DB tạm `JX_DB_PATH`, cổng 0, client `JX_AUTOLOGIN=test01:test1234`, nhân vật `TestHero` ở Ba Lăng):
+  - `out/shots/m6-minimap-title.png` — 800x600, minimap thu gọn, chuỗi `Ba Lăng Huyện` hiện đầy đủ ngay dưới hộp minimap (cùng hàng tọa độ `516, 1021` phía trên).
+  - `out/shots/m6-minimap-title-expanded.png` — 800x600, chế độ mở rộng, chuỗi `Bản đồ · Ba Lăng Huyện (516, 1021)` nằm trên khung bản đồ, không bị che.
+  - Ghi chú chụp: màn hình máy đang khóa nên `JX_SHOT` mặc định (surface cửa sổ) ra ảnh đen; đã chụp bằng camera render-target tạm thời (hook local, đã khôi phục `main.rs`, không nằm trong commit) để lấy đúng frame render của client thật.
