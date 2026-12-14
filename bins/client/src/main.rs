@@ -1653,7 +1653,7 @@ fn enter_game(
     } else if show_tip {
         ui_state.inventory_open = true;
     }
-    inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip);
+    inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
     minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);
     dialog_ui::spawn_dialog_ui(&mut commands, font.0.clone());
     commands

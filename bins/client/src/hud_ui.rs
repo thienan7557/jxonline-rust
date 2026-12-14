@@ -468,7 +468,7 @@ pub(crate) fn load_icon(
     Some(h)
 }
 
-fn spawn_ui_sprite(
+pub(crate) fn spawn_ui_sprite(
     parent: &mut ChildSpawnerCommands,
     files: &Files,
     images: &mut Assets<Image>,
@@ -478,8 +478,40 @@ fn spawn_ui_sprite(
     w: f32,
     h: f32,
 ) {
+    spawn_ui_sprite_mode(parent, files, images, vpath, left, top, w, h, false);
+}
+
+pub(crate) fn spawn_ui_sprite_full(
+    parent: &mut ChildSpawnerCommands,
+    files: &Files,
+    images: &mut Assets<Image>,
+    vpath: &str,
+    left: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+) {
+    spawn_ui_sprite_mode(parent, files, images, vpath, left, top, w, h, true);
+}
+
+fn spawn_ui_sprite_mode(
+    parent: &mut ChildSpawnerCommands,
+    files: &Files,
+    images: &mut Assets<Image>,
+    vpath: &str,
+    left: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+    full: bool,
+) {
     let Some(spr) = files.spr(vpath) else { return };
-    let Some(img) = frame_image(&spr, 0) else { return };
+    let img = if full {
+        full_frame_image(&spr, 0)
+    } else {
+        frame_image(&spr, 0)
+    };
+    let Some(img) = img else { return };
     parent.spawn((
         Node {
             position_type: PositionType::Absolute,
