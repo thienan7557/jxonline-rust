@@ -228,6 +228,7 @@ pub struct MagicAttrRow {
 pub struct ItemCatalog {
     pub templates: Vec<ItemTemplate>,
     pub magic_rows: Vec<MagicAttrRow>,
+    pub buy_rows: Vec<Vec<i32>>,
 }
 
 fn splitmix(mut z: u64) -> u64 {
@@ -372,10 +373,79 @@ impl ItemCatalog {
             }
         }
 
+        let mut buy_rows = Vec::new();
+        if let Ok(txt) = root.read_text(r"\settings\buysell.txt") {
+            for line in txt.lines().skip(1) {
+                let row: Vec<i32> = line
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<i32>().ok())
+                    .filter(|&c| c > 0)
+                    .collect();
+                if !row.is_empty() {
+                    buy_rows.push(row);
+                }
+            }
+        }
+
         Self {
             templates,
             magic_rows,
+            buy_rows,
         }
+    }
+
+    pub fn shop_goods(&self, sale_id: i32) -> Vec<usize> {
+        let Some(row) = self.buy_rows.get(sale_id.max(0) as usize) else {
+            return Vec::new();
+        };
+        row.iter()
+            .filter_map(|&code| {
+                let idx = (code - 1).max(0) as usize;
+                (idx < self.templates.len()).then_some(idx)
+            })
+            .collect()
+    }
+
+    pub fn make_shop_item(&self, tpl_idx: usize, uid: u32, series: u8) -> Option<ItemInstance> {
+        let tpl = self.templates.get(tpl_idx)?;
+        Some(ItemInstance {
+            uid,
+            name: tpl.name.clone(),
+            detail: tpl.detail,
+            particular: tpl.particular,
+            series,
+            level: tpl.level,
+            req_level: tpl.req_level,
+            req_sex: tpl.req_sex,
+            quality: 0,
+            price: tpl.price,
+            icon: tpl.icon.clone(),
+            obj_idx: tpl.obj_idx,
+            min_dmg: tpl.min_dmg,
+            max_dmg: tpl.max_dmg,
+            defense: tpl.defense,
+            magic: Vec::new(),
+        })
+    }
+
+    pub fn shop_lines(&self, sale_id: i32) -> String {
+        let goods = self.shop_goods(sale_id);
+        let mut out = format!("shop {sale_id} {}\n", goods.len());
+        for idx in goods {
+            let t = &self.templates[idx];
+            out.push_str(&format!(
+                "goods {idx} {} {} {} {} {} {} {}\n",
+                t.detail,
+                t.particular,
+                t.level,
+                t.price,
+                t.req_level,
+                t.icon.replace(' ', "_"),
+                t.name.replace(' ', "_")
+            ));
+        }
+        out.push_str("shop_end\n");
+        out
     }
 
     pub fn roll_money_drop(npc_level: i16, seed: u64) -> i32 {

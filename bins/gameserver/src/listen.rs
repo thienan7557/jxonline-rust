@@ -45,6 +45,7 @@ pub(crate) struct Role {
     pub last_combat_tick: u64,
     pub last_trap_id: u32,
     pub dialog: Option<ActiveDialog>,
+    pub active_sale: Option<i32>,
     pub pending_events: Vec<String>,
     pub pending_msgs: Vec<String>,
     pub pending_warp: Option<(i32, i32, i32)>,
@@ -586,6 +587,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
         last_combat_tick: 0,
         last_trap_id: 0,
         dialog: None,
+        active_sale: None,
         pending_events: Vec::new(),
         pending_msgs: Vec::new(),
         pending_warp: None,
@@ -734,6 +736,7 @@ fn emit_script_outcome(
     outcome: ScriptOutcome,
     role: &mut Role,
     tables: &PlayerTables,
+    catalog: &ItemCatalog,
     out: &mut String,
 ) {
     for m in &outcome.messages {
@@ -747,6 +750,9 @@ fn emit_script_outcome(
     }
     if let Some((w, x, y)) = outcome.warped {
         out.push_str(&format!("warp {w} {x} {y}\n"));
+    }
+    if outcome.dialog.is_some() {
+        role.active_sale = None;
     }
     match outcome.dialog {
         Some(LuaDialog::Talk { pages, callback }) => {
@@ -790,6 +796,10 @@ fn emit_script_outcome(
             role.dialog = None;
             out.push_str("dlg_close\n");
         }
+    }
+    if let Some(sale_id) = outcome.sale {
+        role.active_sale = Some(sale_id);
+        out.push_str(&catalog.shop_lines(sale_id));
     }
 }
 
@@ -1509,7 +1519,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 }
             }
             let mut out = String::new();
-            emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
+            emit_script_outcome(script, outcome, role, &world.player_tables, &world.item_catalog, &mut out);
             out.push_str("ok talk\n");
             out
         }
@@ -1606,7 +1616,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 }
             }
             let mut out = String::new();
-            emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
+            emit_script_outcome(script, outcome, role, &world.player_tables, &world.item_catalog, &mut out);
             out.push_str("ok choose\n");
             out
         }
@@ -2141,6 +2151,98 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 role.stats.inv_lines()
             )
         }
+        "buy" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(sale_id) = parts.next().and_then(|v| v.parse::<i32>().ok()) else {
+                return "fail buy <sale> <tpl>\n".to_string();
+            };
+            let Some(tpl_idx) = parts.next().and_then(|v| v.parse::<usize>().ok()) else {
+                return "fail buy <sale> <tpl>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if role.active_sale != Some(sale_id) {
+                return "fail no_shop\n".to_string();
+            }
+            if !world.item_catalog.shop_goods(sale_id).contains(&tpl_idx) {
+                return "fail no_goods\n".to_string();
+            }
+            let before = role.clone();
+            let Some(tpl) = world.item_catalog.templates.get(tpl_idx) else {
+                return "fail no_goods\n".to_string();
+            };
+            let price = tpl.price.max(1);
+            if role.stats.bag.len() >= BAG_CAPACITY {
+                return "fail bag_full\n".to_string();
+            }
+            if role.stats.cash < price {
+                return "fail not_enough_cash\n".to_string();
+            }
+            let uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
+            let series = role.stats.series;
+            let Some(item) = world.item_catalog.make_shop_item(tpl_idx, uid, series) else {
+                return "fail no_goods\n".to_string();
+            };
+            let iname = item.name.clone();
+            role.stats.cash -= price;
+            role.stats.bag.push(item);
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã mua [{iname}] với giá {price} lượng!\n{}{}ok buy {tpl_idx}\n",
+                role.stats.stat_line(&world.player_tables),
+                role.stats.inv_lines()
+            )
+        }
+        "sell" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                return "fail sell <uid>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if role.active_sale.is_none() {
+                return "fail no_shop\n".to_string();
+            }
+            let before = role.clone();
+            let Some(item) = role.stats.remove_from_bag(uid) else {
+                return "fail no_item\n".to_string();
+            };
+            let credit = (item.price / 2).max(1);
+            let iname = item.name.clone();
+            role.stats.cash += credit;
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã bán [{iname}] được {credit} lượng!\n{}{}ok sell {uid}\n",
+                role.stats.stat_line(&world.player_tables),
+                role.stats.inv_lines()
+            )
+        }
+        "openshop" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let sale_id = parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(10);
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            role.active_sale = Some(sale_id);
+            format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id))
+        }
         "quit" => {
             if !close_session(world, session, false) {
                 return SAVE_FAILED.into();
@@ -2642,5 +2744,96 @@ mod tests {
             .unwrap()
             .expect("character persisted");
         assert!(persisted.equipped[2].is_none());
+    }
+
+    #[test]
+    fn shop_openshop_buy_sell_persists_cash_and_bag() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register shopacct shoppw", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login shopacct shoppw", &mut session, &world), "ok\n");
+        assert!(
+            command("createchar ShopChar", &mut session, &world).ends_with("ok createchar 1\n")
+        );
+        assert_eq!(
+            command("selectchar ShopChar", &mut session, &world),
+            "ok ShopChar 53 50432 100864\n"
+        );
+
+        assert_eq!(command("buy 10 0", &mut session, &world), "fail no_shop\n");
+        assert_eq!(command("sell 1", &mut session, &world), "fail no_shop\n");
+
+        let out = command("openshop 10", &mut session, &world);
+        assert!(out.contains("shop 10 "), "{out}");
+        assert!(out.contains("\ngoods "), "{out}");
+        assert!(out.ends_with("ok openshop 10\n"), "{out}");
+
+        let tpl_idx = out
+            .lines()
+            .find_map(|l| {
+                let mut p = l.split_whitespace();
+                (p.next() == Some("goods")).then(|| p.next()?.parse::<usize>().ok())?
+            })
+            .expect("a goods line");
+
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("shopacct")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats.cash = 100_000;
+        }
+        let cash_before = {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts
+                .get("shopacct")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role")
+                .stats
+                .cash
+        };
+        let goods10 = world.item_catalog.shop_goods(10);
+        let foreign_idx = (0..world.item_catalog.templates.len())
+            .find(|i| !goods10.contains(i))
+            .expect("a template not sold by shop 10");
+        assert_eq!(
+            command(&format!("buy 10 {foreign_idx}"), &mut session, &world),
+            "fail no_goods\n"
+        );
+        assert_eq!(
+            command(&format!("buy 11 {tpl_idx}"), &mut session, &world),
+            "fail no_shop\n"
+        );
+
+        let price = world.item_catalog.templates[tpl_idx].price;
+        let out = command(&format!("buy 10 {tpl_idx}"), &mut session, &world);
+        assert!(out.ends_with(&format!("ok buy {tpl_idx}\n")), "{out}");
+        let (cash_after, bag_uid) = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("shopacct")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            (role.stats.cash, role.stats.bag.last().map(|i| i.uid).expect("bag item"))
+        };
+        assert_eq!(cash_after, cash_before - price);
+
+        let out = command(&format!("sell {bag_uid}"), &mut session, &world);
+        assert!(out.ends_with(&format!("ok sell {bag_uid}\n")), "{out}");
+        assert_eq!(
+            command(&format!("sell {bag_uid}"), &mut session, &world),
+            "fail no_item\n"
+        );
+        let persisted = world
+            .store
+            .load_character(1)
+            .unwrap()
+            .expect("character persisted");
+        assert!(persisted.bag.iter().all(|i| i.uid != bag_uid));
+        assert_eq!(persisted.cash, cash_after + (price / 2).max(1));
     }
 }

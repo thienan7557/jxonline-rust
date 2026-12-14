@@ -190,6 +190,7 @@ pub struct ClientItem {
     pub min_dmg: i32,
     pub max_dmg: i32,
     pub defense: i32,
+    pub price: i32,
     pub magic: Vec<(u16, i32)>,
     pub icon: String,
     pub name: String,
@@ -210,7 +211,7 @@ impl ClientItem {
             1 => Some(1),
             _ => None,
         };
-        let _price = n(12)?;
+        let price = n(12)?.max(0);
         let magic = if p[13] == "none" {
             Vec::new()
         } else {
@@ -242,6 +243,7 @@ impl ClientItem {
             min_dmg: n(9)?,
             max_dmg: n(10)?,
             defense: n(11)?,
+            price,
             magic,
             icon,
             name,

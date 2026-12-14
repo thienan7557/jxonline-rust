@@ -11,6 +11,7 @@ mod inv_ui;
 mod minimap;
 mod npcres;
 mod pathfind;
+mod shop_ui;
 mod ui;
 mod world;
 
@@ -851,6 +852,7 @@ fn main() {
         .insert_resource(minimap::MinimapState::default())
         .insert_resource(pathfind::PathGrid::default())
         .insert_resource(inv_ui::InventoryState::default())
+        .insert_resource(shop_ui::ShopState::default())
         .insert_resource(ObjCatalog::default())
         .insert_resource(GroundLoot::default())
         .insert_resource(dialog_ui::DialogState::default())
@@ -899,6 +901,8 @@ fn main() {
                 )
                     .chain(),
                 hud_ui::sync_quest_panel,
+                shop_ui::update_shop_ui,
+                shop_ui::sync_shop_ui,
                 animate_player,
                 sync_player_hp_bar,
                 report,
@@ -1152,6 +1156,7 @@ fn restore_login(
     commands.insert_resource(minimap::MinimapState::default());
     commands.insert_resource(pathfind::PathGrid::default());
     commands.insert_resource(inv_ui::InventoryState::default());
+    commands.insert_resource(shop_ui::ShopState::default());
     commands.insert_resource(GroundLoot::default());
     commands.insert_resource(dialog_ui::DialogState::default());
     spawn_login(&mut commands, &files, &mut images, font.0.clone());
@@ -1276,6 +1281,9 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                         || l.starts_with("dlg_opt ")
                         || l == "dlg_end"
                         || l == "dlg_close"
+                        || l.starts_with("shop ")
+                        || l.starts_with("goods ")
+                        || l == "shop_end"
                         || l.starts_with("warp ");
                     if matches!(l, "ok logout" | "fail login first") {
                         let _ = replies.send(l.to_string());
@@ -1301,6 +1309,7 @@ fn network(
     mut sync: ResMut<Sync>,
     mut stats: ResMut<hud_ui::PlayerStats>,
     mut inv: ResMut<inv_ui::InventoryState>,
+    mut shop: ResMut<shop_ui::ShopState>,
     mut loot: ResMut<GroundLoot>,
     mut dialog: ResMut<dialog_ui::DialogState>,
     audio: Res<audio::Audio>,
@@ -1313,6 +1322,7 @@ fn network(
             || msg == "fail login first"
             || msg == "ok logout"
         {
+            shop.reset();
             // Rotate both channels so the next character cannot consume stale replies.
             commands.insert_resource(Net::new(net.addr.clone()));
             f.auth.status = if msg == "ok logout" {
@@ -1352,6 +1362,24 @@ fn network(
         if msg == "inv_end" {
             inv.equipped = std::mem::take(&mut inv.incoming_eq);
             inv.bag = std::mem::take(&mut inv.incoming_bag);
+            continue;
+        }
+        if parts.first() == Some(&"shop") && parts.len() >= 3 {
+            if let Ok(id) = parts[1].parse::<i32>() {
+                shop.begin_shop(id);
+            }
+            continue;
+        }
+        if parts.first() == Some(&"goods") {
+            if let Some(good) = shop_ui::parse_goods_line(&parts) {
+                if shop.goods.len() < shop_ui::SHOP_GOODS_MAX {
+                    shop.goods.push(good);
+                }
+            }
+            continue;
+        }
+        if msg == "shop_end" {
+            shop.finish_shop();
             continue;
         }
         if parts.first() == Some(&"drop") && parts.len() >= 9 {
@@ -1529,6 +1557,9 @@ fn network(
                     | ["ok", "equip"]
                     | ["ok", "unequip"]
                     | ["ok", "dropitem"]
+                    | ["ok", "buy"]
+                    | ["ok", "sell"]
+                    | ["ok", "openshop"]
             )
         {
             // already reflected in preceding lines
@@ -1556,6 +1587,10 @@ fn network(
                 "fail skill_not_learned" => "Chưa học võ công này!",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
+                "fail no_shop" => "Hãy mở cửa hàng của NPC trước!",
+                "fail no_goods" => "Cửa hàng không bán vật phẩm này!",
+                "fail not_enough_cash" => "Không đủ ngân lượng!",
+                "fail no_item" => "Vật phẩm không còn trong hành trang!",
                 "fail save_failed" => "Không lưu được nhân vật. Vui lòng thử lại.",
                 "fail reward_pending" => "Máy chủ đang thử lưu lại phần thưởng.",
                 "fail no_drop" => "Vật phẩm trên đất không còn tồn tại!",
@@ -1658,6 +1693,7 @@ fn enter_game(
         ui_state.quest_open = true;
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
+    shop_ui::spawn_shop_panel(&mut commands, font.0.clone(), &files, &mut images);
     minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);
     dialog_ui::spawn_dialog_ui(&mut commands, font.0.clone());
     commands
@@ -1815,6 +1851,7 @@ fn send_actions(
     f: Res<Form>,
     mut actions: ResMut<hud_ui::HudActions>,
     mut inv: ResMut<inv_ui::InventoryState>,
+    mut shop: ResMut<shop_ui::ShopState>,
     mut dialog: ResMut<dialog_ui::DialogState>,
     net: Res<Net>,
 ) {
@@ -1841,6 +1878,12 @@ fn send_actions(
     }
     if let Some(idx) = dialog.pending_choose.take() {
         let _ = net.tx.send(format!("choose {idx}"));
+    }
+    if let Some(tpl_idx) = shop.pending_buy.take() {
+        let _ = net.tx.send(format!("buy {} {tpl_idx}", shop.shop_id));
+    }
+    if let Some(uid) = shop.pending_sell.take() {
+        let _ = net.tx.send(format!("sell {uid}"));
     }
 }
 
@@ -3957,6 +4000,7 @@ mod tests {
             .init_resource::<inv_ui::InventoryState>()
             .init_resource::<GroundLoot>()
             .init_resource::<dialog_ui::DialogState>()
+            .init_resource::<shop_ui::ShopState>()
             .add_systems(Update, (network, enter_game).chain())
             .add_systems(Last, restore_login);
         let replies = connection(&mut app);
