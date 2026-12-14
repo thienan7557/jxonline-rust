@@ -1120,6 +1120,7 @@ fn network(
     while let Ok(msg) = rx.try_recv() {
         if msg.starts_with("fail connect")
             || msg == "fail no reply"
+            || msg == "fail connection lost"
             || msg == "fail login first"
             || msg == "ok logout"
         {

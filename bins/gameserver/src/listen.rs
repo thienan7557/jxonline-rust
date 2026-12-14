@@ -368,8 +368,12 @@ pub fn serve(
             if now % 18 == 0 {
                 for account in accounts.values_mut() {
                     if let Some(snap) = &account.pending_close {
-                        if world.store.save_core(snap).is_ok() {
-                            account.pending_close = None;
+                        match world.store.save_core(snap) {
+                            Ok(()) => account.pending_close = None,
+                            Err(e) => eprintln!(
+                                "pending close save failed for character {}: {e}; retrying",
+                                snap.name
+                            ),
                         }
                     }
                 }

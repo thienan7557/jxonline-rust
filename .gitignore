@@ -2,3 +2,4 @@
 **/target
 out/
 data/*.sqlite*
+.DS_Store
