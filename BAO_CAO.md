@@ -173,3 +173,30 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 
 - Không có hàm Lua nào (`AddStation`/`Station`/`Wharf`/`WayPoint`… giữ nguyên hiện trạng), không có luồng dịch chuyển, trừ tiền hay lưu trạm đã mở.
 - Chưa rõ nghĩa ô góc của ma trận giá và `FightState` ngoài giá trị lưu thô.
+
+## P0-tool — công cụ quét manifest full-parity
+
+- Công cụ: `scripts/parity/scan.py` (Python stdlib, hướng dẫn và danh sách heuristic ở `scripts/parity/README.md`). CSV đã commit: `data/parity/scripts.csv`, `functions.csv`, `settings.csv`, `worlds.csv`.
+- Chạy lại: `JX_SERVER1_ROOT=<server1> JX_CLIENT_VLTK_ROOT=<Client_VLTK> python3 scripts/parity/scan.py` (khoảng 12 giây). Thiếu biến thì cảnh báo và thoát mã 2; `--skip-external` chỉ quét phía repo (ghi vào `data/parity/repo-only/`, không commit). Phía repo đọc qua git blob `HEAD`, phía server1/client chỉ đọc; không mở `accounts.txt`, không chạy binary, CSV không chứa nội dung file.
+- Số dòng dữ liệu (chưa tính hàng tiêu đề): `scripts.csv` 7239, `functions.csv` 5292, `settings.csv` 2194, `worlds.csv` 995. Hàm `engine_missing` 1121 (cao 711, trung 350, thấp 60). Script theo tier: T1 258, T2 1689, T3 231, T4 132, T5 174, T6 4755.
+- Tái lập: chạy hai lần liên tiếp cho md5 giống nhau cả bốn CSV; sau commit chạy lại, `git status data/parity` sạch.
+- Kiểm blocklist: `python3 scripts/parity/scan.py --check-blocklist` trên 38418 file được theo dõi: HIT 0. Một cảnh báo trùng tên, `data/client/settings/ServerList.ini` (file client gốc đã có từ commit `7183c4e8`, không phải của server1), để nguyên.
+
+### 10 quyết định đã chốt (orchestrator)
+
+1. Một map dùng chung dữ liệu cho nhiều id: 995 id MapList trỏ vào 324 đường dẫn map (`worlds.csv` `variant_of`/`decision=share-data`).
+2. C1: giữ mã hoá của script repo (không chuyển hàng loạt).
+3. C2: giữ `Skills.txt` của repo cho chiêu 43–48.
+4. Catalog đóng băng ở tier 1.
+5. Cắt hook event (`event/ vng_event/ activitysys/` trong tier 1): thẻ `tier1-side`, decision `adapt`.
+6. Thành Đô và 剑阁 vào T2: thẻ `chengdu-jiange-t2`.
+7. File port mới là UTF-8 có BOM; script gốc của repo giữ mã, thêm overlay vi.
+8. `ExtPoint`/relay dùng bản giả local, ExtPoint khoá bằng `JX_DEV`; GM chỉ khi `JX_DEV`; `DynamicExecute` giới hạn thư mục script.
+9. Loại `execute`/`exit` (policy `exclude`).
+10. Công cụ Python và CSV được commit; state ưu tiên JSON tasks.
+
+### Lưu ý cho cổng duyệt
+
+- Tier map của công cụ khác prototype planner ở 52 map hầm/mê cung (prototype đọc sai `levels.txt` nên tụt về T2/T3; công cụ dùng đúng cấp `NormalDropRate`) và 2 map Thành Đô/剑阁 (T1 → T2 theo quyết định 6).
+- `functions.csv` 5292 tên và `engine_missing` 1121, hơn kém prototype 5 và 1 vì không mở `npcinfo.lua`, `worldrank/`.
+- Còn heuristic: độ tin cậy hàm `medium/low`, `refs` của settings (không bắt đường dẫn ghép động), `test_ref` (khớp từ khoá), `tier1-side` (theo thư mục và `Include`), `task47-obj`/`wine-timer`/`songjin-pk` (theo đường dẫn hoặc `GetTask(47)`).

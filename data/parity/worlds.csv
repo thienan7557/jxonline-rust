@@ -1,0 +1,996 @@
+id,path,name_vi,type,level_hint,tier,in_repo,server_regions,client_regions,variant_of,decision,shot_ref,in_server1_worldset,in_repo_worldset,repo_wor,server1_pak_wor
+1,西北南区/凤翔,Phượng Tường,City,10,T2,0,1031,1031,,port-server1,,0,0,0,1
+2,西北南区/华山,Hoa Sơn,Field,10,T2,0,450,450,,port-server1,,0,0,0,1
+3,西北南区/剑阁西北/剑阁西北,Kiếm Các Tây Bắc,Field,20,T2,0,400,400,,port-server1,,0,0,0,1
+4,西北南区/剑阁西北/金光洞迷宫,Kim Quang động,Cave,30,T3,0,337,337,,port-server1,,0,0,0,1
+5,西北南区/剑阁西北/经皇洞迷宫,Kinh Hoàng động,Cave,40,T3,0,280,280,,port-server1,,0,0,0,1
+6,西北南区/剑阁西北/锁云洞迷宫,Tỏa Vân động,Cave,40,T3,0,257,257,,port-server1,,0,0,0,1
+7,西北南区/秦陵/秦陵,Tần Lăng,Field,20,T2,0,209,209,,port-server1,,0,0,0,1
+8,西北南区/秦陵/秦始皇陵地下一层,Lăng Tần Thủy Hoàng,Cave,30,T3,0,140,140,,port-server1,,0,0,0,1
+9,西南北区/长江源头/长江源头,Trường Giang Nguyên Đầu,Cave,70,T5,0,388,388,,port-server1,,0,0,0,1
+10,西南北区/长江源头/雁石洞迷宫,Nhạn Thạch động,Cave,80,T5,0,194,194,,port-server1,,0,0,0,1
+11,西南北区/成都/成都,Thành Đô,City,10,T2,0,827,827,,port-server1,,0,0,0,1
+12,西南北区/成都/成都信相寺后院地道迷宫,Địa đạo hậu viện Tín Tướng tự,Cave,50,T4,0,102,102,,port-server1,,0,0,0,1
+13,西南北区/峨嵋派/峨嵋派,Nga My phái,Tong,10,T2,0,863,863,,port-server1,,0,0,0,1
+14,西南北区/峨嵋派/猛虎洞穴迷宫,Mãnh Hổ động,Cave,20,T2,0,61,61,,port-server1,,0,0,0,1
+15,西南北区/峨嵋派/讲经堂,Giảng Kinh Đường,Tong,,T2,0,7,7,,port-server1,,0,0,0,1
+16,西南北区/峨嵋派/前殿,Tiền điện,Tong,,T2,0,8,8,,port-server1,,0,0,0,1
+17,西南北区/峨嵋派/正殿,Chính điện,Tong,,T2,0,9,9,,port-server1,,0,0,0,1
+18,西南北区/峨嵋派/左偏殿,Tả Thiên điện,Tong,,T2,0,6,6,,port-server1,,0,0,0,1
+19,西南北区/剑阁西南,Kiếm Các Tây Nam,Field,20,T2,0,644,644,,port-server1,,0,0,0,1
+20,西南北区/江津村,Giang Tân Thôn,Country,10,T2,1,615,615,,keep-repo,,0,1,1,1
+21,西南北区/青城山/青城山,Thanh Thành sơn,Field,40,T3,0,1135,1135,,port-server1,,0,0,0,1
+22,西南北区/青城山/白云洞迷宫,Bạch Vân động,Cave,30,T3,0,181,181,,port-server1,,0,0,0,1
+23,西南北区/青城山/神仙洞迷宫,Thần Tiên động,Cave,40,T3,0,182,182,,port-server1,,0,0,0,1
+24,西南北区/青城山/响水洞迷宫,Hưởng Thủy động,Cave,50,T4,0,565,565,,port-server1,,0,0,0,1
+25,西南北区/唐门/唐门,Đường Môn,Tong,10,T1,1,847,847,,keep-repo,,0,1,1,1
+26,西南北区/唐门/竹丝洞一层,Trúc Tơ động tầng 1,Cave,60,T4,0,42,42,,port-server1,,0,0,0,1
+27,西南北区/唐门/竹丝洞二层,Trúc Tơ động tầng 2,Cave,70,T5,0,24,24,,port-server1,,0,0,0,1
+28,西南北区/唐门/竹丝洞三层,Trúc Tơ động tầng 3,Cave,40,T3,0,10,10,,port-server1,,0,0,0,1
+29,西南北区/唐门/暗器房,ám khí phòng,Tong,,T1,0,5,5,,port-server1,,0,0,0,1
+30,西南北区/唐门/火器房,Hỏa khí phòng,Tong,,T1,0,5,5,crc:29,share-data,,0,0,0,1
+31,西南北区/唐门/武功房,Võ công phòng,Tong,,T1,0,6,6,,port-server1,,0,0,0,1
+32,西南北区/唐门/医药房,Y dược phòng,Tong,,T1,0,4,4,,port-server1,,0,0,0,1
+33,西南北区/唐门/会客大厅,Phòng khách,Tong,,T1,0,8,8,,port-server1,,0,0,0,1
+34,西南北区/唐门/议事大厅,Phòng nghị sự,Tong,,T1,0,6,6,,port-server1,,0,0,0,1
+35,西南北区/唐门/正房,Chính phòng,Tong,,T1,0,5,5,,port-server1,,0,0,0,1
+36,西南北区/唐门/祭祖厅,Tế tổ đường,Tong,,T1,0,4,4,,port-server1,,0,0,0,1
+37,中原北区/汴京/汴京,Biện Kinh,Capital,10,T2,0,1817,1817,,port-server1,,0,0,0,1
+38,中原北区/汴京/铁塔迷宫,Thiết tháp tầng 1,Cave,50,T4,0,96,96,,port-server1,,0,0,0,1
+39,中原北区/汴京/铁塔迷宫2,Thiết tháp tầng 2,Cave,50,T4,0,91,91,,port-server1,,0,0,0,1
+40,中原北区/汴京/铁塔迷宫3,Thiết tháp tầng 3,Cave,50,T4,0,89,89,,port-server1,,0,0,0,1
+41,中原北区/伏牛山/伏牛山西,Phục Ngưu Sơn Tây,Field,40,T3,0,465,465,,port-server1,,0,0,0,1
+42,中原北区/伏牛山/天心洞迷宫,Thiên Tâm động,Cave,50,T4,0,137,137,,port-server1,,0,0,0,1
+43,中原北区/剑阁中原,Kiếm Các Trung Nguyên,Field,20,T2,0,352,352,,port-server1,,0,0,0,1
+44,中原北区/宋金战场,Chiến trường Tống Kim,Battlefield,20,T2,0,1177,1177,,port-server1,,0,0,0,1
+45,中原北区/天忍教/天忍教室外,Thiên Nhẫn giáo,Tong,10,T2,0,98,98,,port-server1,,0,0,0,1
+46,中原北区/天忍教/天忍教室内1,Thiên Nhẫn Giáo tầng 1,Tong,10,T2,0,53,53,,port-server1,,0,0,0,1
+47,中原北区/天忍教/天忍教室内左2,Thiên Nhẫn Giáo tầng 2,Tong,10,T2,0,44,44,,port-server1,,0,0,0,1
+48,中原北区/天忍教/天忍教室内右2,Thiên Nhẫn Giáo tầng 2,Tong,10,T2,0,39,39,,port-server1,,0,0,0,1
+49,中原北区/天忍教/天忍教室内3,Thiên Nhẫn Giáo tầng 3,Tong,,T2,0,94,94,,port-server1,,0,0,0,1
+50,中原北区/天忍教/七杀洞迷宫,Thất Sát động,Cave,10,T2,0,85,85,,port-server1,,0,0,0,1
+51,中原北区/天忍教/天忍教圣洞1,Thánh động tầng 1,Cave,60,T4,0,141,141,,port-server1,,0,0,0,1
+52,中原北区/天忍教/天忍教圣洞2,Thánh động tầng 2,Cave,60,T4,0,165,165,,port-server1,,0,0,0,1
+53,两湖区/巴陵县,Ba Lăng huyện,Country,10,T1,1,577,577,,keep-repo,,1,1,1,1
+54,两湖区/南岳镇,Nam Nhạc trấn,Country,10,T2,1,234,234,,keep-repo,,0,1,1,1
+55,两湖区/桃花源,Đào Hoa Nguyên,Others,70,T5,1,354,354,,keep-repo,,0,1,1,1
+56,两湖区/衡山派/衡山派,Hoành Sơn Phái,Field,60,T4,1,169,169,,keep-repo,,0,1,1,1
+57,两湖区/衡山派/衡山大厅,Hoành Sơn đại đình,Tong,,T4,1,8,8,,keep-repo,,1,1,1,1
+58,两湖区/衡山派/独孤剑卧室,Độc Cô Kiếm Ngọa thất,Tong,,T4,1,5,5,,keep-repo,,0,1,1,1
+59,两湖区/天王帮/天王帮,Thiên Vương Bang,Tong,10,T2,1,440,440,,keep-repo,,0,1,1,1
+60,两湖区/天王帮/前殿,Tiền điện,,,T2,1,6,6,,keep-repo,,0,1,1,1
+61,两湖区/天王帮/天王大殿,Thiên Vương Đại điện,,,T2,1,8,8,,keep-repo,,0,1,1,1
+62,两湖区/天王帮/寝宫,Tẩm cung,,,T2,1,7,7,,keep-repo,,0,1,1,1
+63,两湖区/天王帮/帮众家1,Phòng đệ tử 1,,,T2,1,0,0,,keep-repo,,0,1,0,0
+64,两湖区/天王帮/帮众家2,Phòng đệ tử 2,,,T2,1,0,0,,keep-repo,,0,1,0,0
+65,两湖区/天王帮/天王岛山洞,Thiên Vương đảo sơn động,Cave,10,T2,1,188,188,,keep-repo,,0,1,1,1
+66,两湖区/天王帮/洞庭湖底山洞1,Đáy Động Đình hồ tầng 1,Cave,50,T4,1,119,119,,keep-repo,,0,1,1,1
+67,两湖区/天王帮/洞庭湖底山洞2,Đáy Động Đình hồ tầng 2,Cave,50,T4,1,91,91,,keep-repo,,0,1,1,1
+68,两湖区/天王帮/青螺岛,Thanh Loa đảo,Field,60,T4,1,136,136,,keep-repo,,0,1,1,1
+69,两湖区/天王帮/青螺岛山洞,Thanh Loa đảo sơn động,Cave,70,T5,1,231,231,,keep-repo,,0,1,1,1
+70,两湖区/武陵山/武陵,Vũ Lăng sơn,Field,20,T1,1,793,793,,keep-repo,,0,1,0,1
+71,两湖区/武陵山/白水洞迷宫,Bạch Thủy động,Cave,20,T1,1,105,105,,keep-repo,,0,1,1,1
+72,两湖区/武陵山/大酋洞迷宫,Đại Tù động,Cave,70,T5,1,217,217,,keep-repo,,0,1,1,1
+73,两湖区/武陵山/伏流洞迷宫,Phục Lưu động,Cave,10,T1,1,183,183,,keep-repo,,0,1,1,1
+74,两湖区/神农架/神农架,Miêu Lĩnh,Field,30,T3,1,591,591,,keep-repo,,0,1,1,1
+75,两湖区/神农架/蚩尤洞迷宫,Khoả Lang động,Cave,90,T5,1,150,150,,keep-repo,,0,1,1,1
+76,两湖区/神农架/山宝洞迷宫,Sơn Bảo động,Cave,70,T5,1,218,218,,keep-repo,,0,1,1,1
+77,两湖区/神农架/燕子洞迷宫,Yến Tử động,Cave,30,T3,1,368,368,,keep-repo,,0,1,1,1
+78,中原南区/襄阳/襄阳,Tương Dương,City,10,T2,1,697,697,,keep-repo,,1,1,1,1
+79,中原南区/襄阳/襄阳城衙门秘道,Mật đạo Nha môn Tương Dương,Cave,60,T4,1,45,45,,keep-repo,,1,1,1,1
+80,中原南区/扬州,Dương Châu,City,10,T2,1,739,739,,keep-repo,,1,1,1,1
+81,中原南区/武当派/武当派,Võ Đang phái,Tong,10,T2,1,539,539,,keep-repo,,1,1,1,1
+82,中原南区/武当派/井底迷宫,Mê cung Đáy giếng,Cave,10,T2,1,350,350,,keep-repo,,1,1,1,1
+83,中原南区/武当派/火狼洞迷宫,Hỏa Lang động,Cave,20,T2,1,197,197,,keep-repo,,1,1,1,1
+84,中原南区/武当派/紫霄大殿,Tử Tiêu đại điện,Tong,,T2,1,8,8,crc:57,keep-repo,,1,1,1,1
+85,中原南区/武当派/十方殿,Thập Phương điện,Tong,,T2,1,5,5,,keep-repo,,1,1,1,1
+86,中原南区/武当派/父母殿,Phụ Mẫu điện,,,T2,1,6,6,,keep-repo,,1,1,1,1
+87,中原南区/武当派/龙虎殿,Long Hổ điện,,,T2,1,5,5,crc:58,keep-repo,,1,1,1,1
+88,中原南区/武当派/雅室1,Nhã thất 1,,,T2,1,0,0,,keep-repo,,1,1,0,0
+89,中原南区/武当派/雅室2,Nhã thất 2,,,T2,1,0,0,,keep-repo,,1,1,0,0
+90,中原南区/伏牛山/伏牛山东,Phục Ngưu Sơn Đông,Field,30,T3,1,624,624,,keep-repo,,1,1,1,1
+91,中原南区/伏牛山/鸡冠洞迷宫,Mê cung Kê Quán động,Cave,40,T3,1,225,225,,keep-repo,,1,1,1,1
+92,中原南区/蜀冈山/蜀冈山,Thục Cương sơn,Field,30,T3,1,919,919,,keep-repo,,1,1,1,1
+93,中原南区/蜀冈山/荐菊洞密宫,Tiến Cúc động,Cave,90,T5,1,107,107,,keep-repo,,1,1,1,1
+94,中原南区/蜀冈山/灵谷洞密宫,Linh Cốc động,Cave,70,T5,1,99,99,,keep-repo,,1,1,1,1
+95,西南北区/新手客栈,Tân Thủ khách cơ,Field,,T2,0,0,0,,no-data-defer,,0,0,0,0
+96,两湖区/新手客栈,Tân Thủ khách cơ,Field,,T1,0,0,0,,no-data-defer,,0,0,0,0
+97,西南北区/江津新手洞,Giang Tân thôn-Vô Danh động,Cave,,T2,0,0,0,,no-data-defer,,0,0,0,0
+98,两湖区/巴陵新手洞,Ba Lăng huyện-Thanh Khê động,Cave,,T1,0,0,0,,no-data-defer,,0,0,0,0
+99,西北南区/永乐镇,Vĩnh Lạc trấn,Country,10,T2,0,904,904,,port-server1,,0,0,0,1
+100,中原北区/朱仙镇,Chu Tiên trấn,Country,10,T2,1,782,782,,keep-repo,,0,1,1,1
+101,中原南区/稻香村,Đạo Hương thôn,Country,10,T2,1,708,708,,keep-repo,,1,1,1,1
+102,中原北区/天忍教/天忍教圣洞二层密室,Thánh động tầng 2,Cave,,T2,0,8,8,,port-server1,,1,0,0,1
+103,中原北区/少林派/少林派,Thiếu Lâm phái,Tong,10,T2,0,1108,1108,,port-server1,,1,0,0,1
+104,中原北区/少林派/藏经阁,Tàng Kinh Các,,,T2,0,6,6,,port-server1,,1,0,0,1
+105,中原北区/少林派/达摩堂,Đạt Ma Đường,,,T2,0,6,6,,port-server1,,1,0,0,1
+106,中原北区/少林派/大雄宝殿,Đại Hùng bảo điện,,,T2,0,9,9,,port-server1,,1,0,0,1
+107,中原北区/少林派/弟子房1,Thiếu Lâm Đệ tử phòng,,,T2,0,0,0,,no-data-defer,,1,0,0,0
+108,中原北区/少林派/弟子房2,Thiếu Lâm Đệ tử phòng,,,T2,0,0,0,,no-data-defer,,1,0,0,0
+109,中原北区/少林派/方丈禅室,Phương trượng Thiền phòng,,,T2,0,2,2,,port-server1,,1,0,0,1
+110,中原北区/少林派/罗汉堂,La Hán Đường,,,T2,0,5,5,,port-server1,,1,0,0,1
+111,中原北区/少林派/木人巷,Mộc Nhân Hạng,,10,T2,0,110,110,,port-server1,,1,0,0,1
+112,中原北区/少林派/千佛殿,Thiên Phật điện,,,T2,0,7,7,,port-server1,,1,0,0,1
+113,中原北区/少林派/少林密室,Mật thất Thiếu Lâm,,40,T3,0,156,156,,port-server1,,1,0,0,1
+114,中原北区/少林派/一百零八罗汉阵,108 La Hán trận,,60,T4,0,194,194,,port-server1,,1,0,0,1
+115,中原南区/丐帮/丐帮,Cái Bang,Tong,20,T2,0,660,660,,port-server1,,1,0,0,1
+116,中原南区/丐帮/地下迷宫一层,Tường Vân động tầng 1,,50,T4,0,114,114,,port-server1,,1,0,0,1
+117,中原南区/丐帮/地下迷宫二层,Tường Vân động tầng 2,,60,T4,0,117,117,,port-server1,,1,0,0,1
+118,中原南区/丐帮/地下迷宫三层,Tường Vân động tầng 3,,60,T4,0,108,108,,port-server1,,1,0,0,1
+119,中原南区/丐帮/地下迷宫四层,Tường Vân động tầng 4,,60,T4,0,80,80,,port-server1,,1,0,0,1
+120,中原南区/丐帮/地下迷宫五层,Tường Vân động tầng 5,,70,T5,0,101,101,,port-server1,,1,0,0,1
+121,西北北区/龙门镇,Long Môn trấn,Country,10,T2,0,703,703,,port-server1,,0,0,0,1
+122,西北北区/黄河源头/黄河源头,Hoàng Hà Nguyên Đầu,Field,40,T3,0,199,199,,port-server1,,1,0,0,1
+123,西北北区/黄河源头/老虎洞迷宫,Lão Hổ động,,70,T5,0,85,85,,port-server1,,1,0,0,1
+124,西北北区/黄河源头/轩辕洞迷宫,Cán Viên động,,90,T5,0,65,65,,port-server1,,1,0,0,1
+125,西北北区/黄河源头/留仙洞一层,Lưu Tiên động tầng 1,,50,T4,0,111,111,,port-server1,,1,0,0,1
+126,西北北区/黄河源头/留仙洞二层,Lưu Tiên động tầng 2,,60,T4,0,98,98,,port-server1,,1,0,0,1
+127,西北北区/黄河源头/留仙洞三层,Lưu Tiên động tầng 3,,60,T4,0,92,92,,port-server1,,1,0,0,1
+128,西北北区/黄河源头/留仙洞四层,Lưu Tiên động tầng 4,,60,T4,0,71,71,,port-server1,,1,0,0,1
+129,西北北区/黄河源头/留仙洞五层,Lưu Tiên động tầng 5,,70,T5,0,112,112,,port-server1,,1,0,0,1
+130,西北北区/黄河源头/留仙洞六层,Lưu Tiên động tầng 6,,70,T5,0,70,70,,port-server1,,1,0,0,1
+131,西北北区/昆仑派/昆仑派,Côn Lôn phái,Tong,10,T2,0,501,499,,port-server1,,0,0,0,1
+132,西北北区/昆仑派/冰穴迷宫,Băng Huyệt động,,50,T4,0,143,143,,port-server1,,0,0,0,1
+133,西北北区/昆仑派/弟子房1,Phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+134,西北北区/昆仑派/弟子房2,Phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+135,西北北区/昆仑派/见性峰山洞,Kiến Tính Phong sơn động,,40,T3,0,171,171,,port-server1,,0,0,0,1
+136,西北北区/昆仑派/快活林迷宫,Khoái Hoạt Lâm,,30,T3,0,127,127,,port-server1,,0,0,0,1
+137,西北北区/昆仑派/天微殿,Thiên Vi điện,,,T2,0,8,8,,port-server1,,0,0,0,1
+138,西北北区/昆仑派/正殿,Chính điện,,,T2,0,8,8,,port-server1,,0,0,0,1
+139,西北北区/昆仑派/紫微殿,Tử Vi điện,,,T2,0,6,6,,port-server1,,0,0,0,1
+140,西北北区/药王谷/药王谷,Dược Vương Cốc,Cave,10,T2,0,224,224,,port-server1,,0,0,0,1
+141,西北北区/药王谷/药王洞一层,Dược Vương động tầng 1,,30,T3,0,86,86,,port-server1,,0,0,0,1
+142,西北北区/药王谷/药王洞二层,Dược Vương động tầng 2,,70,T5,0,82,82,,port-server1,,0,0,0,1
+143,西北北区/药王谷/药王洞三层,Dược Vương động tầng 3,,80,T5,0,88,88,,port-server1,,0,0,0,1
+144,西北北区/药王谷/药王洞四层,Dược Vương động tầng 4,,90,T5,0,88,88,,port-server1,,0,0,0,1
+145,西北北区/药王谷/雪豹洞一层,Tuyết Báo động tầng 1,,30,T3,0,45,45,,port-server1,,1,0,0,1
+146,西北北区/药王谷/雪豹洞二层,Tuyết Báo động tầng 2,,30,T3,0,46,46,,port-server1,,1,0,0,1
+147,西北北区/药王谷/雪豹洞三层,Tuyết Báo động tầng 3,,50,T4,0,45,45,,port-server1,,1,0,0,1
+148,西北北区/药王谷/雪豹洞四层,Tuyết Báo động tầng 4,,60,T4,0,44,44,,port-server1,,1,0,0,1
+149,西北北区/药王谷/雪豹洞五层,Tuyết Báo động tầng 5,,70,T5,0,13,13,,port-server1,,1,0,0,1
+150,西北北区/药王谷/雪豹洞六层,Tuyết Báo động tầng 6,,80,T5,0,11,11,,port-server1,,1,0,0,1
+151,西北北区/药王谷/雪豹洞七层,Tuyết Báo động tầng 7,,80,T5,0,11,11,,port-server1,,1,0,0,1
+152,西北北区/药王谷/雪豹洞八层,Tuyết Báo động tầng 8,,90,T5,0,54,54,,port-server1,,1,0,0,1
+153,西南南区/石鼓镇,Thạch Cổ trấn,Country,10,T2,0,821,821,,port-server1,,0,0,0,1
+154,西南南区/翠烟门/翠烟,Thúy Yên môn,Tong,10,T2,0,1097,1097,,port-server1,,0,0,0,1
+155,西南南区/翠烟门/百花厅,Bách Hoa đình,,,T2,0,10,10,,port-server1,,0,0,0,1
+156,西南南区/翠烟门/弟子房1,phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+157,西南南区/翠烟门/弟子房2,phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+158,西南南区/翠烟门/禁地迷宫,Mê cung cấm địa,,60,T4,0,185,185,,port-server1,,0,0,0,1
+159,西南南区/翠烟门/门楼,Môn lầu,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+160,西南南区/翠烟门/守玉厅,Thủ Ngọc sảnh,,,T2,0,7,7,,port-server1,,0,0,0,1
+161,西南南区/翠烟门/主房,Thúy Yên Lầu,,,T2,0,6,6,,port-server1,,0,0,0,1
+162,西南南区/大理/大理府,Đại Lý phủ,City,10,T2,0,655,655,,port-server1,,0,0,0,1
+163,西南南区/大理/恶霸家地道,ác bá địa đạo,,50,T4,0,80,80,,port-server1,,0,0,0,1
+164,西南南区/大理/千寻塔一层,Thiên Tầm tháp tầng 1,,50,T4,0,191,191,,port-server1,,0,0,0,1
+165,西南南区/大理/千寻塔二层,Thiên Tầm tháp tầng 2,,50,T4,0,76,76,,port-server1,,0,0,0,1
+166,西南南区/大理/千寻塔三层,Thiên Tầm tháp tầng 3,,60,T4,0,78,78,,port-server1,,0,0,0,1
+167,西南南区/点苍山/点苍山,Điểm Thương sơn,Field,40,T3,0,656,656,,port-server1,,0,0,0,1
+168,西南南区/点苍山/凤眼洞迷宫,Phụng Nhãn động,,40,T3,0,289,289,,port-server1,,0,0,0,1
+169,西南南区/点苍山/龙眼洞迷宫,Long Nhãn động,,70,T5,0,261,261,,port-server1,,0,0,0,1
+170,西南南区/点苍山/土匪迷宫,Thổ Phỉ động,,30,T3,0,157,157,,port-server1,,0,0,0,1
+171,西南南区/点苍山/点苍山洞一层,Điểm Thương động tầng 1,,40,T3,0,127,127,,port-server1,,0,0,0,1
+172,西南南区/点苍山/点苍山洞二层,Điểm Thương động tầng 2,,40,T3,0,197,197,,port-server1,,0,0,0,1
+173,西南南区/点苍山/点苍山洞三层,Điểm Thương động tầng 3,,40,T3,0,123,123,,port-server1,,0,0,0,1
+174,江南区/龙泉,Long Tuyền thôn,Country,10,T2,0,645,645,,port-server1,,0,0,0,1
+175,江南区/西山村,Tây Sơn thôn,Country,,T2,0,57,57,,port-server1,,0,0,0,1
+176,江南区/临安/临安,Lâm An,Capital,10,T2,0,1653,1653,,port-server1,,0,0,0,1
+177,江南区/临安/御花园,Ngự Hoa viên,,,T2,0,50,50,,port-server1,,0,0,0,1
+178,江南区/临安/御花园山洞,Sơn động Ngự Hoa viên,,50,T4,0,81,81,,port-server1,,0,0,0,1
+179,江南区/罗霄山/罗霄山,La Tiêu sơn,Field,20,T2,0,727,727,,port-server1,,0,0,0,1
+180,江南区/罗霄山/龙宫洞迷宫,Long Cung động,,40,T3,0,202,202,,port-server1,,0,0,0,1
+181,江南区/罗霄山/两水洞迷宫,Lưỡng Thủy động,,80,T5,0,247,247,,port-server1,,0,0,0,1
+182,江南区/罗霄山/孽龙洞迷宫,Nghiệt Long động,,50,T4,0,459,459,,port-server1,,0,0,0,1
+183,江南区/五毒教/五毒,Ngũ Độc Giáo,Tong,10,T2,0,1094,1094,,port-server1,,0,0,0,1
+184,江南区/五毒教/赤蝎寨,Xích Yết trại,,,T2,0,8,8,,port-server1,,0,0,0,1
+185,江南区/五毒教/金蛇寨,Kim Xà trại,,,T2,0,6,6,,port-server1,,0,0,0,1
+186,江南区/五毒教/墨蛛寨,Mặc Thù trại,,,T2,0,8,8,crc:184,share-data,,0,0,0,1
+187,江南区/五毒教/青蜈寨,Thanh Ngô trại,,,T2,0,7,7,,port-server1,,0,0,0,1
+188,江南区/五毒教/银蟾寨,Ngân Thiềm trại,,,T2,0,6,6,,port-server1,,0,0,0,1
+189,江南区/五毒教/总寨,Tổng trại,,,T2,0,8,8,,port-server1,,0,0,0,1
+190,江南区/五毒教/入门迷宫,Mê cung nhập môn,,10,T2,0,649,649,,port-server1,,0,0,0,1
+191,江南区/五毒教/弟子房1,phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+192,江南区/五毒教/弟子房2,phòng Đệ tử,,,T2,0,0,0,,no-data-defer,,0,0,0,0
+193,江南区/武夷山/武夷山,Vũ Di sơn,Field,30,T3,0,869,869,,port-server1,,0,0,0,1
+194,江南区/武夷山/玉华洞迷宫,Ngọc Hoa động,,50,T4,0,488,488,,port-server1,,0,0,0,1
+195,江南区/雁荡山/雁荡山,Nhạn Đãng sơn,Field,10,T2,0,595,595,,port-server1,,0,0,0,1
+196,江南区/雁荡山/羊角洞迷宫,Dương Giác động,,60,T4,0,266,266,,port-server1,,0,0,0,1
+197,中原南区/天牢,Thiên lao,,,T2,0,24,24,,port-server1,,0,0,0,1
+198,江南区/清溪洞迷宫,Thanh khê động,,80,T5,0,171,171,,port-server1,,0,0,0,1
+199,两湖区/武陵洞迷宫,Vũ Lăng động,,80,T5,0,337,337,,port-server1,,1,0,0,1
+200,西北北区/古阳洞迷宫,Cổ Dương động,,80,T5,0,203,203,,port-server1,,1,0,0,1
+201,西北南区/冰河洞迷宫,Băng Hà động,,80,T5,0,217,217,,port-server1,,0,0,0,1
+202,西南北区/芙蓉洞迷宫,Phù Dung động,,80,T5,0,289,289,,port-server1,,0,0,0,1
+203,西南南区/无名洞迷宫,Vô Danh động,,80,T5,0,248,248,,port-server1,,0,0,0,1
+204,中原北区/飞天洞迷宫,Phi Thiên động,,80,T5,0,368,368,,port-server1,,0,0,0,1
+205,中原南区/阳中洞迷宫,Dương Trung động,,80,T5,0,229,229,,port-server1,,1,0,0,1
+206,西北南区/秦陵/秦始皇陵地下二层,Tần Lăng tầng 2,,70,T5,0,59,59,,port-server1,,0,0,0,1
+207,西北南区/秦陵/秦始皇陵地下三层,Tần Lăng tầng 3,,80,T5,0,53,53,,port-server1,,0,0,0,1
+208,中原南区/大牢,Đại lao,,,T2,0,76,76,,port-server1,,1,0,0,1
+209,中原南区/yanwuchang,Diễn võ trường,,,T2,0,0,0,,no-data-defer,,1,0,0,0
+210,中原南区/yanwuchang,Diễn võ trường,,,T2,0,0,0,path:209,share-data,,0,0,0,0
+211,中原南区/yanwuchang,Diễn võ trường,,,T2,0,0,0,path:209,share-data,,0,0,0,0
+212,西北南区/华山绝顶,Hoa Sơn tuyệt đỉnh,,,T2,0,254,254,,port-server1,,0,0,0,1
+213,特殊用地/帮会擂台,Lôi đài Bang hội 1,,,T6,0,44,44,,port-server1,,0,0,0,1
+214,特殊用地/帮会擂台,Lôi đài Bang hội 2,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+215,特殊用地/帮会擂台,Lôi đài Bang hội 3,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+216,特殊用地/帮会擂台,Lôi đài Bang hội 4,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+217,特殊用地/帮会擂台,Lôi đài Bang hội 5,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+218,特殊用地/帮会擂台,Lôi đài Bang hội 6,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+219,特殊用地/帮会擂台,Lôi đài Bang hội 7,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+220,特殊用地/帮会擂台,Diễn Võ trường 8,,,T6,0,44,44,path:213,share-data,,0,0,0,1
+221,特殊用地/剑门关,Công thành chiến trường,,,T6,0,273,273,,port-server1,,0,0,0,1
+222,特殊用地/剑门关中转,Hậu phương bên Thủ,,,T6,0,46,46,,port-server1,,0,0,0,1
+223,特殊用地/剑门关中转,Hậu phương bên Công,,,T6,0,46,46,path:222,share-data,,0,0,0,1
+224,西北北区/沙漠迷宫/沙漠地表,Sa mạc địa biểu,Cave,80,T5,0,365,365,,port-server1,,0,0,0,1
+225,西北北区/沙漠迷宫/沙漠山洞1,Sa Mạc 1,,90,T5,0,225,225,,port-server1,,0,0,0,1
+226,西北北区/沙漠迷宫/沙漠山洞2,Sa Mạc 2,,90,T5,0,197,197,,port-server1,,0,0,0,1
+227,西北北区/沙漠迷宫/沙漠山洞3,Sa Mạc 3,,90,T5,0,355,355,,port-server1,,0,0,0,1
+228,西北北区/昆仑派/昆仑后山,Hậu sơn Côn Lôn,,,T2,0,12,12,,port-server1,,0,0,0,1
+229,西南北区/唐门/战斗祭祖厅,Tế Tổ đình (chiến đấu),,,T2,0,8,8,,port-server1,,0,0,0,1
+230,西南南区/大理/map_dalijiejing,Trong thành Đại Lý (chiến đấu),,,T2,0,19,19,,port-server1,,0,0,0,1
+231,西南南区/点苍山/沧浪客居所,Nơi ở Thương Lương khách,,,T3,0,6,6,,port-server1,,0,0,0,1
+232,中原南区/伏牛山/周云泉居所,Nơi ở Chu Vân Tuyền,,,T3,0,7,7,,port-server1,,1,0,0,1
+233,中原南区/蜀冈山/map_mokongkejusuo,Nơi ở Mạc Không Nguyệt,,,T3,0,8,8,,port-server1,,1,0,0,1
+234,江南区/五毒教/战斗金蛇寨,Kim Xà trại (chiến đấu),,,T2,0,8,8,crc:229,share-data,,0,0,0,1
+235,江南区/桃花岛,Đào Hoa đảo (1),,,T2,0,90,90,,port-server1,,0,0,0,1
+236,江南区/桃花岛,Đào Hoa đảo (2),,,T2,0,90,90,path:235,share-data,,1,0,0,1
+237,江南区/桃花岛,Đào Hoa đảo (3),,,T2,0,90,90,path:235,share-data,,1,0,0,1
+238,江南区/桃花岛,Đào Hoa đảo (4),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+239,江南区/桃花岛,Đào Hoa đảo (5),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+240,江南区/桃花岛,Đào Hoa đảo (6),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+241,江南区/桃花岛,Đào Hoa đảo (7),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+242,特殊用地/梦境,Tẩy Tủy đảo (1),,,T6,0,517,517,,port-server1,,0,0,0,1
+243,特殊用地/梦境,Tẩy Tủy đảo (2),,,T6,0,517,517,path:242,share-data,,0,0,0,1
+244,特殊用地/梦境,Tẩy Tủy đảo (3),,,T6,0,517,517,path:242,share-data,,0,0,0,1
+245,特殊用地/梦境,Tẩy Tủy đảo (4),,,T6,0,517,517,path:242,share-data,,0,0,0,1
+246,特殊用地/梦境,Tẩy Tủy đảo (5),,,T6,0,517,517,path:242,share-data,,1,0,0,1
+247,特殊用地/梦境,Tẩy Tủy đảo (6),,,T6,0,517,517,path:242,share-data,,1,0,0,1
+248,特殊用地/梦境,Tẩy Tủy đảo (7),,,T6,0,517,517,path:242,share-data,,0,0,0,1
+249,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,,port-server1,,0,0,0,1
+250,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+251,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+252,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+253,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+254,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+255,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+256,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+257,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+258,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (1),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+259,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+260,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+261,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+262,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+263,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+264,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+265,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+266,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+267,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+268,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (2),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+269,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+270,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+271,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+272,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+273,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+274,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+275,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+276,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+277,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+278,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (3),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+279,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+280,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+281,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+282,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+283,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+284,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+285,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+286,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+287,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+288,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (4),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+289,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+290,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+291,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+292,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+293,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+294,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+295,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+296,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+297,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+298,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (5),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+299,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+300,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+301,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+302,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+303,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+304,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+305,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+306,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+307,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+308,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (6),,,T6,0,78,78,path:249,share-data,,1,0,0,1
+309,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+310,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+311,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+312,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+313,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+314,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+315,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+316,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+317,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+318,特殊用地/梦境山洞,Tẩy Tủy đảo sơn động (7),,,T6,0,78,78,path:249,share-data,,0,0,0,1
+319,东北区/临渝关,Lâm Du Quan,Field,70,T5,0,563,563,,port-server1,,1,0,0,1
+320,东北区/长白山/长白山脚,Chân núi Trường Bạch,Field,80,T5,0,948,948,,port-server1,,1,0,0,1
+321,东北区/长白山/长白山南,Trường Bạch sơn Nam,,90,T5,0,1241,1241,,port-server1,,0,0,0,1
+322,东北区/长白山/长白山北麓,Trường Bạch sơn Bắc,,90,T5,0,1058,1058,,port-server1,,0,0,0,1
+323,特殊用地/宋金报名点,Điểm báo danh Tống Kim (sơ cấp),Battlefield,,T6,0,45,45,,port-server1,,0,0,0,1
+324,特殊用地/宋金报名点,Điểm báo danh Tống Kim (trung cấp),Battlefield,,T6,0,45,45,path:323,share-data,,1,0,0,1
+325,特殊用地/宋金报名点,Điểm báo danh Tống Kim (cao cấp),Battlefield,,T6,0,45,45,path:323,share-data,,0,0,0,1
+326,特殊用地/平原战场,Khu vực bình nguyên (sơ cấp),Battlefield,,T6,0,537,537,,port-server1,,0,0,0,1
+327,特殊用地/平原战场,Khu vực bình nguyên (trung cấp),Battlefield,,T6,0,537,537,path:326,share-data,,1,0,0,1
+328,特殊用地/平原战场,Khu vực bình nguyên (cao cấp),Battlefield,,T6,0,537,537,path:326,share-data,,0,0,0,1
+329,特殊用地/河滨战场,Khu vực Hà Tân (sơ cấp),Battlefield,,T6,0,656,656,,port-server1,,0,0,0,1
+330,特殊用地/河滨战场,Khu vực Hà Tân (trung cấp),Battlefield,,T6,0,656,656,path:329,share-data,,1,0,0,1
+331,特殊用地/河滨战场,Khu vực Hà Tân (cao cấp),Battlefield,,T6,0,656,656,path:329,share-data,,0,0,0,1
+332,西南南区/天龙寺/天龙寺,Thiên Long Tự,Tong,,T2,0,765,765,,port-server1,,0,0,0,1
+333,西北南区/华山派/华山派,Hoa Sơn phái,Tong,,T2,0,370,370,,port-server1,,0,0,0,1
+334,特殊用地/比武大会会场,Khu vực tỷ võ,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+335,特殊用地/比武场,Tỷ võ trường,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+336,中原北区/风陵渡,Phong Lăng độ,Cave,,T2,0,845,845,,port-server1,,1,0,0,1
+337,中原北区/渡船,Bến thuyền 1,,,T2,0,19,19,,port-server1,,1,0,0,1
+338,中原北区/渡船,Bến thuyền 2,,,T2,0,19,19,path:337,share-data,,1,0,0,1
+339,中原北区/渡船,Bến thuyền 3,,,T2,0,19,19,path:337,share-data,,1,0,0,1
+340,西北北区/莫高窟,Mạc Cao Quật,Cave,90,T5,0,1054,1054,,port-server1,,0,0,0,1
+341,东北区/漠北草原,Mạc Bắc Thảo Nguyên,Cave,90,T5,0,661,661,,port-server1,,1,0,0,1
+342,江南区/西山屿,Vi sơn đảo,Field,90,T5,0,748,748,,port-server1,,0,0,0,1
+343,两湖区/衡山密室,Mật thất Hoành Sơn,,,T2,0,22,22,,port-server1,,0,0,0,1
+344,特殊用地/城镇战场,Thành trấn (sơ cấp),Battlefield,,T6,0,972,972,,port-server1,,0,0,0,1
+345,特殊用地/城镇战场,Thành trấn (trung cấp),Battlefield,,T6,0,972,972,path:344,share-data,,1,0,0,1
+346,特殊用地/城镇战场,Thành trấn (cao cấp),Battlefield,,T6,0,972,972,path:344,share-data,,0,0,0,1
+347,特殊用地/山谷战场,Sơn cốc (sơ cấp),Battlefield,,T6,0,683,683,,port-server1,,0,0,0,1
+348,特殊用地/山谷战场,Sơn cốc (trung cấp),Battlefield,,T6,0,683,683,path:347,share-data,,1,0,0,1
+349,特殊用地/山谷战场,Sơn cốc (cao cấp),Battlefield,,T6,0,683,683,path:347,share-data,,0,0,0,1
+350,特殊用地/森林战场,Thâm lâm (sơ cấp),Battlefield,,T6,0,461,461,,port-server1,,0,0,0,1
+351,特殊用地/森林战场,Thâm lâm (trung cấp),Battlefield,,T6,0,461,461,path:350,share-data,,1,0,0,1
+352,特殊用地/森林战场,Thâm lâm (cao cấp),Battlefield,,T6,0,461,461,path:350,share-data,,0,0,0,1
+353,特殊用地/营寨战场,Doanh trại (sơ cấp),Battlefield,,T6,0,822,822,,port-server1,,0,0,0,1
+354,特殊用地/营寨战场,Doanh trại (trung cấp),Battlefield,,T6,0,822,822,path:353,share-data,,1,0,0,1
+355,特殊用地/营寨战场,Doanh trại (cao cấp),Battlefield,,T6,0,822,822,path:353,share-data,,0,0,0,1
+356,特殊用地/切磋场,Trường đấu (1),,,T6,0,0,0,,no-data-defer,,0,0,0,0
+357,特殊用地/平原单挑战场,Đơn đấu Bình nguyên (Sơ cấp),Battlefield,,T6,0,22,22,,port-server1,,0,0,0,1
+358,特殊用地/平原单挑战场,Đơn đấu Bình nguyên (Trung cấp),Battlefield,,T6,0,22,22,path:357,share-data,,1,0,0,1
+359,特殊用地/平原单挑战场,Đơn đấu Bình nguyên (Cao cấp),Battlefield,,T6,0,22,22,path:357,share-data,,0,0,0,1
+360,特殊用地/河滨单挑战场,Đơn đấu Hà tân (Sơ cấp),Battlefield,,T6,0,17,17,,port-server1,,0,0,0,1
+361,特殊用地/河滨单挑战场,Đơn đấu Hà tân (Trung cấp),Battlefield,,T6,0,17,17,path:360,share-data,,1,0,0,1
+362,特殊用地/河滨单挑战场,Đơn đấu Hà tân (Cao cấp),Battlefield,,T6,0,17,17,path:360,share-data,,0,0,0,1
+363,特殊用地/森林单挑战场,Đơn đấu Thâm lâm (Sơ cấp),Battlefield,,T6,0,16,16,,port-server1,,0,0,0,1
+364,特殊用地/森林单挑战场,Đơn đấu Thâm lâm (Trung cấp),Battlefield,,T6,0,16,16,path:363,share-data,,1,0,0,1
+365,特殊用地/森林单挑战场,Đơn đấu Thâm lâm (Cao cấp),Battlefield,,T6,0,16,16,path:363,share-data,,0,0,0,1
+366,特殊用地/山谷单挑战场,Đơn đấu Sơn cốc (Sơ cấp),Battlefield,,T6,0,15,15,,port-server1,,0,0,0,1
+367,特殊用地/山谷单挑战场,Đơn đấu Sơn cốc (Trung cấp),Battlefield,,T6,0,15,15,path:366,share-data,,1,0,0,1
+368,特殊用地/山谷单挑战场,Đơn đấu Sơn cốc (Cao cấp),Battlefield,,T6,0,15,15,path:366,share-data,,0,0,0,1
+369,特殊用地/城镇单挑战场,Đơn đấu Thành trấn (Sơ cấp),Battlefield,,T6,0,47,47,,port-server1,,0,0,0,1
+370,特殊用地/城镇单挑战场,Đơn đấu Thành trấn (Trung cấp),Battlefield,,T6,0,47,47,path:369,share-data,,1,0,0,1
+371,特殊用地/城镇单挑战场,Đơn đấu Thành trấn (Cao cấp),Battlefield,,T6,0,47,47,path:369,share-data,,0,0,0,1
+372,特殊用地/营寨单挑战场,Đơn đấu Doanh trại (Sơ cấp),Battlefield,,T6,0,19,19,,port-server1,,0,0,0,1
+373,特殊用地/营寨单挑战场,Đơn đấu Doanh trại (Trung cấp),Battlefield,,T6,0,19,19,path:372,share-data,,1,0,0,1
+374,特殊用地/营寨单挑战场,Đơn đấu Doanh trại (Cao cấp),Battlefield,,T6,0,19,19,path:372,share-data,,0,0,0,1
+375,中原北区/宋金战场,Chiến trường Tống Kim cũ (sơ cấp),Battlefield,,T2,0,1177,1177,path:44,share-data,,0,0,0,1
+376,中原北区/宋金战场,Chiến trường Tống Kim cũ (trung cấp),Battlefield,,T2,0,1177,1177,path:44,share-data,,1,0,0,1
+377,中原北区/宋金战场,Chiến trường Tống Kim (cao cấp),Battlefield,,T2,0,1177,1177,path:44,share-data,,0,0,0,1
+378,特殊用地/冲锋战场,Xung phong (Sơ cấp),Battlefield,,T6,0,263,263,,port-server1,,0,0,0,1
+379,特殊用地/冲锋战场,Xung phong (Trung cấp),Battlefield,,T6,0,263,263,path:378,share-data,,1,0,0,1
+380,特殊用地/冲锋战场,Xung phong (Cao cấp),Battlefield,,T6,0,263,263,path:378,share-data,,0,0,0,1
+381,特殊用地/新密林战场,Thâm lâm (sơ cấp),Battlefield,,T6,0,329,329,,port-server1,,0,0,0,1
+382,特殊用地/新密林战场,Thâm lâm (trung cấp),Battlefield,,T6,0,329,329,path:381,share-data,,1,0,0,1
+383,特殊用地/新密林战场,Thâm lâm (cao cấp),Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+384,特殊用地/界桥战场,Cầu ranh giới (sơ cấp),Battlefield,,T6,0,486,486,,port-server1,,0,0,0,1
+385,特殊用地/界桥战场,Cầu ranh giới (trung cấp),Battlefield,,T6,0,486,486,path:384,share-data,,1,0,0,1
+386,特殊用地/界桥战场,Cầu ranh giới (cao cấp),Battlefield,,T6,0,486,486,path:384,share-data,,0,0,0,1
+387,特殊用地/任务用地/信使任务/风之骑,Phong Kỳ (60-89),,,T6,0,515,515,,port-server1,,1,0,0,1
+388,特殊用地/任务用地/信使任务/风之骑,Phong Kỳ (90-119),,,T6,0,515,515,path:387,share-data,,1,0,0,1
+389,特殊用地/任务用地/信使任务/风之骑,Phong Kỳ (trên 120),,,T6,0,515,515,path:387,share-data,,1,0,0,1
+390,特殊用地/任务用地/信使任务/山神庙,Sơn Thần miếu (60-89),,,T6,0,463,463,,port-server1,,0,0,0,1
+391,特殊用地/任务用地/信使任务/山神庙,Sơn Thần miếu (90-119),,,T6,0,463,463,path:390,share-data,,0,0,0,1
+392,特殊用地/任务用地/信使任务/山神庙,Sơn Thần miếu (trên 120),,,T6,0,463,463,path:390,share-data,,1,0,0,1
+393,特殊用地/任务用地/信使任务/千宝库,Thiên Bảo khố (60-89),,,T6,0,568,568,,port-server1,,0,0,0,1
+394,特殊用地/任务用地/信使任务/千宝库,Thiên Bảo khố (90-119),,,T6,0,568,568,path:393,share-data,,0,0,0,1
+395,特殊用地/任务用地/信使任务/千宝库,Thiên Bảo khố (trên 120),,,T6,0,568,568,path:393,share-data,,1,0,0,1
+396,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (1),,,T6,0,122,122,,port-server1,,0,0,0,1
+397,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (1),,,T6,0,826,826,,port-server1,,0,0,0,1
+398,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+399,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (2),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+400,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+401,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (3),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+402,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+403,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (4),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+404,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+405,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (5),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+406,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+407,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (6),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+408,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+409,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (7),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+410,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+411,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (8),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+412,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+413,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (9),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+414,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu Kiệt xuất (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+415,特殊用地/联赛比赛用地,Đấu trường liên đấu Kiệt xuất (10),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+416,中原北区/渡船,Thuyền Rồng sơ cấp (1),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+417,中原北区/渡船,Thuyền Rồng sơ cấp (2),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+418,中原北区/渡船,Thuyền Rồng sơ cấp (3),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+419,中原北区/渡船,Thuyền Rồng sơ cấp (4),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+420,中原北区/渡船,Thuyền Rồng sơ cấp (5),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+421,中原北区/渡船,Thuyền Rồng sơ cấp (6),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+422,中原北区/渡船,Thuyền Rồng sơ cấp (7),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+423,中原北区/渡船,Thuyền Rồng sơ cấp (8),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+424,中原北区/渡船,Thuyền Rồng cao cấp (1),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+425,中原北区/渡船,Thuyền Rồng cao cấp (2),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+426,中原北区/渡船,Thuyền Rồng cao cấp (3),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+427,中原北区/渡船,Thuyền Rồng cao cấp (4),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+428,中原北区/渡船,Thuyền Rồng cao cấp (5),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+429,中原北区/渡船,Thuyền Rồng cao cấp (6),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+430,中原北区/渡船,Thuyền Rồng cao cấp (7),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+431,中原北区/渡船,Thuyền Rồng cao cấp (8),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+432,中原北区/渡船,Thuyền Rồng cao cấp (9),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+433,中原北区/渡船,Thuyền Rồng cao cấp (10),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+434,中原北区/渡船,Thuyền Rồng cao cấp (11),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+435,中原北区/渡船,Thuyền Rồng cao cấp (12),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+436,中原北区/渡船,Thuyền Rồng cao cấp (13),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+437,中原北区/渡船,Thuyền Rồng cao cấp (14),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+438,中原北区/渡船,Thuyền Rồng cao cấp (15),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+439,中原北区/渡船,Thuyền Rồng cao cấp (16),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+440,中原北区/渡船,Thuyền Rồng sơ cấp (9),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+441,中原北区/渡船,Thuyền Rồng sơ cấp (10),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+442,中原北区/渡船,Thuyền Rồng sơ cấp (11),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+443,中原北区/渡船,Thuyền Rồng sơ cấp (12),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+444,中原北区/渡船,Thuyền Rồng sơ cấp (13),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+445,中原北区/渡船,Thuyền Rồng sơ cấp (14),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+446,中原北区/渡船,Thuyền Rồng sơ cấp (15),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+447,中原北区/渡船,Thuyền Rồng sơ cấp (16),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+448,中原北区/渡船,Thuyền Rồng cao cấp (17),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+449,中原北区/渡船,Thuyền Rồng cao cấp (18),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+450,中原北区/渡船,Thuyền Rồng cao cấp (19),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+451,中原北区/渡船,Thuyền Rồng cao cấp (20),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+452,中原北区/渡船,Thuyền Rồng cao cấp (21),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+453,中原北区/渡船,Thuyền Rồng cao cấp (22),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+454,中原北区/渡船,Thuyền Rồng cao cấp (23),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+455,中原北区/渡船,Thuyền Rồng cao cấp (24),,,T2,0,19,19,path:337,share-data,,1,0,0,1
+456,中原北区/渡船,Thuyền Rồng cao cấp (25),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+457,中原北区/渡船,Thuyền Rồng cao cấp (26),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+458,中原北区/渡船,Thuyền Rồng cao cấp (27),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+459,中原北区/渡船,Thuyền Rồng cao cấp (28),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+460,中原北区/渡船,Thuyền Rồng cao cấp (29),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+461,中原北区/渡船,Thuyền Rồng cao cấp (30),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+462,中原北区/渡船,Thuyền Rồng cao cấp (31),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+463,中原北区/渡船,Thuyền Rồng cao cấp (32),,,T2,0,19,19,path:337,share-data,,0,0,0,1
+464,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 1),,,T6,0,24,24,,port-server1,,0,0,0,1
+465,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 2),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+466,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 3),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+467,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 4),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+468,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 5),,,T6,0,24,24,path:464,share-data,,1,0,0,1
+469,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 6),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+470,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 7),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+471,特殊用地/杀手的试炼,Thách thức thời gian (Sơ cấp 8),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+472,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 1),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+473,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 2),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+474,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 3),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+475,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 4),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+476,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 5),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+477,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 6),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+478,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 7),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+479,特殊用地/杀手的试炼,Thử luyện tài nghệ (Sơ cấp 8),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+480,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 1),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+481,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 2),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+482,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 3),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+483,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 4),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+484,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 5),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+485,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 6),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+486,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 7),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+487,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 8),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+488,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 9),,,T6,0,24,24,path:464,share-data,,1,0,0,1
+489,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 10),,,T6,0,24,24,path:464,share-data,,1,0,0,1
+490,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 11),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+491,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 12),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+492,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 13),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+493,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 14),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+494,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 15),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+495,特殊用地/杀手的试炼,Thách thức thời gian (Cao cấp 16),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+496,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 1),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+497,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 2),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+498,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 3),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+499,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 4),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+500,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 5),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+501,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 6),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+502,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 7),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+503,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 8),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+504,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 9),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+505,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 10),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+506,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 11),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+507,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 12),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+508,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 13),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+509,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 14),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+510,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 15),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+511,特殊用地/杀手的试炼,Thử luyện tài nghệ (Cao cấp 16),,,T6,0,24,24,path:464,share-data,,0,0,0,1
+512,特殊用地/任务用地/同伴教育任务/云中道,Vân Trung Đạo,,,T6,0,347,0,,no-data-defer,,1,0,0,1
+513,特殊用地/任务用地/同伴剧情任务/百花谷,Bách Hoa Cốc,,,T6,0,184,0,,no-data-defer,,0,0,0,1
+514,特殊用地/任务用地/同伴剧情任务/山贼洞,Sơn Tặc động,,,T6,0,324,0,,no-data-defer,,0,0,0,1
+515,特殊用地/任务用地/同伴剧情任务/紫霞岭,Tử Hà Lĩnh,,,T6,0,335,0,,no-data-defer,,0,0,0,1
+516,特殊用地/城镇战场,Thủ thành phe Tống,,,T6,0,972,972,path:344,share-data,,0,0,0,1
+517,特殊用地/城镇战场,Thủ thành phe Kim,,,T6,0,972,972,path:344,share-data,,0,0,0,1
+518,特殊用地/卫国战争/烽火连城报名点,Báo danh thủ thành phe Tống,,,T6,0,99,99,,port-server1,,0,0,0,1
+519,特殊用地/卫国战争/烽火连城报名点,Báo danh thủ thành phe Kim,,,T6,0,99,99,path:518,share-data,,0,0,0,1
+520,特殊用地/明月镇,Minh Nguyệt trấn (Phượng Tường),,,T6,0,70,70,,port-server1,,0,0,0,1
+521,特殊用地/明月镇,Minh Nguyệt trấn (Thành Đô),,,T6,0,70,70,path:520,share-data,,0,0,0,1
+522,特殊用地/明月镇,Minh Nguyệt trấn (Biện Kinh),,,T6,0,70,70,path:520,share-data,,0,0,0,1
+523,特殊用地/明月镇,Minh Nguyệt trấn (Tương Dương),,,T6,0,70,70,path:520,share-data,,1,0,0,1
+524,特殊用地/明月镇,Minh Nguyệt trấn (Dương Châu),,,T6,0,70,70,path:520,share-data,,1,0,0,1
+525,特殊用地/明月镇,Minh Nguyệt trấn (Đại Lý),,,T6,0,70,70,path:520,share-data,,0,0,0,1
+526,特殊用地/明月镇,Minh Nguyệt trấn (Lâm An),,,T6,0,70,70,path:520,share-data,,0,0,0,1
+527,特殊用地/武林大会专用/武林大会会场,Khu vực liên đấu (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+528,特殊用地/武林大会专用/武林大会会场,Khu vực liên đấu (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+529,特殊用地/武林大会专用/武林大会会场,Khu vực liên đấu kiệt xuất (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+530,特殊用地/武林大会专用/武林大会会场,Khu vực liên đấu kiệt xuất (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+531,特殊用地/武林大会专用/武林大会会场,Chuẩn bị liên đấu (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+532,特殊用地/武林大会专用/武林大会会场,Chuẩn bị liên đấu (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+533,特殊用地/武林大会专用/武林大会会场,Chuẩn bị liên đấu kiệt xuất (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+534,特殊用地/武林大会专用/武林大会会场,Chuẩn bị liên đấu kiệt xuất (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+535,特殊用地/联赛比赛用地,Đấu trường liên đấu (1),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+536,特殊用地/联赛比赛用地,Đấu trường liên đấu (2),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+537,特殊用地/联赛比赛用地,Đấu trường liên đấu kiệt xuất (1),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+538,特殊用地/联赛比赛用地,Đấu trường liên đấu kiệt xuất (2),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+539,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,,port-server1,,0,0,0,1
+540,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+541,特殊用地/联赛比赛用地,Đấu trường liên đấu (1),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+542,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+543,特殊用地/联赛比赛用地,Đấu trường liên đấu (2),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+544,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+545,特殊用地/联赛比赛用地,Đấu trường liên đấu (3),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+546,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+547,特殊用地/联赛比赛用地,Đấu trường liên đấu (4),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+548,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+549,特殊用地/联赛比赛用地,Đấu trường liên đấu (5),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+550,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+551,特殊用地/联赛比赛用地,Đấu trường liên đấu (6),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+552,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+553,特殊用地/联赛比赛用地,Đấu trường liên đấu (7),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+554,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+555,特殊用地/联赛比赛用地,Đấu trường liên đấu (8),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+556,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+557,特殊用地/联赛比赛用地,Đấu trường liên đấu (9),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+558,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+559,特殊用地/联赛比赛用地,Đấu trường liên đấu (10),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+560,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+561,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+562,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+563,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+564,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+565,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+566,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+567,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+568,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+569,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu Kiệt xuất (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+570,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+571,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+572,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+573,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+574,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+575,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+576,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+577,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+578,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+579,特殊用地/武林大会专用/武林大会会场,Hậu trường liên đấu (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+580,特殊用地/卫国战争/烽火连城新地图,Chiến trường phe Tống,,,T6,0,1500,1500,,port-server1,,0,0,0,1
+581,特殊用地/卫国战争/烽火连城新地图,Chiến trường phe Kim,,,T6,0,1500,1500,path:580,share-data,,0,0,0,1
+582,特殊用地/圣诞地图,Khu vực chuẩn bị,,,T6,0,314,314,,port-server1,,0,0,0,1
+583,特殊用地/圣诞地图,Hang Giáng Sinh,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+584,特殊用地/春节地图,Nơi chuẩn bị những hoạt động dịp xuân,,,T6,0,480,480,,port-server1,,1,0,0,1
+585,特殊用地/春节地图,Khu vực hoạt động dịp xuân,,,T6,0,480,480,path:584,share-data,,1,0,0,1
+586,特殊用地/帮会专用/公共地图,Khu vực bang hội chung 1,,,T6,0,108,108,,port-server1,,0,0,0,1
+587,特殊用地/帮会专用/成都,Khu vực bang hội Sơn Thành,,,T6,0,108,108,crc:586,share-data,,0,0,0,1
+588,特殊用地/帮会专用/大理,Khu vực bang hội Miêu Cương,,,T6,0,102,102,,port-server1,,0,0,0,1
+589,特殊用地/帮会专用/凤翔,Khu vực bang hội Sa Mạc,,,T6,0,107,107,,port-server1,,0,0,0,1
+590,特殊用地/帮会专用/临安,Khu vực bang hội Kinh Sư,,,T6,0,93,93,,port-server1,,0,0,0,1
+591,特殊用地/帮会专用/襄阳,Khu vực bang hội Biên Trại,,,T6,0,108,108,crc:586,share-data,,0,0,0,1
+592,特殊用地/帮会专用/新手村帮会地图,Khu vực Bang hội (Giang Tân thôn),,,T6,0,0,0,,no-data-defer,,0,0,0,0
+593,特殊用地/帮会专用/扬州,Khu vực bang hội Giang Nam,,,T6,0,92,92,,port-server1,,0,0,0,1
+594,特殊用地/帮会专用/汴京,Khu vực bang hội Tuyết Lãnh,,,T6,0,110,110,,port-server1,,0,0,0,1
+595,特殊用地/帮会专用/公共地图,Khu vực bang hội chung 2,,,T6,0,108,108,path:586,share-data,,0,0,0,1
+596,特殊用地/帮会专用/公共地图,Khu vực bang hội chung 3,,,T6,0,108,108,path:586,share-data,,0,0,0,1
+597,特殊用地/帮会专用/公共地图,Khu vực bang hội chung 4,,,T6,0,108,108,path:586,share-data,,0,0,0,1
+598,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Phượng Tường),,,T6,0,0,0,,no-data-defer,,0,0,0,0
+599,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Thành Đô),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+600,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Biện Kinh),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+601,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Tương Dương),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+602,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Dương Châu),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+603,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Đại Lý),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+604,特殊用地/帮会专用/城市帮会地图,Khu vực Bang hội (Lâm An),,,T6,0,0,0,path:598,share-data,,0,0,0,0
+605,特殊用地/新密林战场,Võ Lâm Đệ Nhất Bang,Battlefield,,T6,0,329,329,path:381,share-data,,1,0,0,1
+606,特殊用地/新密林战场,Võ Lâm Đệ Nhất Bang,Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+607,特殊用地/新密林战场,Võ Lâm Đệ Nhất Bang,Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+608,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,1,0,0,1
+609,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,1,0,0,1
+610,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,0,0,0,1
+611,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,0,0,0,1
+612,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,0,0,0,1
+613,特殊用地/卫国战争/烽火连城报名点,Khu vực chuẩn bị,,,T6,0,99,99,path:518,share-data,,0,0,0,1
+614,江南区/桃花岛,Khu vực (1),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+615,江南区/桃花岛,Khu vực (2),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+616,江南区/桃花岛,Khu vực (3),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+617,江南区/桃花岛,Khu vực (4),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+618,江南区/桃花岛,Khu vực (5),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+619,江南区/桃花岛,Khu vực (6),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+620,江南区/桃花岛,Khu vực (7),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+621,江南区/桃花岛,Khu vực (8),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+622,江南区/桃花岛,Khu vực (9),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+623,江南区/桃花岛,Khu vực (10),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+624,江南区/桃花岛,Khu vực (11),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+625,江南区/桃花岛,Khu vực (12),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+626,江南区/桃花岛,Khu vực (13),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+627,江南区/桃花岛,Khu vực (14),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+628,江南区/桃花岛,Khu vực (15),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+629,江南区/桃花岛,Khu vực (16),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+630,江南区/桃花岛,Khu vực (17),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+631,江南区/桃花岛,Khu vực (18),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+632,江南区/桃花岛,Khu vực (19),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+633,江南区/桃花岛,Khu vực (20),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+634,江南区/桃花岛,Khu vực (21),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+635,江南区/桃花岛,Khu vực (22),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+636,江南区/桃花岛,Khu vực (23),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+637,江南区/桃花岛,Khu vực (24),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+638,江南区/桃花岛,Khu vực (25),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+639,江南区/桃花岛,Khu vực (26),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+640,江南区/桃花岛,Khu vực (27),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+641,江南区/桃花岛,Khu vực (28),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+642,江南区/桃花岛,Khu vực (29),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+643,江南区/桃花岛,Khu vực (30),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+644,江南区/桃花岛,Khu vực (31),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+645,江南区/桃花岛,Khu vực (32),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+646,江南区/桃花岛,Khu vực (33),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+647,江南区/桃花岛,Khu vực (34),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+648,江南区/桃花岛,Khu vực (35),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+649,江南区/桃花岛,Khu vực (36),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+650,江南区/桃花岛,Khu vực (37),,,T2,0,90,90,path:235,share-data,,0,0,0,1
+651,特殊用地/武林大会专用/武林大会会场,Quan sát trường (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+652,特殊用地/武林大会专用/武林大会会场,Quan sát trường (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+653,特殊用地/武林大会专用/武林大会会场,Quan sát trường (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+654,特殊用地/武林大会专用/武林大会会场,Quan sát trường (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+655,特殊用地/武林大会专用/武林大会会场,Quan sát trường (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+656,特殊用地/武林大会专用/武林大会会场,Quan sát trường (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+657,特殊用地/武林大会专用/武林大会会场,Quan sát trường (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+658,特殊用地/武林大会专用/武林大会会场,Quan sát trường (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+659,特殊用地/武林大会专用/武林大会会场,Quan sát trường (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+660,特殊用地/武林大会专用/武林大会会场,Quan sát trường (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+661,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+662,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+663,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+664,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+665,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+666,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+667,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+668,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+669,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+670,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+671,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (11),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+672,特殊用地/武林大会专用/武林大会会场,Hội trường võ lâm đại hội (12),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+673,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (1),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+674,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (2),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+675,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (3),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+676,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (4),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+677,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (5),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+678,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (6),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+679,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (7),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+680,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (8),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+681,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (9),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+682,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (10),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+683,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (11),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+684,特殊用地/武林大会专用/武林大会会场,Khu vực chuẩn bị (12),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+685,特殊用地/联赛比赛用地,Đấu trường (1),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+686,特殊用地/联赛比赛用地,Đấu trường (2),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+687,特殊用地/联赛比赛用地,Đấu trường (3),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+688,特殊用地/联赛比赛用地,Đấu trường (4),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+689,特殊用地/联赛比赛用地,Đấu trường (5),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+690,特殊用地/联赛比赛用地,Đấu trường (6),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+691,特殊用地/联赛比赛用地,Đấu trường (7),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+692,特殊用地/联赛比赛用地,Đấu trường (8),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+693,特殊用地/联赛比赛用地,Đấu trường (9),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+694,特殊用地/联赛比赛用地,Đấu trường (10),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+695,特殊用地/联赛比赛用地,Đấu trường (11),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+696,特殊用地/联赛比赛用地,Đấu trường (12),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+697,特殊用地/联赛比赛用地,Đấu trường (13),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+698,特殊用地/联赛比赛用地,Đấu trường (14),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+699,特殊用地/联赛比赛用地,Đấu trường (15),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+700,特殊用地/联赛比赛用地,Đấu trường (16),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+701,特殊用地/联赛比赛用地,Đấu trường (17),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+702,特殊用地/联赛比赛用地,Đấu trường (18),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+703,特殊用地/联赛比赛用地,Đấu trường (19),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+704,特殊用地/联赛比赛用地,Đấu trường (20),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+705,特殊用地/联赛比赛用地,Đấu trường (21),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+706,特殊用地/联赛比赛用地,Đấu trường (22),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+707,特殊用地/联赛比赛用地,Đấu trường (23),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+708,特殊用地/联赛比赛用地,Đấu trường (24),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+709,特殊用地/帮会擂台,Khu vực thi đấu (1),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+710,特殊用地/帮会擂台,Khu vực thi đấu (2),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+711,特殊用地/帮会擂台,Khu vực thi đấu (3),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+712,特殊用地/帮会擂台,Khu vực thi đấu (4),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+713,特殊用地/帮会擂台,Khu vực thi đấu (5),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+714,特殊用地/帮会擂台,Khu vực thi đấu (6),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+715,特殊用地/帮会擂台,Khu vực thi đấu (7),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+716,特殊用地/帮会擂台,Khu vực thi đấu (8),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+717,特殊用地/帮会擂台,Khu vực thi đấu (9),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+718,特殊用地/帮会擂台,Khu vực thi đấu (10),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+719,特殊用地/帮会擂台,Khu vực thi đấu (11),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+720,特殊用地/帮会擂台,Khu vực thi đấu (12),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+721,特殊用地/帮会擂台,Khu vực thi đấu (13),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+722,特殊用地/帮会擂台,Khu vực thi đấu (14),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+723,特殊用地/帮会擂台,Khu vực thi đấu (15),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+724,特殊用地/帮会擂台,Khu vực thi đấu (16),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+725,特殊用地/帮会擂台,Khu vực thi đấu (17),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+726,特殊用地/帮会擂台,Khu vực thi đấu (18),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+727,特殊用地/帮会擂台,Khu vực thi đấu (19),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+728,特殊用地/帮会擂台,Khu vực thi đấu (20),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+729,特殊用地/帮会擂台,Khu vực thi đấu (21),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+730,特殊用地/帮会擂台,Khu vực thi đấu (22),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+731,特殊用地/帮会擂台,Khu vực thi đấu (23),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+732,特殊用地/帮会擂台,Khu vực thi đấu (24),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+733,特殊用地/帮会擂台,Khu vực thi đấu (25),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+734,特殊用地/帮会擂台,Khu vực thi đấu (26),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+735,特殊用地/帮会擂台,Khu vực thi đấu (27),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+736,特殊用地/帮会擂台,Khu vực thi đấu (28),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+737,特殊用地/帮会擂台,Khu vực thi đấu (29),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+738,特殊用地/帮会擂台,Khu vực thi đấu (30),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+739,特殊用地/帮会擂台,Khu vực thi đấu (31),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+740,特殊用地/帮会擂台,Khu vực thi đấu (32),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+741,特殊用地/帮会擂台,Khu vực thi đấu (33),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+742,特殊用地/帮会擂台,Khu vực thi đấu (34),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+743,特殊用地/帮会擂台,Khu vực thi đấu (35),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+744,特殊用地/帮会擂台,Khu vực thi đấu (36),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+745,特殊用地/帮会擂台,Khu vực thi đấu (37),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+746,特殊用地/帮会擂台,Khu vực thi đấu (38),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+747,特殊用地/帮会擂台,Khu vực thi đấu (39),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+748,特殊用地/帮会擂台,Khu vực thi đấu (40),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+749,特殊用地/帮会擂台,Khu vực thi đấu (41),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+750,特殊用地/帮会擂台,Khu vực thi đấu (42),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+751,特殊用地/帮会擂台,Khu vực thi đấu (43),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+752,特殊用地/帮会擂台,Khu vực thi đấu (44),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+753,特殊用地/帮会擂台,Khu vực thi đấu (45),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+754,特殊用地/帮会擂台,Khu vực thi đấu (46),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+755,特殊用地/帮会擂台,Khu vực thi đấu (47),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+756,特殊用地/帮会擂台,Khu vực thi đấu (48),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+757,特殊用地/帮会擂台,Khu vực thi đấu (49),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+758,特殊用地/帮会擂台,Khu vực thi đấu (50),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+759,特殊用地/帮会擂台,Khu vực thi đấu (51),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+760,特殊用地/帮会擂台,Khu vực thi đấu (52),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+761,特殊用地/帮会擂台,Khu vực thi đấu (53),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+762,特殊用地/帮会擂台,Khu vực thi đấu (54),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+763,特殊用地/帮会擂台,Khu vực thi đấu (55),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+764,特殊用地/帮会擂台,Khu vực thi đấu (56),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+765,特殊用地/帮会擂台,Khu vực thi đấu (57),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+766,特殊用地/帮会擂台,Khu vực thi đấu (58),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+767,特殊用地/帮会擂台,Khu vực thi đấu (59),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+768,特殊用地/帮会擂台,Khu vực thi đấu (60),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+769,特殊用地/帮会擂台,Khu vực thi đấu (61),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+770,特殊用地/帮会擂台,Khu vực thi đấu (62),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+771,特殊用地/帮会擂台,Khu vực thi đấu (63),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+772,特殊用地/帮会擂台,Khu vực thi đấu (64),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+773,特殊用地/帮会擂台,Khu vực thi đấu (65),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+774,特殊用地/帮会擂台,Khu vực thi đấu (66),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+775,特殊用地/帮会擂台,Khu vực thi đấu (67),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+776,特殊用地/帮会擂台,Khu vực thi đấu (68),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+777,特殊用地/帮会擂台,Khu vực thi đấu (69),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+778,特殊用地/帮会擂台,Khu vực thi đấu (70),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+779,特殊用地/帮会擂台,Khu vực thi đấu (71),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+780,特殊用地/帮会擂台,Khu vực thi đấu (72),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+781,特殊用地/帮会擂台,Khu vực thi đấu (73),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+782,特殊用地/帮会擂台,Khu vực thi đấu (74),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+783,特殊用地/帮会擂台,Khu vực thi đấu (75),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+784,特殊用地/帮会擂台,Khu vực thi đấu (76),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+785,特殊用地/帮会擂台,Khu vực thi đấu (77),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+786,特殊用地/帮会擂台,Khu vực thi đấu (78),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+787,特殊用地/帮会擂台,Khu vực thi đấu (79),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+788,特殊用地/帮会擂台,Khu vực thi đấu (80),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+789,特殊用地/帮会擂台,Khu vực thi đấu (81),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+790,特殊用地/帮会擂台,Khu vực thi đấu (82),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+791,特殊用地/帮会擂台,Khu vực thi đấu (83),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+792,特殊用地/帮会擂台,Khu vực thi đấu (84),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+793,特殊用地/帮会擂台,Khu vực thi đấu (85),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+794,特殊用地/帮会擂台,Khu vực thi đấu (86),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+795,特殊用地/帮会擂台,Khu vực thi đấu (87),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+796,特殊用地/帮会擂台,Khu vực thi đấu (88),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+797,特殊用地/帮会擂台,Khu vực thi đấu (89),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+798,特殊用地/帮会擂台,Khu vực thi đấu (90),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+799,特殊用地/帮会擂台,Khu vực thi đấu (91),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+800,特殊用地/帮会擂台,Khu vực thi đấu (92),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+801,特殊用地/帮会擂台,Khu vực thi đấu (93),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+802,特殊用地/帮会擂台,Khu vực thi đấu (94),,,T6,0,44,44,path:213,share-data,,0,0,0,1
+803,特殊用地/新密林战场,Đại đấu trường (1),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+804,特殊用地/新密林战场,Đại đấu trường (2),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+805,特殊用地/新密林战场,Đại đấu trường (3),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+806,特殊用地/新密林战场,Đại đấu trường (4),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+807,特殊用地/新密林战场,Đại đấu trường (5),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+808,特殊用地/新密林战场,Đại đấu trường (6),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+809,特殊用地/新密林战场,Đại đấu trường (7),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+810,特殊用地/新密林战场,Đại đấu trường (8),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+811,特殊用地/新密林战场,Đại đấu trường (9),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+812,特殊用地/新密林战场,Đại đấu trường (10),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+813,特殊用地/新密林战场,Đại đấu trường (11),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+814,特殊用地/新密林战场,Đại đấu trường (12),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+815,特殊用地/新密林战场,Đại đấu trường (13),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+816,特殊用地/新密林战场,Đại đấu trường (14),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+817,特殊用地/新密林战场,Đại đấu trường (15),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+818,特殊用地/新密林战场,Đại đấu trường (16),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+819,特殊用地/新密林战场,Đại đấu trường (17),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+820,特殊用地/新密林战场,Đại đấu trường (18),,,T6,0,329,329,path:381,share-data,,0,0,0,1
+821,特殊用地/圣诞地图,Khu vực chuẩn bị chiêu mộ đệ tử,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+822,特殊用地/圣诞地图,Khu vực chiêu mộ đệ tử,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+823,特殊用地/春节地图,Khu vực chuẩn bị đánh quái thú,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+824,特殊用地/春节地图,Khu vực đánh quái thú,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+825,特殊用地/端午节地图,Khu vực chuẩn bị - Tết Đoan Ngọ,,,T6,0,582,0,,no-data-defer,,0,0,0,1
+826,特殊用地/端午节地图,Khu vực Tết Đoan Ngọ,,,T6,0,582,0,path:825,share-data,,0,0,0,1
+827,特殊用地/端午节地图,Khu vực chuẩn bị - Thu thập vật phẩm,,,T6,0,582,0,path:825,share-data,,0,0,0,1
+828,特殊用地/端午节地图,Khu vực thu thập vật phẩm,,,T6,0,582,0,path:825,share-data,,0,0,0,1
+829,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+830,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+831,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+832,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+833,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+834,特殊用地/长歌门禁地,Trường Ca Môn cấm địa,,,T6,0,371,371,path:539,share-data,,0,0,0,1
+835,特殊用地/长歌门禁地,Vô Danh Cốc (1),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+836,特殊用地/长歌门禁地,Vô Danh Cốc (2),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+837,特殊用地/长歌门禁地,Vô Danh Cốc (3),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+838,特殊用地/长歌门禁地,Vô Danh Cốc (4),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+839,特殊用地/长歌门禁地,Vô Danh Cốc (5),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+840,特殊用地/长歌门禁地,Vô Danh Cốc (6),,,T6,0,371,371,path:539,share-data,,0,0,0,1
+841,特殊用地/精英擂台,Lôi đài hào kiệt 1,,,T6,0,36,0,,no-data-defer,,0,0,0,1
+842,特殊用地/精英擂台,Lôi đài hào kiệt 2,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+843,特殊用地/精英擂台,Lôi đài hào kiệt 3,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+844,特殊用地/精英擂台,Lôi đài hào kiệt 4,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+845,特殊用地/精英擂台,Lôi đài hào kiệt 5,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+846,特殊用地/精英擂台,Lôi đài hào kiệt 6,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+847,特殊用地/精英擂台,Lôi đài hào kiệt 7,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+848,特殊用地/精英擂台,Lôi đài hào kiệt 8,,,T6,0,36,0,path:841,share-data,,0,0,0,1
+849,特殊用地/春节地图,Khu vực chuẩn bị - Tết Đoan Ngọ,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+850,特殊用地/春节地图,Khu vực Tết Đoan Ngọ,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+851,特殊用地/炎帝宝藏准备场,Cửa vào bảo tang Viêm Đế,,,T6,0,10,10,,port-server1,,0,0,0,1
+852,特殊用地/炎帝宝藏准备场,Cửa vào bảo tang Viêm Đế,,,T6,0,10,10,path:851,share-data,,0,0,0,1
+853,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (1),,,T6,0,204,204,,port-server1,,0,0,0,1
+854,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (2),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+855,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (3),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+856,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (4),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+857,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (5),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+858,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (6),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+859,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (7),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+860,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (8),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+861,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (9),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+862,特殊用地/炎帝宝藏,Bảo tàng Viêm Đế (10),,,T6,0,204,204,path:853,share-data,,0,0,0,1
+863,特殊用地/河滨战场,Khu vực đường đua,Battlefield,,T6,0,656,656,path:329,share-data,,0,0,0,1
+864,西北南区/华山绝顶,Lôi đài Hoa Sơn (Trung cấp),,,T2,0,254,254,path:212,share-data,,0,0,0,1
+865,西北南区/华山绝顶,Lôi đài Hoa Sơn (Cao cấp),,,T2,0,254,254,path:212,share-data,,0,0,0,1
+866,特殊用地/圣诞地图,Chân núi Hoa Sơn (Trung cấp),,,T6,0,314,314,path:582,share-data,,0,0,0,1
+867,特殊用地/圣诞地图,Chân núi Hoa Sơn (Cao cấp),,,T6,0,314,314,path:582,share-data,,0,0,0,1
+868,特殊用地/荒漠战场,Chiến trường Hoang Mạc (sơ),Battlefield,,T6,0,418,418,,port-server1,,0,0,0,1
+869,特殊用地/荒漠战场,Chiến trường Hoang Mạc (trung),Battlefield,,T6,0,418,418,path:868,share-data,,0,0,0,1
+870,特殊用地/荒漠战场,Chiến trường Hoang Mạc (cao),Battlefield,,T6,0,418,418,path:868,share-data,,0,0,0,1
+871,特殊用地/安期炼丹洞,Thanh Âm Động (1),,,T6,0,26,26,,port-server1,,0,0,0,1
+872,特殊用地/安期炼丹洞,Thanh Âm Động (2),,,T6,0,26,26,path:871,share-data,,0,0,0,1
+873,特殊用地/安期炼丹洞,An Kỳ Liên Đơn Động (1),,,T6,0,26,26,path:871,share-data,,0,0,0,1
+874,特殊用地/安期炼丹洞,An Kỳ Liên Đơn Động (2),,,T6,0,26,26,path:871,share-data,,0,0,0,1
+875,西北北区/沙漠迷宫/沙漠山洞2,Hắc Sa động,,90,T5,0,197,197,path:226,share-data,,0,0,0,1
+876,特殊用地/古城战场,Cổ thành (sơ cấp),Battlefield,,T6,0,744,744,,port-server1,,0,0,0,1
+877,特殊用地/古城战场,Cổ thành (trung cấp),Battlefield,,T6,0,744,744,path:876,share-data,,0,0,0,1
+878,特殊用地/古城战场,Cổ thành (cao cấp),Battlefield,,T6,0,744,744,path:876,share-data,,0,0,0,1
+879,特殊用地/金石山战场,Kim Thạch sơn (sơ cấp),Battlefield,,T6,0,413,413,,port-server1,,0,0,0,1
+880,特殊用地/金石山战场,Kim Thạch sơn (trung cấp),Battlefield,,T6,0,413,413,path:879,share-data,,0,0,0,1
+881,特殊用地/金石山战场,Kim Thạch sơn (cao cấp),Battlefield,,T6,0,413,413,path:879,share-data,,0,0,0,1
+882,特殊用地/圣诞地图,Khu vực chuẩn bị,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+883,特殊用地/箭塔战场,Chiến trường Tháp tiễn (Sơ cấp),Battlefield,,T6,0,731,731,,port-server1,,0,0,0,1
+884,特殊用地/箭塔战场,Chiến trường Tháp tiễn (Trung cấp),Battlefield,,T6,0,731,731,path:883,share-data,,0,0,0,1
+885,特殊用地/箭塔战场,Chiến trường Tháp tiễn (Cao cấp),Battlefield,,T6,0,731,731,path:883,share-data,,0,0,0,1
+886,特殊用地/冲锋战场,Hoàn thạch lĩnh xung đột chiến (Sơ),Battlefield,,T6,0,263,263,path:378,share-data,,0,0,0,1
+887,特殊用地/冲锋战场,Hoàn thạch lĩnh xung đột chiến (Trung),Battlefield,,T6,0,263,263,path:378,share-data,,0,0,0,1
+888,特殊用地/冲锋战场,ằHoàn thạch lĩnh xung đột chiến (Cao cấp),Battlefield,,T6,0,263,263,path:378,share-data,,0,0,0,1
+889,特殊用地/新密林战场,Ngọc Lâm kích chiến (Sơ),Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+890,特殊用地/新密林战场,Ngọc Lâm kích chiến(Trung),Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+891,特殊用地/新密林战场,Ngọc Lâm kích chiến(Cao cấp),Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+892,特殊用地/安期炼丹洞,Phạm đào bí cảnh,,,T6,0,26,26,path:871,share-data,,0,0,0,1
+893,特殊用地/春节地图,Hoạt động tràng địa,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+894,特殊用地/春节地图,Hoạt động tràng địa,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+895,特殊用地/chunfenggu,Xuân Phong Đảo,,,T6,0,153,0,,no-data-defer,,0,0,0,1
+896,特殊用地/tianxingu1,Cửu Châu Cốc,,,T6,0,98,98,,port-server1,,0,0,0,1
+897,rongyuxitong/mingrentang,Danh nhân đường,,,T6,0,61,61,,port-server1,,0,0,0,1
+898,特殊用地/界桥战场,Quốc chiến Giới Kiều chiến,Battlefield,,T6,0,486,486,path:384,share-data,,0,0,0,1
+899,特殊用地/新密林战场,Quốc chiến Mật Lâm chiến,Battlefield,,T6,0,329,329,path:381,share-data,,0,0,0,1
+900,特殊用地/冲锋战场,Quốc chiến Tống Kim chiến trường Phong Vân,Battlefield,,T6,0,263,263,path:378,share-data,,0,0,0,1
+901,特殊用地/春节地图,Hoạt động tràng địa,,,T6,0,480,480,path:584,share-data,,0,0,0,1
+902,特殊用地/丛林战场,Chiến trường tùng lâm (sơ),Battlefield,,T6,0,0,0,,no-data-defer,,0,0,0,0
+903,特殊用地/丛林战场,Chiến trường tùng lâm (trung),Battlefield,,T6,0,0,0,path:902,share-data,,0,0,0,0
+904,特殊用地/丛林战场,Chiến trường tùng lâm (cao),Battlefield,,T6,0,0,0,path:902,share-data,,0,0,0,0
+905,特殊用地/xinchanggemen,Trường Ca Sơn Trang,,,T6,0,62,62,,port-server1,,0,0,0,1
+906,特殊用地/春节地图,Mùa an lành (chuẩn bị),,,T6,0,480,480,path:584,share-data,,0,0,0,1
+907,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành (1),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+908,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(2),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+909,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(3),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+910,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(4),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+911,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(5),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+912,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(6),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+913,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(7),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+914,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(8),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+915,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(9),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+916,西北北区/沙漠迷宫/沙漠山洞1,Mùa an lành(10),,,T5,0,225,225,path:225,share-data,,0,0,0,1
+917,西北北区/莫高窟,Tích Huyết Cốc,Cave,110,T5,0,1054,1054,path:340,share-data,,0,0,0,1
+918,西北北区/莫高窟,ác Nhân Cốc,Cave,110,T5,0,1054,1054,path:340,share-data,,0,0,0,1
+919,西北北区/沙漠迷宫/沙漠地表,Thực Cốt Nhai,Cave,110,T5,0,365,365,path:224,share-data,,0,0,0,1
+920,西北北区/沙漠迷宫/沙漠地表,Hắc Mộc Nhai,Cave,110,T5,0,365,365,path:224,share-data,,0,0,0,1
+921,东北区/长白山/长白山南,Thiên Phụ Sơn,,119,T5,0,1241,1241,path:321,share-data,,0,0,0,1
+922,东北区/长白山/长白山南,Bàn Long Sơn,,119,T5,0,1241,1241,path:321,share-data,,0,0,0,1
+923,东北区/长白山/长白山北麓,Địa Mẫu Sơn,,119,T5,0,1058,1058,path:322,share-data,,0,0,0,1
+924,东北区/长白山/长白山北麓,Uyển Phụng Sơn,,119,T5,0,1058,1058,path:322,share-data,,0,0,0,1
+925,特殊用地/shiliantang,Thí Luyện Đường,,,T6,0,34,34,,port-server1,,0,0,0,1
+926,特殊用地/qichengdazhan/chengduzhanchang,Chiến trường Thành Đô,,,T6,0,464,464,,port-server1,,0,0,0,1
+927,特殊用地/qichengdazhan/bianjingzhanchang,Chiến trường Biện Kinh,,,T6,0,545,545,,port-server1,,0,0,0,1
+928,特殊用地/qichengdazhan/dalizhanchang,Chiến trường Đại Lý,,,T6,0,687,687,,port-server1,,0,0,0,1
+929,特殊用地/qichengdazhan/fengxiangzhanchang,Chiến trường Phượng Tường,,,T6,0,543,543,,port-server1,,0,0,0,1
+930,特殊用地/qichengdazhan/linanzhanchang,Chiến trường Lâm An,,,T6,0,535,535,,port-server1,,0,0,0,1
+931,特殊用地/qichengdazhan/xiangyangzhanchang,Chiến trường Tương Dương,,,T6,0,544,544,,port-server1,,0,0,0,1
+932,特殊用地/qichengdazhan/yangzhouzhanchang,Chiến trường Dương Châu,,,T6,0,509,509,,port-server1,,0,0,0,1
+933,特殊用地/qichengdazhan/chengduzhanchang,Thành Đô Chiến trường,,,T6,0,464,464,path:926,share-data,,0,0,0,1
+934,特殊用地/huanzhuangditu,Ngọn núi Trường Bạch,,,T6,0,50,50,,port-server1,,0,0,0,1
+935,特殊用地/tianchimijing1,Thiên Trì  Tầng 1,,,T6,0,529,529,,port-server1,,0,0,0,1
+936,特殊用地/tianchimijing2,Thiên Trì  Tầng 2,,,T6,0,19,19,,port-server1,,0,0,0,1
+937,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (1),,,T6,0,86,86,,port-server1,,0,0,0,1
+938,特殊用地/tianchimijing3,Thiên Trì Tầng 3 (2),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+939,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (3),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+940,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (4),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+941,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (5),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+942,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (6),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+943,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (7),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+944,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (8),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+945,特殊用地/tianchimijing3,Thiên Trì Tầng 3 (9),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+946,特殊用地/tianchimijing3,Thiên Trì  Tầng 3 (10),,,T6,0,86,86,path:937,share-data,,0,0,0,1
+947,特殊用地/tianchimijing4,Thiên Trì tầng thứ 4,,,T6,0,61,61,,port-server1,,0,0,0,1
+948,特殊用地/jianzhong,Kiếm Gia Mê Cung.,,,T6,0,577,577,,port-server1,,0,0,0,1
+949,特殊用地/shijiangu1,Thí Kiếm Cốc,,,T6,0,44,44,,port-server1,,0,0,0,1
+950,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+951,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+952,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+953,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+954,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+955,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+956,特殊用地/xinchanggemen,?c Lang Cốc,,,T6,0,62,62,path:905,share-data,,0,0,0,1
+957,特殊用地/安期炼丹洞,Mật Phòng cửa ải,,,T6,0,26,26,path:871,share-data,,0,0,0,1
+958,特殊用地/圣诞地图,Đấu trường,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+959,江南区/罗霄山/两水洞迷宫,Chiến Long Động,,,T5,0,247,247,path:181,share-data,,0,0,0,1
+960,特殊用地/leitai,Lôi Đài Hoàng Thành Tư,,,T6,0,184,184,,port-server1,,0,0,0,1
+961,特殊用地/圣诞地图,Đấu trường chuẩn bị hoạt động Mộc Nhân,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+962,特殊用地/yandibaozangzhunbeiditu,Cửa vào bảo tang Viêm Đế,,,T6,0,1000,0,,no-data-defer,,0,0,0,1
+963,特殊用地/tianchimijing2,Khu vực chuẩn bị,,,T6,0,19,19,path:936,share-data,,0,0,0,1
+964,中原南区/演武场一,Đấu trường (1),,,T2,0,92,92,,port-server1,,0,0,0,1
+965,中原南区/演武场一,Đấu trường (2),,,T2,0,92,92,path:964,share-data,,0,0,0,1
+966,中原南区/演武场一,Đấu trường (3),,,T2,0,92,92,path:964,share-data,,0,0,0,1
+967,特殊用地/安期炼丹洞,Vô Danh Mật Cảnh,,,T6,0,26,26,path:871,share-data,,0,0,0,1
+968,特殊用地/yuegedao,Nguyệt Ca Đảo,,,T6,0,250,250,,port-server1,,0,0,0,1
+969,特殊用地/yuegemigu,Nguyệt Ca Mật Cốc,,,T6,0,2107,2107,,port-server1,,0,0,0,1
+970,特殊用地/新密林战场,Chiến trường liên kết Mật Lâm,,,T6,0,329,329,path:381,share-data,,0,0,0,1
+971,特殊用地/冲锋战场,Chiến trường Phong Vân liên server,,,T6,0,263,263,path:378,share-data,,0,0,0,1
+972,特殊用地/宋金报名点,Điểm báo danh Tống Kim liên server,,,T6,0,45,45,path:323,share-data,,0,0,0,1
+973,特殊用地/宋金报名点,Điểm báo danh liên server 2,,,T6,0,45,45,path:323,share-data,,0,0,0,1
+974,特殊用地/宋金报名点,Điểm báo danh liên server 3,,,T6,0,45,45,path:323,share-data,,0,0,0,1
+975,特殊用地/jingjichang,Cảnh Kỹ Trường,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+976,特殊用地/qianchonglou,Thiên Trùng Lâu,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+977,特殊用地/圣诞地图,thu nhặt lúa nước,,,T6,0,314,314,path:582,share-data,,0,0,0,1
+978,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+979,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+980,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+981,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+982,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+983,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+984,特殊用地/banghuichengbao,Bang hội thành bảo,,,T6,0,0,0,path:978,share-data,,0,0,0,0
+985,特殊用地/bianjingdigong,Địa Cung Biên Kinh,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+986,东北区/临渝关,Tuyết Nhân Đại Chiến,,,T5,0,563,563,path:319,share-data,,0,0,0,1
+987,西北南区/华山派2013,Hoa Sơn phái,Tong,,T2,0,0,0,,no-data-defer,,0,0,0,0
+988,特殊用地/sjwar,Chiến trường Phù Li Xung Đột Chiến,,,T6,0,0,0,,no-data-defer,,0,0,0,0
+991,特殊用地/武林大会专用/武林大会会场,Hội trường liên đấu (11),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+992,特殊用地/联赛比赛用地,Đấu trường liên đấu (11),,,T6,0,826,826,path:397,share-data,,0,0,0,1
+993,特殊用地/武林大会专用/武林大会会场,Nơi chuẩn bị liên đấu (11),,,T6,0,122,122,path:396,share-data,,0,0,0,1
+994,特殊用地/bianjingdigong,Tư Quá Nhai,,,T6,0,0,0,path:985,share-data,,0,0,0,0
+995,特殊用地/shiliantang,Tuyệt Cốc 100,Field,,T6,0,34,34,path:925,share-data,,0,0,0,1
+996,特殊用地/shiliantang,Tuyệt Cốc 130,Field,,T6,0,34,34,path:925,share-data,,0,0,0,1
+1026,特殊用地/shiliantang,Tháp Trấn Yêu,,,T6,0,34,34,path:925,share-data,,0,0,0,1
