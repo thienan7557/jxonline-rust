@@ -12,6 +12,7 @@ mod inv_ui;
 mod minimap;
 mod npcres;
 mod pathfind;
+mod settings_ui;
 mod shop_ui;
 mod ui;
 mod world;
@@ -855,6 +856,7 @@ fn main() {
         .insert_resource(inv_ui::InventoryState::default())
         .insert_resource(shop_ui::ShopState::default())
         .insert_resource(chat_ui::ChatState::default())
+        .insert_resource(settings_ui::SettingsState::default())
         .insert_resource(ObjCatalog::default())
         .insert_resource(GroundLoot::default())
         .insert_resource(dialog_ui::DialogState::default())
@@ -917,6 +919,10 @@ fn main() {
         .add_systems(
             Update,
             (chat_ui::update_chat_ui, chat_ui::sync_chat_ui),
+        )
+        .add_systems(
+            Update,
+            (settings_ui::update_settings_ui, settings_ui::sync_settings_ui),
         )
         .run();
 }
@@ -1164,6 +1170,7 @@ fn restore_login(
     commands.insert_resource(inv_ui::InventoryState::default());
     commands.insert_resource(shop_ui::ShopState::default());
     commands.insert_resource(chat_ui::ChatState::default());
+    commands.insert_resource(settings_ui::SettingsState::default());
     commands.insert_resource(GroundLoot::default());
     commands.insert_resource(dialog_ui::DialogState::default());
     spawn_login(&mut commands, &files, &mut images, font.0.clone());
@@ -1712,6 +1719,7 @@ fn enter_game(
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
     shop_ui::spawn_shop_panel(&mut commands, font.0.clone(), &files, &mut images);
+    settings_ui::spawn_settings_panel(&mut commands, &font.0, &files, &mut images);
     minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);
     dialog_ui::spawn_dialog_ui(&mut commands, font.0.clone());
     chat_ui::spawn_chat_ui(&mut commands, &font.0);

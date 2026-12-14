@@ -1054,6 +1054,7 @@ pub struct Audio {
     tables: AudioTables,
     current_music: Option<String>,
     master_vol: f32,
+    sfx_vol: f32,
     muted: bool,
     files: Files,
 }
@@ -1066,6 +1067,7 @@ impl Audio {
             tables: AudioTables::default(),
             current_music: None,
             master_vol: 0.0,
+            sfx_vol: 1.0,
             muted: true,
             files,
         }
@@ -1095,6 +1097,7 @@ impl Audio {
             tables,
             current_music: None,
             master_vol: 0.8,
+            sfx_vol: 1.0,
             muted: false,
             files,
         }
@@ -1146,7 +1149,7 @@ impl Audio {
         if let Some(vpath) = self.tables.ui_sounds.get(&kind) {
             let _ = self.tx.send(AudioCmd::PlaySfx {
                 vpath: vpath.clone(),
-                volume: 0.9,
+                volume: 0.9 * self.sfx_vol,
                 tag: None,
             });
         }
@@ -1156,7 +1159,7 @@ impl Audio {
         if let Some(vpath) = self.tables.game_sounds.get(&kind) {
             let _ = self.tx.send(AudioCmd::PlaySfx {
                 vpath: vpath.clone(),
-                volume: 0.9,
+                volume: 0.9 * self.sfx_vol,
                 tag: None,
             });
         }
@@ -1166,7 +1169,7 @@ impl Audio {
         if let Some(vpath) = self.tables.player_sounds.get(&action) {
             let _ = self.tx.send(AudioCmd::PlaySfx {
                 vpath: vpath.clone(),
-                volume: 0.75,
+                volume: 0.75 * self.sfx_vol,
                 tag: Some("player_step"),
             });
         }
@@ -1180,7 +1183,7 @@ impl Audio {
         if let Some(vpath) = self.tables.player_sounds.get(&action) {
             let _ = self.tx.send(AudioCmd::PlaySfx {
                 vpath: vpath.clone(),
-                volume: 0.85,
+                volume: 0.85 * self.sfx_vol,
                 tag: None,
             });
         }
@@ -1190,10 +1193,33 @@ impl Audio {
         if let Some(vpath) = self.tables.npc_sounds.get(&(res_type.to_string(), action)) {
             let _ = self.tx.send(AudioCmd::PlaySfx {
                 vpath: vpath.clone(),
-                volume: 0.75,
+                volume: 0.75 * self.sfx_vol,
                 tag: None,
             });
         }
+    }
+
+    pub fn master_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.master_vol }
+    }
+
+    pub fn sfx_volume(&self) -> f32 {
+        self.sfx_vol
+    }
+
+    pub fn set_volume(&mut self, v: f32) {
+        self.master_vol = v.clamp(0.0, 1.0);
+        if v > 0.0 {
+            self.muted = false;
+        }
+        let _ = self.tx.send(AudioCmd::SetVolume {
+            master: self.master_vol,
+            muted: self.muted,
+        });
+    }
+
+    pub fn set_sfx_volume(&mut self, v: f32) {
+        self.sfx_vol = v.clamp(0.0, 1.0);
     }
 
     pub fn toggle_mute(&mut self) {

@@ -36,6 +36,9 @@ else
 fi
 
 cp "$SCRIPT_DIR/Info.plist" "$APP/Contents/Info.plist"
+if [[ -f "$SCRIPT_DIR/JXOnline.icns" ]]; then
+    cp "$SCRIPT_DIR/JXOnline.icns" "$APP/Contents/Resources/JXOnline.icns"
+fi
 
 if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - "$APP" || {
