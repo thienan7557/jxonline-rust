@@ -18,18 +18,21 @@ usage: pak-export [--root <PATH>] [--out <PATH>] [client|spr|ground|npc|player|a
 Options:
   --root <PATH>  game client root (or env JX_GAME_ROOT)
   --out <PATH>   output root (or env JX_OUT_ROOT; default: data)
+  --server-root <PATH>  loose server data root for WorldSet/MapList fallback (or env JX_SERVER_ROOT)
   -h, --help     show this help";
 
 #[derive(Debug, PartialEq)]
 struct Config {
     game_root: PathBuf,
     out_root: PathBuf,
+    server_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct Cli {
     root: Option<PathBuf>,
     out: Option<PathBuf>,
+    server_root: Option<PathBuf>,
     command: Option<String>,
     help: bool,
 }
@@ -191,6 +194,16 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
                 }
                 cli.out = Some(PathBuf::from(value));
             }
+            "--server-root" => {
+                i += 1;
+                let value = args
+                    .get(i)
+                    .ok_or_else(|| format!("--server-root needs a path\n{USAGE}"))?;
+                if value.starts_with('-') {
+                    return Err(format!("--server-root needs a path\n{USAGE}"));
+                }
+                cli.server_root = Some(PathBuf::from(value));
+            }
             _ if arg.starts_with("--root=") => {
                 let value = &arg["--root=".len()..];
                 if value.is_empty() {
@@ -204,6 +217,13 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
                     return Err(format!("--out needs a path\n{USAGE}"));
                 }
                 cli.out = Some(PathBuf::from(value));
+            }
+            _ if arg.starts_with("--server-root=") => {
+                let value = &arg["--server-root=".len()..];
+                if value.is_empty() {
+                    return Err(format!("--server-root needs a path\n{USAGE}"));
+                }
+                cli.server_root = Some(PathBuf::from(value));
             }
             _ => {
                 if arg.starts_with('-') {
@@ -222,6 +242,7 @@ fn resolve_config(
     cli: &Cli,
     env_root: Option<String>,
     env_out: Option<String>,
+    env_server_root: Option<String>,
 ) -> Result<Config, String> {
     let game_root = cli
         .root
@@ -233,9 +254,15 @@ fn resolve_config(
         .clone()
         .or_else(|| env_out.filter(|v| !v.trim().is_empty()).map(|v| PathBuf::from(v.trim())))
         .unwrap_or_else(|| PathBuf::from("data"));
+    let server_root = cli.server_root.clone().or_else(|| {
+        env_server_root
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| PathBuf::from(v.trim()))
+    });
     Ok(Config {
         game_root,
         out_root,
+        server_root,
     })
 }
 
@@ -256,6 +283,7 @@ fn main() -> ExitCode {
         &cli,
         env::var("JX_GAME_ROOT").ok(),
         env::var("JX_OUT_ROOT").ok(),
+        env::var("JX_SERVER_ROOT").ok(),
     ) {
         Ok(config) => config,
         Err(err) => {
@@ -280,6 +308,37 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn find_case_insensitive(dir: &Path, name: &str) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        if entry.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+            return Some(entry.path());
+        }
+    }
+    None
+}
+
+fn seed_loose_file(virtual_path: &str, server_root: Option<&Path>) -> Option<(Vec<u8>, PathBuf)> {
+    let root = server_root?;
+    let lower = virtual_path.to_ascii_lowercase();
+    let (dir, name) = if lower.ends_with("worldset.ini") {
+        ("maps", "worldset.ini")
+    } else if lower.ends_with("maplist.ini") {
+        ("settings", "maplist.ini")
+    } else {
+        return None;
+    };
+    let path = find_case_insensitive(&root.join(dir), name)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("seed {}: cannot read {}: {e}", virtual_path, path.display());
+            return None;
+        }
+    };
+    Some((bytes, path))
 }
 
 fn run(config: &Config) -> Result<(), String> {
@@ -321,7 +380,14 @@ fn run(config: &Config) -> Result<(), String> {
             continue;
         }
 
-        let bytes = match catalog.read(&job.path)? {
+        let mut bytes_opt = catalog.read(&job.path)?;
+        if bytes_opt.is_none() {
+            if let Some((seeded, path)) = seed_loose_file(&job.path, config.server_root.as_deref()) {
+                eprintln!("seed {} from server root {}", job.path, path.display());
+                bytes_opt = Some(seeded);
+            }
+        }
+        let bytes = match bytes_opt {
             Some(bytes) => bytes,
             None => {
                 if catalog.last_read_skipped() {
@@ -813,9 +879,28 @@ fn enqueue_maps(queue: &mut VecDeque<Job>, worldset: &[u8], maplist: &[u8]) {
     }
 }
 
-fn enqueue_themes(queue: &mut VecDeque<Job>, setting: &[u8]) {
+fn theme_paths(setting: &[u8]) -> Vec<String> {
     let text = decode(setting);
-    let count: i32 = ini_get(&text, "Theme", "Count").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut paths: Vec<String> = Vec::new();
+    for i in 0..32 {
+        let section = if i == 0 {
+            "Theme".to_string()
+        } else {
+            format!("Theme{i}")
+        };
+        let Some(path) = ini_get(&text, &section, "0_Path") else {
+            continue;
+        };
+        let path = path.trim();
+        if !path.is_empty() && !paths.iter().any(|p: &String| p.eq_ignore_ascii_case(path)) {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+fn enqueue_themes(queue: &mut VecDeque<Job>, setting: &[u8]) {
+    let themes = theme_paths(setting);
     let schemes = [
         "公共.ini",
         "选服务器.ini",
@@ -884,10 +969,7 @@ fn enqueue_themes(queue: &mut VecDeque<Job>, setting: &[u8]) {
         "下载补钉.ini",
         "多项选择界面.ini",
     ];
-    for i in 0..count {
-        let Some(theme_path) = ini_get(&text, "Theme", &format!("{i}_Path")) else {
-            continue;
-        };
+    for theme_path in &themes {
         for scheme in schemes {
             queue.push_back(Job {
                 path: format!(r"\Ui\{theme_path}\{scheme}"),
@@ -1838,15 +1920,16 @@ mod tests {
     #[test]
     fn resolve_uses_env_and_default_out() {
         let cli = Cli::default();
-        let config = resolve_config(&cli, Some("/env-game".to_string()), None).unwrap();
+        let config = resolve_config(&cli, Some("/env-game".to_string()), None, None).unwrap();
         assert_eq!(config.game_root, PathBuf::from("/env-game"));
         assert_eq!(config.out_root, PathBuf::from("data"));
+        assert_eq!(config.server_root, None);
     }
 
     #[test]
     fn resolve_missing_game_root_errors() {
         let cli = Cli::default();
-        assert!(resolve_config(&cli, None, None).is_err());
+        assert!(resolve_config(&cli, None, None, None).is_err());
     }
 
     #[test]
@@ -1857,16 +1940,41 @@ mod tests {
     #[test]
     fn whitespace_env_is_ignored() {
         let cli = Cli::default();
-        assert!(resolve_config(&cli, Some("   ".to_string()), None).is_err());
-        let config = resolve_config(&cli, Some("/env-game".to_string()), Some("   ".to_string())).unwrap();
+        assert!(resolve_config(&cli, Some("   ".to_string()), None, None).is_err());
+        let config = resolve_config(&cli, Some("/env-game".to_string()), Some("   ".to_string()), None).unwrap();
         assert_eq!(config.out_root, PathBuf::from("data"));
-        let config = resolve_config(&cli, Some("  /env-game  ".to_string()), None).unwrap();
+        let config = resolve_config(&cli, Some("  /env-game  ".to_string()), None, None).unwrap();
         assert_eq!(config.game_root, PathBuf::from("/env-game"));
+        let config = resolve_config(&cli, Some("/env-game".to_string()), None, Some("  /env-server  ".to_string())).unwrap();
+        assert_eq!(config.server_root, Some(PathBuf::from("/env-server")));
     }
 
     #[test]
     fn empty_equals_root_errors() {
         assert!(parse_cli(&args(&["--root="])).is_err());
+    }
+
+    #[test]
+    fn server_root_forms() {
+        let cli = parse_cli(&args(&["--server-root", "/srv", "spr"])).unwrap();
+        assert_eq!(cli.server_root, Some(PathBuf::from("/srv")));
+        assert_eq!(cli.command.as_deref(), Some("spr"));
+        let cli = parse_cli(&args(&["--server-root=/srv", "spr"])).unwrap();
+        assert_eq!(cli.server_root, Some(PathBuf::from("/srv")));
+        assert!(parse_cli(&args(&["--server-root"])).is_err());
+        assert!(parse_cli(&args(&["--server-root="])).is_err());
+        assert!(parse_cli(&args(&["--server-root", "--out", "/x"])).is_err());
+    }
+
+    #[test]
+    fn theme_paths_reads_all_sections() {
+        let ini = "[Theme]\nCount=1\n0=mock\n0_Path=ui3\n\n[Theme1]\nCount=1\n0=CTC\n0_Path=ctc\n\n[Theme2]\nCount=1\n0=VLMP\n0_Path=vlmp\n";
+        assert_eq!(
+            theme_paths(ini.as_bytes()),
+            vec!["ui3".to_string(), "ctc".to_string(), "vlmp".to_string()]
+        );
+        assert!(theme_paths(b"[Main]\nFoo=1\n").is_empty());
+        assert!(theme_paths(b"").is_empty());
     }
 
     #[test]
