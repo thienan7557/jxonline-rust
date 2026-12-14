@@ -57,6 +57,16 @@ Optional environment variables:
 - `JX_AUTOLOGIN=acct:pass` — Automatically log in on startup.
 - `JX_SHOT=file.png` — Capture a screenshot and exit.
 
+### macOS app
+
+```bash
+./packaging/macos/build_app.sh              # release build + self-contained bundle in dist/JXOnline.app
+LINK_DATA=1 ./packaging/macos/build_app.sh  # development: symlink data/client instead of copying it
+SKIP_BUILD=1 ./packaging/macos/build_app.sh # reuse an existing target/{release,debug}/client binary
+```
+
+The bundle is ad-hoc signed for local use only (no Developer ID notarization yet). Built locally it carries no quarantine attribute, so it opens normally; only if the file gains a quarantine flag (for example downloaded or copied from another machine) will Gatekeeper require a right-click → **Open** on first launch. With `LINK_DATA=1` the data symlink is absolute, so the bundle only works in place on this machine — moving it breaks the link (rebuild in the default copy mode to take it elsewhere). There is no app icon yet.
+
 ## Asset Tooling
 
 Extract a single file from `.pak` archives:

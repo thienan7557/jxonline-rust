@@ -17,7 +17,7 @@ mod world;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 
@@ -699,12 +699,40 @@ struct Sync {
     snap: Option<Vec2>,
 }
 
+pub fn resolve_data_root(explicit: Option<&str>, exe_dir: &Path, cwd: &Path) -> PathBuf {
+    if let Some(path) = explicit {
+        return PathBuf::from(path);
+    }
+    let resources = exe_dir.join("..").join("Resources").join("data");
+    if resources.is_dir() {
+        return resources;
+    }
+    let sibling = exe_dir.join("data");
+    if sibling.is_dir() {
+        return sibling;
+    }
+    cwd.join("data").join("client")
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let root = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("data/client"));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root = resolve_data_root(args.get(1).map(String::as_str), &exe_dir, &cwd);
+    info!("data root: {}", root.display());
     let addr = args.get(2).cloned().unwrap_or("127.0.0.1:6666".into());
 
     let files = Files::scan(&root);
+    if files.is_empty() {
+        eprintln!(
+            "client: data root {} contains no files; refusing to start",
+            root.display()
+        );
+        std::process::exit(1);
+    }
     let mut form = Form::default();
     if let Ok(v) = std::env::var("JX_AUTOLOGIN") {
         if let Some((a, p)) = v.split_once(':') {
@@ -3828,5 +3856,69 @@ mod tests {
         flow.on_reply("fail login first");
         assert_eq!(flow.phase, Phase::Login);
         assert!(!flow.list_loaded);
+    }
+
+    #[test]
+    fn resolve_data_root_priority() {
+        fn fresh_base(tag: &str) -> PathBuf {
+            let base = std::env::temp_dir()
+                .join(format!("jx-resolve-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).expect("create temp layout");
+            base
+        }
+
+        // Explicit argument wins even when bundle candidates exist.
+        let base = fresh_base("explicit");
+        let exe_dir = base.join("Contents").join("MacOS");
+        let cwd = base.join("work");
+        std::fs::create_dir_all(exe_dir.join("..").join("Resources").join("data")).unwrap();
+        std::fs::create_dir_all(exe_dir.join("data")).unwrap();
+        assert_eq!(
+            resolve_data_root(Some("some/where"), &exe_dir, &cwd),
+            PathBuf::from("some/where")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Bundle Resources/data wins over exe/data and cwd.
+        let base = fresh_base("resources");
+        let exe_dir = base.join("Contents").join("MacOS");
+        let cwd = base.join("work");
+        let resources = exe_dir.join("..").join("Resources").join("data");
+        std::fs::create_dir_all(&resources).unwrap();
+        std::fs::create_dir_all(exe_dir.join("data")).unwrap();
+        assert_eq!(resolve_data_root(None, &exe_dir, &cwd), resources);
+        let _ = std::fs::remove_dir_all(&base);
+
+        // exe/data wins over cwd when there is no Resources/data.
+        let base = fresh_base("sibling");
+        let exe_dir = base.join("Contents").join("MacOS");
+        let cwd = base.join("work");
+        let sibling = exe_dir.join("data");
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert_eq!(resolve_data_root(None, &exe_dir, &cwd), sibling);
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Fallback is cwd/data/client when no bundle candidate exists.
+        let base = fresh_base("cwd");
+        let exe_dir = base.join("Contents").join("MacOS");
+        let cwd = base.join("work");
+        assert_eq!(
+            resolve_data_root(None, &exe_dir, &cwd),
+            cwd.join("data").join("client")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn files_scan_empty_dir_is_empty() {
+        let base = std::env::temp_dir()
+            .join(format!("jx-empty-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create empty dir");
+        assert!(Files::scan(&base).is_empty());
+        std::fs::write(base.join("a.txt"), b"x").expect("write file");
+        assert!(!Files::scan(&base).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

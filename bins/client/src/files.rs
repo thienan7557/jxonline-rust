@@ -64,6 +64,10 @@ impl Files {
 }
 
 impl FilesInner {
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
     pub fn find(&self, vpath: &str) -> Option<&PathBuf> {
         self.index.get(&key(vpath))
     }

@@ -3,3 +3,4 @@
 out/
 data/*.sqlite*
 .DS_Store
+dist/
