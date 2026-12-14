@@ -63,20 +63,100 @@ impl ChatState {
     }
 }
 
+pub fn char_display_width(ch: char, font_size: f32) -> f32 {
+    let cp = ch as u32;
+    if (0x0300..=0x036F).contains(&cp) {
+        0.0
+    } else if (0x3000..=0x303F).contains(&cp)
+        || (0x3040..=0x30FF).contains(&cp)
+        || (0x3400..=0x4DBF).contains(&cp)
+        || (0x4E00..=0x9FFF).contains(&cp)
+        || (0xAC00..=0xD7A3).contains(&cp)
+        || (0xFF00..=0xFF60).contains(&cp)
+    {
+        font_size
+    } else {
+        font_size * 0.52
+    }
+}
+
+pub fn text_display_width(text: &str, font_size: f32) -> f32 {
+    text.chars().map(|c| char_display_width(c, font_size)).sum()
+}
+
+fn wrap_one_line(msg: &str, budget: f32, font_size: f32) -> Vec<String> {
+    if msg.is_empty() {
+        return vec![String::new()];
+    }
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0.0f32;
+    let mut last_space: Option<(usize, f32)> = None;
+    for ch in msg.chars() {
+        let w = char_display_width(ch, font_size);
+        if cur_w + w > budget && !cur.is_empty() {
+            if ch == ' ' {
+                lines.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
+                last_space = None;
+                continue;
+            }
+            if let Some((byte_idx, space_w)) = last_space {
+                if byte_idx > 0 && space_w > budget * 0.4 {
+                    let rest = cur.split_off(byte_idx + 1);
+                    lines.push(std::mem::take(&mut cur));
+                    cur = rest;
+                    cur_w = text_display_width(&cur, font_size);
+                    last_space = None;
+                    if text_display_width(&cur, font_size) + w > budget {
+                        lines.push(std::mem::take(&mut cur));
+                        cur_w = 0.0;
+                    }
+                } else {
+                    lines.push(std::mem::take(&mut cur));
+                    cur_w = 0.0;
+                    last_space = None;
+                }
+            } else {
+                lines.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
+            }
+        }
+        if ch == ' ' {
+            last_space = Some((cur.len(), cur_w));
+        }
+        cur.push(ch);
+        cur_w += w;
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
 pub fn wrap_chat_messages(messages: &[String], slots: usize) -> Vec<String> {
     let mut out = Vec::new();
     for m in messages {
-        let chars: Vec<char> = m.chars().collect();
-        if chars.is_empty() {
-            out.push(String::new());
-        } else {
-            for chunk in chars.chunks(42) {
-                out.push(chunk.iter().collect());
-            }
-        }
+        out.extend(wrap_one_line(m, CHAT_LIST_W - 7.0, 12.0));
     }
     let start = out.len().saturating_sub(slots);
     out[start..].to_vec()
+}
+
+pub fn chat_input_visible(input: &str, preedit: &str, budget: f32, font_size: f32) -> String {
+    let combined: Vec<char> = input.chars().chain(preedit.chars()).collect();
+    let mut width = 0.0f32;
+    let mut start = combined.len();
+    for i in (0..combined.len()).rev() {
+        let w = char_display_width(combined[i], font_size);
+        if width + w > budget && start < combined.len() {
+            break;
+        }
+        width += w;
+        start = i;
+    }
+    let suffix: String = combined[start..].iter().collect();
+    format!("{suffix}|")
 }
 
 /// Parse a server `chat {name} {text}` line into the display string `{name}: {text}`.
@@ -276,7 +356,7 @@ pub fn sync_chat_ui(
         };
     }
     for mut t in &mut input_text_q {
-        t.0 = format!("{}{}|", chat.input, chat.preedit);
+        t.0 = chat_input_visible(&chat.input, &chat.preedit, CHAT_INPUT_W - 15.0, 11.0);
     }
 }
 
@@ -306,12 +386,39 @@ mod tests {
         let long = format!("A: {}", "x".repeat(100));
         let wrapped = wrap_chat_messages(std::slice::from_ref(&long), 10);
         assert_eq!(wrapped.len(), 3);
-        assert!(wrapped.iter().all(|l| l.chars().count() <= 42));
+        assert!(wrapped.iter().all(|l| text_display_width(l, 12.0) <= CHAT_LIST_W - 7.0));
         let many: Vec<String> = (0..15).map(|i| format!("m{i}")).collect();
         let tail = wrap_chat_messages(&many, 10);
         assert_eq!(tail.len(), 10);
         assert_eq!(tail[0], "m5");
         assert_eq!(tail[9], "m14");
+    }
+
+    #[test]
+    fn wrap_is_width_aware_for_cjk() {
+        assert_eq!(char_display_width('好', 12.0), 12.0);
+        assert_eq!(char_display_width('あ', 12.0), 12.0);
+        assert!(char_display_width('x', 12.0) < 7.0);
+        assert_eq!(char_display_width('\u{0301}', 12.0), 0.0);
+        let cjk = "好".repeat(30);
+        let wrapped = wrap_chat_messages(std::slice::from_ref(&cjk), 10);
+        assert_eq!(wrapped.len(), 2);
+        assert_eq!(wrapped[0].chars().count(), 20);
+        assert_eq!(wrapped[1].chars().count(), 10);
+        let latin = "x".repeat(30);
+        let wrapped_latin = wrap_chat_messages(std::slice::from_ref(&latin), 10);
+        assert_eq!(wrapped_latin.len(), 1);
+    }
+
+    #[test]
+    fn chat_input_visible_shows_tail_when_long() {
+        assert_eq!(chat_input_visible("hello", "", 305.0, 11.0), "hello|");
+        let long_input = "x".repeat(60);
+        let visible = chat_input_visible(&long_input, "", 305.0, 11.0);
+        assert!(visible.ends_with('|'));
+        assert_eq!(visible.chars().count(), 54);
+        let cjk_visible = chat_input_visible("", &"好".repeat(40), 305.0, 11.0);
+        assert_eq!(cjk_visible.chars().count(), 28);
     }
 
     #[test]
