@@ -74,6 +74,8 @@ pub struct CharacterSummary {
     pub world: i32,
     pub x: i32,
     pub y: i32,
+    pub series: i32,
+    pub sex: i32,
 }
 
 #[derive(Debug)]
@@ -182,6 +184,15 @@ fn validate_snap(snap: &PersistedCharacter) -> Result<(), StoreError> {
     }
     if snap.cash < 0 {
         return Err(StoreError::Db(format!("cash {} must be >= 0", snap.cash)));
+    }
+    if !(0..=4).contains(&snap.series) {
+        return Err(StoreError::Db(format!(
+            "series {} out of range 0..=4",
+            snap.series
+        )));
+    }
+    if !(0..=1).contains(&snap.sex) {
+        return Err(StoreError::Db(format!("sex {} out of range 0..=1", snap.sex)));
     }
     if snap.bag.len() > BAG_CAPACITY {
         return Err(StoreError::Db(format!(
@@ -454,7 +465,7 @@ impl Store for SqliteStore {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, level, world, x, y FROM characters \
+                "SELECT id, name, level, world, x, y, series, sex FROM characters \
                  WHERE account_id = ?1 ORDER BY id ASC",
             )
             .map_err(db_err)?;
@@ -467,6 +478,8 @@ impl Store for SqliteStore {
                     world: row.get(3)?,
                     x: row.get(4)?,
                     y: row.get(5)?,
+                    series: row.get(6)?,
+                    sex: row.get(7)?,
                 })
             })
             .map_err(db_err)?;
@@ -742,6 +755,8 @@ impl Store for InMemoryStore {
                 world: c.world,
                 x: c.x,
                 y: c.y,
+                series: c.series,
+                sex: c.sex,
             })
             .collect())
     }

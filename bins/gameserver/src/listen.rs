@@ -1061,8 +1061,8 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     let mut out = String::new();
                     for c in &chars {
                         out.push_str(&format!(
-                            "char {} {} {} {} {} {}\n",
-                            c.id, c.name, c.level, c.world, c.x, c.y
+                            "char {} {} {} {} {} {} {} {}\n",
+                            c.id, c.name, c.level, c.world, c.x, c.y, c.series, c.sex
                         ));
                     }
                     out.push_str(&format!("ok listchars {}\n", chars.len()));
@@ -1081,7 +1081,23 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(char_name) = parts.next() else {
                 return "fail createchar\n".to_string();
             };
-            let stats = CharacterStats::new_wood(&world.player_tables);
+            let series: i32 = match parts.next() {
+                None => 1,
+                Some(tok) => match tok.parse::<i32>() {
+                    Ok(v) if (0..=4).contains(&v) => v,
+                    _ => return "fail bad_series\n".to_string(),
+                },
+            };
+            let sex: i32 = match parts.next() {
+                None => 0,
+                Some(tok) => match tok.parse::<i32>() {
+                    Ok(v) if (0..=1).contains(&v) => v,
+                    _ => return "fail bad_sex\n".to_string(),
+                },
+            };
+            let mut stats = CharacterStats::new_wood(&world.player_tables);
+            stats.series = series as u8;
+            stats.sex = sex;
             let snap = PersistedCharacter {
                 id: 0,
                 account_id,
@@ -1122,8 +1138,8 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             };
             match world.store.create_character(account_id, &snap) {
                 Ok(id) => format!(
-                    "char {id} {char_name} {} {} {} {}\nok createchar {id}\n",
-                    snap.level, snap.world, snap.x, snap.y
+                    "char {id} {char_name} {} {} {} {} {} {}\nok createchar {id}\n",
+                    snap.level, snap.world, snap.x, snap.y, snap.series, snap.sex
                 ),
                 Err(crate::store::StoreError::NameTaken) => "fail name_taken\n".to_string(),
                 Err(e) => format!("fail {e}\n"),
@@ -2282,15 +2298,15 @@ mod tests {
         assert_eq!(command("login a p", &mut session, &world), "ok\n");
         assert_eq!(
             command("createchar A", &mut session, &world),
-            "char 1 A 1 53 50432 100864\nok createchar 1\n"
+            "char 1 A 1 53 50432 100864 1 0\nok createchar 1\n"
         );
         assert_eq!(
             command("createchar B", &mut session, &world),
-            "char 2 B 1 53 50432 100864\nok createchar 2\n"
+            "char 2 B 1 53 50432 100864 1 0\nok createchar 2\n"
         );
         assert_eq!(
             command("listchars", &mut session, &world),
-            "char 1 A 1 53 50432 100864\nchar 2 B 1 53 50432 100864\nok listchars 2\n"
+            "char 1 A 1 53 50432 100864 1 0\nchar 2 B 1 53 50432 100864 1 0\nok listchars 2\n"
         );
         assert_eq!(
             command("selectchar A", &mut session, &world),
@@ -2316,7 +2332,7 @@ mod tests {
         assert_eq!(command("login a p", &mut session2, &world), "ok\n");
         assert_eq!(
             command("listchars", &mut session2, &world),
-            "char 1 A 2 53 50464 100864\nchar 2 B 1 53 50432 100864\nok listchars 2\n"
+            "char 1 A 2 53 50464 100864 1 0\nchar 2 B 1 53 50432 100864 1 0\nok listchars 2\n"
         );
         assert_eq!(
             command("selectchar A", &mut session2, &world),
@@ -2332,6 +2348,48 @@ mod tests {
             (cash, level, exp)
         );
         assert_eq!((role.world, role.x, role.y), (53, 50464, 100864));
+    }
+
+    #[test]
+    fn createchar_series_and_sex_persist_and_validate() {
+        let Some(world) = test_world() else { return };
+        let mut session = Session::default();
+        assert_eq!(
+            command("register s p", &mut session, &world),
+            "ok register\n"
+        );
+        assert_eq!(command("login s p", &mut session, &world), "ok\n");
+        assert_eq!(
+            command("createchar W 5", &mut session, &world),
+            "fail bad_series\n"
+        );
+        assert_eq!(
+            command("createchar W 2 2", &mut session, &world),
+            "fail bad_sex\n"
+        );
+        assert_eq!(
+            command("createchar W abc", &mut session, &world),
+            "fail bad_series\n"
+        );
+        assert_eq!(
+            command("createchar W 2 1", &mut session, &world),
+            "char 1 W 1 53 50432 100864 2 1\nok createchar 1\n"
+        );
+        assert_eq!(
+            command("selectchar W", &mut session, &world),
+            "ok W 53 50432 100864\n"
+        );
+        let stats = command("stats", &mut session, &world);
+        assert!(stats.contains("series=2"), "{stats}");
+        assert!(stats.contains("sex=1"), "{stats}");
+        assert_eq!(command("quit", &mut session, &world), "bye\n");
+
+        let mut session2 = Session::default();
+        assert_eq!(command("login s p", &mut session2, &world), "ok\n");
+        assert_eq!(
+            command("listchars", &mut session2, &world),
+            "char 1 W 1 53 50432 100864 2 1\nok listchars 1\n"
+        );
     }
 
     #[test]
