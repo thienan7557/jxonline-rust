@@ -206,13 +206,49 @@ fn text_field(bytes: &[u8]) -> String {
         .to_string()
 }
 
+// A .wor describes bounds, not whether this installation has a walkable map.
+fn playable_spawn(map: &LoadedMap) -> Option<(i32, i32)> {
+    let (region, cell) = jx_data::locate(map.spawn_x, map.spawn_y);
+    let spawn_cell = (map.spawn_x.div_euclid(32), map.spawn_y.div_euclid(32));
+    if !map.traps.contains_key(&spawn_cell)
+        && map
+            .obstacles
+            .get(&region)
+            .is_some_and(|grid| !jx_data::is_blocked(grid, cell))
+    {
+        return Some((map.spawn_x, map.spawn_y));
+    }
+    let mut best = None;
+    for (&(rx, ry), grid) in &map.obstacles {
+        for (i, &kind) in grid.iter().enumerate() {
+            if kind != jx_data::OBSTACLE_NULL {
+                continue;
+            }
+            let x = rx * 512 + (i as i32 / 32) * 32 + 16;
+            let y = ry * 1024 + (i as i32 % 32) * 32 + 16;
+            if map
+                .traps
+                .contains_key(&(x.div_euclid(32), y.div_euclid(32)))
+            {
+                continue;
+            }
+            let distance = x.abs_diff(map.spawn_x) as u64 + y.abs_diff(map.spawn_y) as u64;
+            let candidate = (distance, x, y);
+            if best.is_none_or(|b| candidate < b) {
+                best = Some(candidate);
+            }
+        }
+    }
+    best.map(|(_, x, y)| (x, y))
+}
+
 pub fn load_all(root: &DataRoot, slots: &[WorldSlot]) -> Vec<LoadedMap> {
     let mut maps = Vec::new();
     for slot in slots {
         if !matches!(slot.state, WorldState::Loaded { .. }) {
             continue;
         }
-        let Some(map) = load_map(root, slot) else {
+        let Some(mut map) = load_map(root, slot) else {
             eprintln!("  world {}  no region folder  {}", slot.id, slot.folder);
             continue;
         };
@@ -224,6 +260,11 @@ pub fn load_all(root: &DataRoot, slots: &[WorldSlot]) -> Vec<LoadedMap> {
             map.folder
         );
         let _ = std::io::stdout().flush();
+        let Some(spawn) = playable_spawn(&map) else {
+            eprintln!("world {} has no playable spawn, skipping", map.id);
+            continue;
+        };
+        (map.spawn_x, map.spawn_y) = spawn;
         maps.push(map);
     }
     maps
@@ -271,6 +312,27 @@ mod tests {
         assert_eq!(found[0].cur_frame, 19);
         assert_eq!(found[0].x, 100);
         assert!(found[0].script.is_empty());
+    }
+
+    #[test]
+    fn spawn_requires_walkable_data() {
+        let mut map = LoadedMap {
+            id: 100,
+            folder: String::new(),
+            cells: 0,
+            npcs: Vec::new(),
+            spawn_x: 0,
+            spawn_y: 0,
+            obstacles: Default::default(),
+            traps: Default::default(),
+        };
+        assert_eq!(playable_spawn(&map), None);
+        map.obstacles.insert((0, 0), Box::new([1; 512]));
+        assert_eq!(playable_spawn(&map), None);
+        map.obstacles.get_mut(&(0, 0)).unwrap()[33] = 0;
+        assert_eq!(playable_spawn(&map), Some((48, 48)));
+        map.traps.insert((1, 1), 42);
+        assert_eq!(playable_spawn(&map), None);
     }
 
     #[test]

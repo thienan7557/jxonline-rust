@@ -821,6 +821,18 @@ pub struct Audio {
 }
 
 impl Audio {
+    #[cfg(test)]
+    pub(crate) fn silent(files: Files) -> Self {
+        Self {
+            tx: channel().0,
+            tables: AudioTables::default(),
+            current_music: None,
+            master_vol: 0.0,
+            muted: true,
+            files,
+        }
+    }
+
     pub fn start(files: Files) -> Self {
         let tables = AudioTables::load(&files);
         let (tx, rx) = channel::<AudioCmd>();

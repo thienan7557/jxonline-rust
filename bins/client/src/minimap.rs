@@ -245,6 +245,7 @@ fn display_map_name(dir: Option<&Path>) -> String {
 pub fn spawn_minimap_ui(commands: &mut Commands, font: Handle<Font>) {
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(10.0),

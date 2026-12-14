@@ -582,6 +582,7 @@ pub fn spawn_in_game_ui(
     // 1. Top-Left Character Plate
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(10.0),
@@ -663,6 +664,7 @@ pub fn spawn_in_game_ui(
     // 2. Top-Center Target Monster Plate
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -706,6 +708,7 @@ pub fn spawn_in_game_ui(
     // 3. Top-Right Map & Audio Pill
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(10.0),
@@ -775,6 +778,7 @@ pub fn spawn_in_game_ui(
     // 4. Bottom Center BIG Action Bar
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -930,6 +934,7 @@ pub fn spawn_in_game_ui(
 fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &str, open: bool) {
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(10.0),
@@ -1143,6 +1148,7 @@ fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &
 fn spawn_skills_panel(commands: &mut Commands, font: &Handle<Font>, open: bool) {
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(10.0),

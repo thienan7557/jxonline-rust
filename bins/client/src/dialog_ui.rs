@@ -144,6 +144,7 @@ pub fn spawn_dialog_ui(commands: &mut Commands, font: Handle<Font>) {
     // Centered modal dialog container
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -288,6 +289,7 @@ pub fn spawn_dialog_ui(commands: &mut Commands, font: Handle<Font>) {
     // Bottom-left system message feed card
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(12.0),

@@ -20,6 +20,7 @@ use crate::store::{PersistedCharacter, Store};
 
 const TICK: Duration = Duration::from_millis(1000 / 18);
 
+#[derive(Clone)]
 pub(crate) enum ActiveDialog {
     Talk {
         script: String,
@@ -33,6 +34,7 @@ pub(crate) enum ActiveDialog {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct Role {
     pub name: String,
     pub world: i32,
@@ -54,6 +56,8 @@ pub(crate) struct Role {
 pub(crate) struct Account {
     pub account_id: i64,
     pub role: Option<Role>,
+    // Disconnected characters must not keep simulating while SQLite is unavailable.
+    pending_close: Option<PersistedCharacter>,
 }
 
 #[derive(Default)]
@@ -278,6 +282,12 @@ pub fn serve(
     player_tables: PlayerTables,
     store: Arc<dyn Store>,
 ) -> std::io::Result<()> {
+    if maps.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "no playable maps",
+        ));
+    }
     let (spawn_world, spawn_x, spawn_y) = spawn_of(maps);
     let templates = NpcTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
@@ -355,6 +365,15 @@ pub fn serve(
         {
             let now = world.frames.fetch_add(1, Ordering::Relaxed) + 1;
             let mut accounts = world.accounts.lock().expect("accounts");
+            if now % 18 == 0 {
+                for account in accounts.values_mut() {
+                    if let Some(snap) = &account.pending_close {
+                        if world.store.save_core(snap).is_ok() {
+                            account.pending_close = None;
+                        }
+                    }
+                }
+            }
             if now % 10 == 0 {
                 for acc in accounts.values_mut() {
                     if let Some(role) = acc.role.as_mut() {
@@ -457,13 +476,50 @@ fn snapshot(role: &Role) -> PersistedCharacter {
         bag: role.stats.bag.clone(),
         equipped: role.stats.equipped.iter().cloned().collect(),
         tasks: role.stats.tasks.clone(),
+        faction: role.stats.faction.clone(),
+        camp: role.stats.camp,
+        cur_camp: role.stats.cur_camp,
+        rank: role.stats.rank,
+        sex: role.stats.sex,
+        rev_world: role.stats.rev_pos.0,
+        rev_index: role.stats.rev_pos.1,
         event_items: role.stats.event_items.clone(),
     }
 }
 
-fn persist(world: &World, role: &Role) {
+const SAVE_FAILED: &str = "fail save_failed\n";
+
+fn persist(world: &World, role: &Role) -> bool {
     if let Err(e) = world.store.save_core(&snapshot(role)) {
         eprintln!("save character {}: {e}", role.name);
+        return false;
+    }
+    true
+}
+
+// The accounts lock keeps an uncommitted change invisible to the tick and other clients.
+fn commit_change(world: &World, role: &mut Role, before: Role) -> bool {
+    if persist(world, role) {
+        true
+    } else {
+        *role = before;
+        false
+    }
+}
+
+fn playable_position(world: &World, id: i32, x: i32, y: i32) -> (i32, i32, i32) {
+    let Some(&(sx, sy)) = world.loaded_worlds.get(&id) else {
+        return (world.spawn_world, world.spawn_x, world.spawn_y);
+    };
+    let ((rx, ry), cell) = jx_data::locate(x, y);
+    if world
+        .obstacles
+        .get(&(id, rx, ry))
+        .is_some_and(|g| !jx_data::is_blocked(g, cell))
+    {
+        (id, x, y)
+    } else {
+        (id, sx, sy)
     }
 }
 
@@ -485,6 +541,12 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     stats.attr_points = row.attr_points;
     stats.skill_points = row.skill_points;
     stats.cash = row.cash;
+    stats.faction = row.faction.clone();
+    stats.camp = row.camp;
+    stats.cur_camp = row.cur_camp;
+    stats.rank = row.rank;
+    stats.sex = row.sex;
+    stats.rev_pos = (row.rev_world, row.rev_index);
     stats.next_exp = world.player_tables.next_exp(row.level);
     if !row.skills.is_empty() {
         stats.skills = row.skills.clone();
@@ -509,11 +571,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
             .next_uid
             .fetch_max(item.uid.saturating_add(1), Ordering::Relaxed);
     }
-    let (world_id, x, y) = if world.loaded_worlds.contains_key(&row.world) {
-        (row.world, row.x, row.y)
-    } else {
-        (world.spawn_world, world.spawn_x, world.spawn_y)
-    };
+    let (world_id, x, y) = playable_position(world, row.world, row.x, row.y);
     let mut role = Role {
         name: row.name.clone(),
         world: world_id,
@@ -536,17 +594,23 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     role
 }
 
-fn save_and_clear_online(world: &World, session: &Session) {
-    let Some(name) = &session.account else {
-        return;
-    };
-    let mut accounts = world.accounts.lock().expect("accounts");
-    if let Some(record) = accounts.get_mut(name) {
-        if let Some(role) = record.role.as_ref() {
-            persist(world, role);
+fn close_session(world: &World, session: &mut Session, disconnected: bool) -> bool {
+    if let (Some(name), Some(id)) = (&session.account, session.selected) {
+        let mut accounts = world.accounts.lock().expect("accounts");
+        if let Some(account) = accounts.get_mut(name) {
+            if let Some(role) = account.role.as_ref().filter(|r| r.character_id == id) {
+                if !persist(world, role) {
+                    if !disconnected {
+                        return false;
+                    }
+                    account.pending_close = Some(snapshot(role));
+                }
+                account.role = None;
+            }
         }
-        record.role = None;
     }
+    *session = Session::default();
+    true
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -563,6 +627,13 @@ struct StateSig {
     bag: Vec<ItemInstance>,
     equipped: Vec<Option<ItemInstance>>,
     tasks: HashMap<i32, i32>,
+    faction: String,
+    camp: i32,
+    cur_camp: i32,
+    rank: i32,
+    sex: i32,
+    rev_world: i32,
+    rev_index: i32,
     event_items: HashMap<String, i32>,
 }
 
@@ -580,6 +651,13 @@ fn state_sig(role: &Role) -> StateSig {
         bag: role.stats.bag.clone(),
         equipped: role.stats.equipped.iter().cloned().collect(),
         tasks: role.stats.tasks.clone(),
+        faction: role.stats.faction.clone(),
+        camp: role.stats.camp,
+        cur_camp: role.stats.cur_camp,
+        rank: role.stats.rank,
+        sex: role.stats.sex,
+        rev_world: role.stats.rev_pos.0,
+        rev_index: role.stats.rev_pos.1,
         event_items: role.stats.event_items.clone(),
     }
 }
@@ -616,7 +694,7 @@ fn client(stream: TcpStream, world: Arc<World>) -> std::io::Result<()> {
             break;
         }
     }
-    save_and_clear_online(&world, &session);
+    close_session(&world, &mut session, true);
     match io_err {
         Some(e) => Err(e),
         None => Ok(()),
@@ -730,7 +808,7 @@ fn run_role_script(
             stats: role.stats.clone(),
         }
     };
-    let outcome = {
+    let mut outcome = {
         let root = world.root.lock().expect("root");
         run_script(
             &root,
@@ -741,6 +819,11 @@ fn run_role_script(
             &mut pv,
         )?
     };
+    if outcome.warped.is_some() {
+        let pos = playable_position(world, pv.world, pv.x, pv.y);
+        (pv.world, pv.x, pv.y) = pos;
+        outcome.warped = Some(pos);
+    }
     Ok((
         outcome,
         RoleSnapshot {
@@ -809,11 +892,69 @@ fn compute_jump_pos(
     last_valid.filter(|&(lx, ly)| scene_dist(x0, y0, lx, ly) >= 16.0)
 }
 
+fn select_role(
+    world: &World,
+    session: &mut Session,
+    name: &str,
+    account_id: i64,
+    target_id: i64,
+) -> String {
+    let mut accounts = world.accounts.lock().expect("accounts");
+    let Some(record) = accounts.get_mut(name) else {
+        return "fail login first\n".to_string();
+    };
+    if let Some(role) = record.role.as_ref() {
+        if session.selected != Some(role.character_id) {
+            return "fail already_online\n".into();
+        }
+        if role.character_id == target_id {
+            session.selected = Some(target_id);
+            return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+        }
+        if !persist(world, role) {
+            return SAVE_FAILED.into();
+        }
+    }
+    if record.pending_close.is_some() {
+        return SAVE_FAILED.into();
+    }
+    let row = match world.store.load_character(target_id) {
+        Ok(Some(row)) if row.account_id == account_id => row,
+        Ok(_) => return "fail no_character\n".to_string(),
+        Err(e) => {
+            eprintln!("load character {target_id}: {e}");
+            return "fail character_unavailable\n".into();
+        }
+    };
+    let role = load_role(world, &row);
+    let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+    record.role = Some(role);
+    session.selected = Some(target_id);
+    reply
+}
+
 fn command(line: &str, session: &mut Session, world: &World) -> String {
     let mut parts = line.split_whitespace();
     let Some(verb) = parts.next() else {
         return "fail empty\n".to_string();
     };
+    // Only the session which acquired the role under the accounts lock may use it.
+    if session.selected.is_none()
+        && session.account.is_some()
+        && !matches!(
+            verb,
+            "register"
+                | "login"
+                | "listchars"
+                | "createchar"
+                | "enter"
+                | "selectchar"
+                | "logout"
+                | "quit"
+        )
+    {
+        return "fail enter first\n".into();
+    }
     match verb {
         "register" => {
             let Some(name) = parts.next() else {
@@ -846,8 +987,20 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 Err(e) => return format!("fail {e}\n"),
             };
             let mut accounts = world.accounts.lock().expect("accounts");
-            let role = accounts.get_mut(name).and_then(|a| a.role.take());
-            accounts.insert(name.to_string(), Account { account_id, role });
+            if session.account.is_some() {
+                return "fail already_logged_in\n".into();
+            }
+            let record = accounts.entry(name.to_string()).or_insert(Account {
+                account_id,
+                role: None,
+                pending_close: None,
+            });
+            if record.account_id != account_id || record.role.is_some() {
+                return "fail already_online\n".into();
+            }
+            if record.pending_close.is_some() {
+                return SAVE_FAILED.into();
+            }
             session.account = Some(name.to_string());
             session.account_id = Some(account_id);
             session.selected = None;
@@ -890,27 +1043,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             } else {
                 return "fail selectchar_first\n".to_string();
             };
-            let row = match world.store.load_character(target_id) {
-                Ok(Some(row)) if row.account_id == account_id => row,
-                Ok(_) => return "fail no_character\n".to_string(),
-                Err(e) => return format!("fail {e}\n"),
-            };
-            let mut accounts = world.accounts.lock().expect("accounts");
-            let Some(record) = accounts.get_mut(&name) else {
-                return "fail login first\n".to_string();
-            };
-            if let Some(role) = record.role.as_ref() {
-                if role.character_id == target_id {
-                    session.selected = Some(target_id);
-                    return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
-                }
-                persist(world, role);
-            }
-            let role = load_role(world, &row);
-            let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
-            record.role = Some(role);
-            session.selected = Some(target_id);
-            reply
+            select_role(world, session, &name, account_id, target_id)
         }
         "listchars" => {
             if session.account.is_none() {
@@ -974,6 +1107,13 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 bag: stats.bag.clone(),
                 equipped: stats.equipped.iter().cloned().collect(),
                 tasks: stats.tasks.clone(),
+                faction: stats.faction.clone(),
+                camp: stats.camp,
+                cur_camp: stats.cur_camp,
+                rank: stats.rank,
+                sex: stats.sex,
+                rev_world: stats.rev_pos.0,
+                rev_index: stats.rev_pos.1,
                 event_items: stats.event_items.clone(),
             };
             match world.store.create_character(account_id, &snap) {
@@ -1007,34 +1147,15 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(target_id) = target_id else {
                 return "fail no_character\n".to_string();
             };
-            let row = match world.store.load_character(target_id) {
-                Ok(Some(row)) if row.account_id == account_id => row,
-                Ok(_) => return "fail no_character\n".to_string(),
-                Err(e) => return format!("fail {e}\n"),
-            };
-            let mut accounts = world.accounts.lock().expect("accounts");
-            let Some(record) = accounts.get_mut(&name) else {
-                return "fail login first\n".to_string();
-            };
-            if let Some(role) = record.role.as_ref() {
-                if role.character_id == target_id {
-                    session.selected = Some(target_id);
-                    return format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
-                }
-                persist(world, role);
-            }
-            let role = load_role(world, &row);
-            let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
-            record.role = Some(role);
-            session.selected = Some(target_id);
-            reply
+            select_role(world, session, &name, account_id, target_id)
         }
         "logout" => {
             if session.account.is_none() {
                 return "fail login first\n".to_string();
             }
-            save_and_clear_online(world, session);
-            session.selected = None;
+            if !close_session(world, session, false) {
+                return SAVE_FAILED.into();
+            }
             "ok logout\n".to_string()
         }
         // move <x> <y> [stand|walk|run]
@@ -1124,6 +1245,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 return "fail enter first\n".to_string();
             };
             let mut out = String::new();
+            let before = trap_result.as_ref().map(|_| role.clone());
             let mut trap_warped = false;
             if let Some((outcome, snap)) = trap_result {
                 let keep_move = role.stats.move_state;
@@ -1144,8 +1266,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 }
             }
             let _ = sync_zone_fight_state(&world.safe_zones, role);
-            if trap_warped || state_sig(role) != pre_trap_tuple {
-                persist(world, role);
+            if let Some(before) =
+                before.filter(|_| trap_warped || state_sig(role) != pre_trap_tuple)
+            {
+                if !commit_change(world, role, before) {
+                    return SAVE_FAILED.into();
+                }
             }
             if role.stats.fight_state != prev_fight {
                 if role.stats.fight_state != 0 {
@@ -1201,9 +1327,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             match role.stats.add_stat(kind, amount, &world.player_tables) {
                 Ok(()) => {
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     format!("{}ok addstat\n", role.stats.stat_line(&world.player_tables))
                 }
                 Err(reason) => format!("fail {reason}\n"),
@@ -1220,9 +1349,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             match role.stats.add_skill(skill_id, &world.player_tables) {
                 Ok(_) => {
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     format!(
                         "{}{}ok addskill {skill_id}\n",
                         role.stats.stat_line(&world.player_tables),
@@ -1244,9 +1376,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             role.stats.cash = role.stats.cash.saturating_add(50);
             let levels = role.stats.add_exp(amount, &world.player_tables);
-            persist(world, role);
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
             format!(
                 "{}ok addexp {levels}\n",
                 role.stats.stat_line(&world.player_tables)
@@ -1283,13 +1418,16 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             ) else {
                 return format!("fail blocked {} {}\n", role.x, role.y);
             };
+            let before = role.clone();
             role.stats.mana -= 1;
             if role.stats.move_state == MoveState::Sit {
                 role.stats.move_state = MoveState::Stand;
             }
             role.x = lx;
             role.y = ly;
-            persist(world, role);
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
             let mut out = String::new();
             if let Some(zone_msg) = sync_zone_fight_state(&world.safe_zones, role) {
                 out.push_str(&format!("msg {zone_msg}\n"));
@@ -1339,13 +1477,16 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             role.world = snap.world;
             role.x = snap.x;
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             if outcome.warped.is_some() || state_sig(role) != pre_talk_tuple {
-                persist(world, role);
+                if !commit_change(world, role, before) {
+                    return SAVE_FAILED.into();
+                }
             }
             let mut out = String::new();
             emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
@@ -1365,7 +1506,8 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                     return "fail enter first\n".to_string();
                 };
-                match role.dialog.take() {
+                // Keep the callback available until its changes have committed.
+                let action = match role.dialog.clone() {
                     None => return "dlg_close\nok choose\n".to_string(),
                     Some(ActiveDialog::Talk {
                         script,
@@ -1408,7 +1550,11 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                             None
                         }
                     }
+                };
+                if action.is_none() {
+                    role.dialog = None;
                 }
+                action
             };
             let Some((script, cb)) = action else {
                 return "dlg_close\nok choose\n".to_string();
@@ -1428,13 +1574,16 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             role.world = snap.world;
             role.x = snap.x;
             role.y = snap.y;
             role.stats = snap.stats;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             if outcome.warped.is_some() || state_sig(role) != pre_choose_tuple {
-                persist(world, role);
+                if !commit_change(world, role, before) {
+                    return SAVE_FAILED.into();
+                }
             }
             let mut out = String::new();
             emit_script_outcome(script, outcome, role, &world.player_tables, &mut out);
@@ -1592,6 +1741,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 }
             };
 
+            let mut reward_pending = false;
             let mut death_msgs = Vec::new();
             let mut death_skills_changed = false;
             if let CombatStep::Kill {
@@ -1601,24 +1751,13 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             } = step
             {
                 if !script.is_empty() {
-                    let pre_death_tuple = {
-                        let accounts = world.accounts.lock().expect("accounts");
-                        accounts
-                            .get(&name)
-                            .and_then(|a| a.role.as_ref())
-                            .map(state_sig)
-                    };
                     if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath") {
                         death_msgs = outcome.messages;
                         death_skills_changed = outcome.skills_changed;
                         let mut accounts = world.accounts.lock().expect("accounts");
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
-                            if outcome.warped.is_some()
-                                || pre_death_tuple.is_some_and(|pre| state_sig(role) != pre)
-                            {
-                                persist(world, role);
-                            }
+                            // Commit the script and kill reward in the same snapshot below.
                             for (idx, (tid, label)) in
                                 [(28, "Mộc Cọc"), (29, "Bao Cát"), (30, "Mộc Nhân")]
                                     .iter()
@@ -1689,7 +1828,11 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     let (gained, levels) =
                         role.stats
                             .add_combat_exp(exp, npc_level as i32, &world.player_tables);
-                    persist(world, role);
+                    if !persist(world, role) {
+                        // The NPC death is already visible. Retry this reward, never replay the kill.
+                        role.save_pending = true;
+                        reward_pending = true;
+                    }
                     out.push_str(&format!("kill {npc_id} {gained} {levels}\n"));
                     if gained > 0 {
                         out.push_str(&format!(
@@ -1760,7 +1903,11 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 out.push_str(&role.stats.skill_lines(&world.player_tables));
                 out.push_str("skills_end\n");
             }
-            out.push_str(&format!("ok attack {npc_id}\n"));
+            if reward_pending {
+                out.push_str("fail reward_pending\n");
+            } else {
+                out.push_str(&format!("ok attack {npc_id}\n"));
+            }
             out
         }
         // npcs <x> <y> <rx> [ry]: NPCs in the player's world near (x, y).
@@ -1857,12 +2004,15 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             {
                 return "fail bag_full\n".to_string();
             }
-            let picked = ground.remove(pos);
+            let before = role.clone();
+            let picked = ground[pos].clone();
             let mut out = String::new();
             match picked.kind {
                 GroundKind::Money(amt) => {
                     role.stats.cash = role.stats.cash.saturating_add(amt);
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     out.push_str(&format!("msg Nhặt được {amt} lượng bạc!\n"));
                     out.push_str(&role.stats.stat_line(&world.player_tables));
                     role.stat_dirty = false;
@@ -1870,10 +2020,13 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 GroundKind::Item(item) => {
                     out.push_str(&format!("msg Nhặt được trang bị [{}]!\n", item.name));
                     role.stats.bag.push(item);
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     out.push_str(&role.stats.inv_lines());
                 }
             }
+            ground.remove(pos);
             out.push_str(&format!("ok pickup {drop_id}\n"));
             out
         }
@@ -1888,9 +2041,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             match role.stats.equip_from_bag(uid, &world.player_tables) {
                 Ok(iname) => {
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     role.stat_dirty = false;
                     format!(
                         "msg Đã trang bị [{iname}]!\n{}{}ok equip {uid}\n",
@@ -1912,9 +2068,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             match role.stats.unequip_slot(slot, &world.player_tables) {
                 Ok(iname) => {
-                    persist(world, role);
+                    if !commit_change(world, role, before) {
+                        return SAVE_FAILED.into();
+                    }
                     role.stat_dirty = false;
                     format!(
                         "msg Đã tháo [{iname}] về hành trang!\n{}{}ok unequip {slot}\n",
@@ -1937,10 +2096,14 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            let before = role.clone();
             let Some(item) = role.stats.remove_from_bag(uid) else {
                 return "fail no_item\n".to_string();
             };
             let iname = item.name.clone();
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
             let drop_id = world.next_uid.fetch_add(1, Ordering::Relaxed);
             {
                 let mut ground = world.ground_items.lock().expect("ground_items");
@@ -1953,17 +2116,15 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     kind: GroundKind::Item(item),
                 });
             }
-            persist(world, role);
             format!(
                 "msg Đã vứt bỏ [{iname}]!\n{}ok dropitem {uid}\n",
                 role.stats.inv_lines()
             )
         }
         "quit" => {
-            save_and_clear_online(world, session);
-            session.account = None;
-            session.account_id = None;
-            session.selected = None;
+            if !close_session(world, session, false) {
+                return SAVE_FAILED.into();
+            }
             "bye\n".to_string()
         }
         _ => "fail unknown\n".to_string(),

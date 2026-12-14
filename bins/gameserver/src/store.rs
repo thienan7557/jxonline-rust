@@ -56,6 +56,13 @@ pub struct PersistedCharacter {
     pub bag: Vec<ItemInstance>,
     pub equipped: Vec<Option<ItemInstance>>,
     pub tasks: HashMap<i32, i32>,
+    pub faction: String,
+    pub camp: i32,
+    pub cur_camp: i32,
+    pub rank: i32,
+    pub sex: i32,
+    pub rev_world: i32,
+    pub rev_index: i32,
     pub event_items: HashMap<String, i32>,
 }
 
@@ -228,17 +235,25 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
         .is_ok()
 }
 
-fn parse_json_column<T>(text: String, column: &str, character_id: i64, fallback: T) -> T
-where
-    T: serde::de::DeserializeOwned,
-{
-    match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("character {character_id}: invalid {column} json: {e}");
-            fallback
-        }
-    }
+fn json_column<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    column: &str,
+) -> rusqlite::Result<T> {
+    let index = row.as_ref().column_index(column)?;
+    let text: String = row.get(index)?;
+    let id: i64 = row.get(0)?;
+    serde_json::from_str(&text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!(
+                "invalid {column} for character {id} at line {}, column {}",
+                e.line(),
+                e.column()
+            )
+            .into(),
+        )
+    })
 }
 
 fn to_json<T>(value: &T) -> Result<String, StoreError>
@@ -249,7 +264,7 @@ where
 }
 
 fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharacter> {
-    let mut character = PersistedCharacter {
+    let character = PersistedCharacter {
         id: row.get(0)?,
         account_id: row.get(1)?,
         name: row.get(2)?,
@@ -274,33 +289,26 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
         y: row.get(21)?,
         created_at: row.get(22)?,
         updated_at: row.get(23)?,
-        skills: Vec::new(),
-        bag: Vec::new(),
-        equipped: Vec::new(),
-        tasks: HashMap::new(),
-        event_items: HashMap::new(),
+        faction: row.get("faction")?,
+        camp: row.get("camp")?,
+        cur_camp: row.get("cur_camp")?,
+        rank: row.get("rank")?,
+        sex: row.get("sex")?,
+        rev_world: row.get("rev_world")?,
+        rev_index: row.get("rev_index")?,
+        skills: json_column(row, "skills")?,
+        bag: json_column(row, "bag")?,
+        equipped: json_column(row, "equipped")?,
+        tasks: json_column(row, "tasks")?,
+        event_items: json_column(row, "event_items")?,
     };
-    let character_id = character.id;
-    character.skills = parse_json_column(row.get(24)?, "skills", character_id, Vec::new());
-    character.bag = parse_json_column(row.get(25)?, "bag", character_id, Vec::new());
-    let mut equipped: Vec<Option<ItemInstance>> = parse_json_column(
-        row.get(26)?,
-        "equipped",
-        character_id,
-        vec![None; EQUIP_SLOT_COUNT],
-    );
-    if equipped.len() != EQUIP_SLOT_COUNT {
-        eprintln!(
-            "load character {character_id}: equipped has {} slots, expected {EQUIP_SLOT_COUNT}; normalizing",
-            equipped.len()
-        );
-        equipped.resize(EQUIP_SLOT_COUNT, None);
-        equipped.truncate(EQUIP_SLOT_COUNT);
-    }
-    character.equipped = equipped;
-    character.tasks = parse_json_column(row.get(27)?, "tasks", character_id, HashMap::new());
-    character.event_items =
-        parse_json_column(row.get(28)?, "event_items", character_id, HashMap::new());
+    validate_snap(&character).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Integer,
+            format!("character {}: {e}", character.id).into(),
+        )
+    })?;
     Ok(character)
 }
 
@@ -309,16 +317,11 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(db_err)?;
     match version {
-        0 => {
+        0 | 1 | 2 => {
             let tx = conn.transaction().map_err(db_err)?;
-            tx.execute_batch(SCHEMA_V2).map_err(db_err)?;
-            tx.execute_batch("PRAGMA user_version = 2;")
-                .map_err(db_err)?;
-            tx.commit().map_err(db_err)?;
-            Ok(())
-        }
-        1 => {
-            let tx = conn.transaction().map_err(db_err)?;
+            if version == 0 {
+                tx.execute_batch(SCHEMA_V2).map_err(db_err)?;
+            }
             let existing: Vec<String> = {
                 let mut stmt = tx
                     .prepare("PRAGMA table_info(characters)")
@@ -328,7 +331,14 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                     .map_err(db_err)?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
             };
-            let additions: [(&str, &str); 5] = [
+            let additions = [
+                ("faction", "TEXT NOT NULL DEFAULT ''"),
+                ("camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("cur_camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("rank", "INTEGER NOT NULL DEFAULT 0"),
+                ("sex", "INTEGER NOT NULL DEFAULT 0"),
+                ("rev_world", "INTEGER NOT NULL DEFAULT 53"),
+                ("rev_index", "INTEGER NOT NULL DEFAULT 0"),
                 ("skills", "TEXT NOT NULL DEFAULT '[]'"),
                 ("bag", "TEXT NOT NULL DEFAULT '[]'"),
                 (
@@ -347,12 +357,12 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                     .map_err(db_err)?;
                 }
             }
-            tx.execute_batch("PRAGMA user_version = 2;")
+            tx.execute_batch("PRAGMA user_version = 3;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        2 => Ok(()),
+        3 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -491,9 +501,9 @@ impl Store for SqliteStore {
             "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
              mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
              attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
-             skills, bag, equipped, tasks, event_items) \
+             skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
             params![
                 account_id,
                 snap.name,
@@ -522,7 +532,8 @@ impl Store for SqliteStore {
                 bag_json,
                 equipped_json,
                 tasks_json,
-                event_items_json
+                event_items_json,
+                snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index
             ],
         )
         .map_err(|e| {
@@ -540,7 +551,7 @@ impl Store for SqliteStore {
         let sql = "SELECT id, account_id, name, series, level, exp, life, life_max, \
 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
-skills, bag, equipped, tasks, event_items \
+skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index \
 FROM characters WHERE id = ?1";
         conn.query_row(&sql, params![character_id], row_to_character)
             .optional()
@@ -584,8 +595,8 @@ FROM characters WHERE id = ?1";
                  stamina = ?10, stamina_max = ?11, strength = ?12, dexterity = ?13, \
                  vitality = ?14, energy = ?15, attr_points = ?16, skill_points = ?17, \
                  cash = ?18, world = ?19, x = ?20, y = ?21, updated_at = ?22, \
-                 skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27 \
-                 WHERE id = ?28",
+                 skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27, \
+                 faction = ?29, camp = ?30, cur_camp = ?31, rank = ?32, sex = ?33, rev_world = ?34, rev_index = ?35 WHERE id = ?28",
                 params![
                     snap.account_id,
                     snap.name,
@@ -614,7 +625,8 @@ FROM characters WHERE id = ?1";
                     equipped_json,
                     tasks_json,
                     event_items_json,
-                    snap.id
+                    snap.id,
+                    snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index
                 ],
             )
             .map_err(|e| {
@@ -825,6 +837,13 @@ mod tests {
             bag: Vec::new(),
             equipped: vec![None; EQUIP_SLOT_COUNT],
             tasks: HashMap::new(),
+            faction: String::new(),
+            camp: 0,
+            cur_camp: 0,
+            rank: 0,
+            sex: 0,
+            rev_world: 53,
+            rev_index: 0,
             event_items: HashMap::new(),
         }
     }
@@ -1098,7 +1117,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_migration_v1_to_v2() {
+    fn sqlite_migration_v1_to_v3() {
         let path =
             std::env::temp_dir().join(format!("jx-store-migrate-{}.sqlite", std::process::id()));
         let cleanup = |path: &Path| {
@@ -1173,7 +1192,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(store);
 
         let store = SqliteStore::open(&path).expect("second open is idempotent");
@@ -1183,5 +1202,71 @@ mod tests {
             .is_some());
         drop(store);
         cleanup(&path);
+    }
+
+    #[test]
+    fn invalid_columns_are_never_replaced_with_defaults() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let account = store.create_account("bad", "pw").unwrap();
+        for (i, (column, raw)) in [
+            ("tasks", "[1]"),
+            ("event_items", "null"),
+            ("skills", "invalid"),
+            ("bag", "[{}]"),
+            ("equipped", "[]"),
+            (
+                "equipped",
+                "[null,null,null,null,null,null,null,null,null,null,null]",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = store
+                .create_character(account, &sample_character(account, &format!("Test{i}")))
+                .unwrap();
+            let sql = format!("UPDATE characters SET {column}=?1 WHERE id=?2");
+            store
+                .lock()
+                .unwrap()
+                .execute(&sql, params![raw, id])
+                .unwrap();
+            assert!(store.load_character(id).is_err(), "{column}");
+            let sql = format!("SELECT {column} FROM characters WHERE id=?1");
+            let actual: String = store
+                .lock()
+                .unwrap()
+                .query_row(&sql, [id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(&actual, raw);
+        }
+    }
+
+    #[test]
+    fn migrates_existing_v2_rows_once() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V2).unwrap();
+        conn.execute_batch("PRAGMA user_version=2;
+            INSERT INTO accounts VALUES(1,'fixture','unused',0);
+            INSERT INTO characters(account_id,name,life,life_max,mana,mana_max,stamina,stamina_max,
+                strength,dexterity,vitality,energy,attr_points,skill_points,world,x,y,created_at,updated_at,tasks)
+            VALUES(1,'Hero',41,41,38,38,100,100,20,35,20,25,0,0,53,50432,100864,0,0,'{\"7\":42}');").unwrap();
+        init_schema(&mut conn).unwrap();
+        init_schema(&mut conn).unwrap();
+        let store = SqliteStore::from_connection(conn).unwrap();
+        let mut row = store.load_character(1).unwrap().unwrap();
+        assert_eq!(row.tasks[&7], 42);
+        assert_eq!(row.faction, "");
+        row.faction = "唐门".into();
+        row.camp = 3;
+        row.cur_camp = 2;
+        row.rank = 25;
+        row.sex = 1;
+        row.rev_world = 25;
+        row.rev_index = 6;
+        store.save_core(&row).unwrap();
+        let saved = store.load_character(1).unwrap().unwrap();
+        row.updated_at = saved.updated_at;
+        assert_eq!(saved, row);
     }
 }

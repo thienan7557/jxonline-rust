@@ -38,6 +38,7 @@ struct Layout {
 
 #[derive(Resource)]
 struct Net {
+    addr: String,
     tx: Sender<String>,
     rx: Mutex<Receiver<String>>,
 }
@@ -236,6 +237,14 @@ impl AuthFlow {
                 Vec::new()
             }
             Phase::Selecting => {
+                if matches!(
+                    trimmed,
+                    "fail already_online" | "fail save_failed" | "fail character_unavailable"
+                ) {
+                    self.phase = Phase::CharSelect;
+                    self.status = auth_error_text(trimmed).unwrap_or_default();
+                    return Vec::new();
+                }
                 if trimmed == "fail no_character" {
                     self.status =
                         "Nhân vật không còn tồn tại — danh sách đã được làm mới.".into();
@@ -290,7 +299,13 @@ pub fn parse_char_line(msg: &str) -> Option<CharEntry> {
 
 pub fn auth_error_text(msg: &str) -> Option<String> {
     let rest = msg.trim().strip_prefix("fail ")?;
-    if rest.starts_with("login first") {
+    if rest == "character_unavailable" {
+        Some("Không thể tải dữ liệu nhân vật. Vui lòng liên hệ quản trị viên.".into())
+    } else if rest == "already_online" {
+        Some("Tài khoản đang được sử dụng.".into())
+    } else if rest == "save_failed" {
+        Some("Máy chủ chưa lưu được nhân vật. Vui lòng thử lại.".into())
+    } else if rest.starts_with("login first") {
         Some("Phiên đăng nhập đã hết — hãy đăng nhập lại.".into())
     } else if rest.starts_with("no_account") {
         Some("Tài khoản chưa tồn tại — hãy đăng ký trước.".into())
@@ -371,6 +386,7 @@ struct Form {
     status: String,
     in_game: bool,
     started: bool,
+    restore_login: bool,
     mouse_armed: bool,
     spawn: Option<(i32, i32, i32)>,
     role: String,
@@ -650,10 +666,6 @@ fn main() {
     let addr = args.get(2).cloned().unwrap_or("127.0.0.1:6666".into());
 
     let files = Files::scan(&root);
-    let (cmd_tx, cmd_rx) = channel::<String>();
-    let (rep_tx, rep_rx) = channel::<String>();
-    std::thread::spawn(move || net_thread(addr, cmd_rx, rep_tx));
-
     let mut form = Form::default();
     if let Ok(v) = std::env::var("JX_AUTOLOGIN") {
         if let Some((a, p)) = v.split_once(':') {
@@ -695,7 +707,8 @@ fn main() {
         .insert_resource(GroundLoot::default())
         .insert_resource(dialog_ui::DialogState::default())
         .insert_resource(world::MapView::default())
-        .insert_resource(Net { tx: cmd_tx, rx: Mutex::new(rep_rx) })
+        .insert_resource(Net::new(addr))
+        .add_systems(Last, restore_login)
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -771,7 +784,16 @@ fn setup(
     };
     commands.insert_resource(CjkFont(font_handle.clone()));
 
-    let sections = ui::spawn_ui(&mut commands, &files, &mut images, "Ui/ui3/登陆.ini");
+    spawn_login(&mut commands, &files, &mut images, font_handle);
+}
+
+fn spawn_login(
+    commands: &mut Commands,
+    files: &Files,
+    images: &mut Assets<Image>,
+    font_handle: Handle<Font>,
+) {
+    let sections = ui::spawn_ui(commands, files, images, "Ui/ui3/登陆.ini");
     let rect_of = |n: &str| {
         sections
             .iter()
@@ -813,7 +835,7 @@ fn setup(
         5.0,
     ));
     commands.insert_resource(layout);
-    charsel_ui::spawn_charsel_ui(&mut commands, font_handle);
+    charsel_ui::spawn_charsel_ui(commands, font_handle);
 }
 
 fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Net>) {
@@ -896,7 +918,67 @@ fn submit_create(f: &mut Form, net: &Net) {
     }
 }
 
+#[derive(Component)]
+struct GameUi;
+
+// Run after Update commands have been applied, including any last region/NPC spawns.
+fn restore_login(
+    mut commands: Commands,
+    mut f: ResMut<Form>,
+    roots: Query<
+        Entity,
+        Or<(
+            With<GameUi>,
+            With<Player>,
+            With<GroundTargetMarker>,
+            With<NpcMark>,
+            With<GroundDropRoot>,
+            With<FloatingText>,
+            With<LoginUi>,
+        )>,
+    >,
+    mut view: ResMut<world::MapView>,
+    mut camera: Query<&mut Transform, With<Camera2d>>,
+    files: Res<Files>,
+    font: Res<CjkFont>,
+    mut images: ResMut<Assets<Image>>,
+    mut audio: ResMut<audio::Audio>,
+) {
+    if !std::mem::take(&mut f.restore_login) {
+        return;
+    }
+    for e in &roots {
+        commands.entity(e).despawn();
+    }
+    view.reset_for_warp(&mut commands);
+    *view = world::MapView::default();
+    for mut t in &mut camera {
+        t.translation = Vec3::ZERO;
+    }
+    commands.insert_resource(Clicked::default());
+    commands.insert_resource(Sync::default());
+    commands.insert_resource(NpcRegistry::default());
+    commands.insert_resource(hud_ui::PlayerStats::default());
+    commands.insert_resource(hud_ui::InGameUiState::default());
+    commands.insert_resource(hud_ui::HudActions::default());
+    commands.insert_resource(minimap::MinimapState::default());
+    commands.insert_resource(pathfind::PathGrid::default());
+    commands.insert_resource(inv_ui::InventoryState::default());
+    commands.insert_resource(GroundLoot::default());
+    commands.insert_resource(dialog_ui::DialogState::default());
+    spawn_login(&mut commands, &files, &mut images, font.0.clone());
+    audio.play_title_music();
+}
+
 fn reset_after_logout(f: &mut Form) {
+    f.restore_login = true;
+    f.spawn = None;
+    f.mouse_armed = false;
+    f.auto = None;
+    f.auth = AuthFlow {
+        status: f.auth.status.clone(),
+        ..Default::default()
+    };
     f.in_game = false;
     f.started = false;
     f.role.clear();
@@ -940,6 +1022,20 @@ fn handle_clicks(
     }
 }
 
+impl Net {
+    fn new(addr: String) -> Self {
+        let (tx, commands) = channel();
+        let (replies, rx) = channel();
+        let remote = addr.clone();
+        std::thread::spawn(move || net_thread(remote, commands, replies));
+        Self {
+            addr,
+            tx,
+            rx: Mutex::new(rx),
+        }
+    }
+}
+
 fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
     let mut conn: Option<(TcpStream, BufReader<TcpStream>)> = None;
     while let Ok(cmd) = cmds.recv() {
@@ -952,24 +1048,22 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                 Ok(c) => conn = Some(c),
                 Err(e) => {
                     let _ = replies.send(format!("fail connect {e}"));
-                    continue;
+                    return;
                 }
             }
         }
         let (s, r) = conn.as_mut().unwrap();
         if writeln!(s, "{cmd}").is_err() {
-            conn = None;
             let _ = replies.send("fail connection lost".into());
-            continue;
+            return;
         }
         // skip the server banner until an ok/fail line
         loop {
             let mut line = String::new();
             match r.read_line(&mut line) {
                 Ok(0) | Err(_) => {
-                    conn = None;
                     let _ = replies.send("fail no reply".into());
-                    break;
+                    return;
                 }
                 Ok(_) => {
                     let l = line.trim();
@@ -994,6 +1088,10 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                         || l == "dlg_end"
                         || l == "dlg_close"
                         || l.starts_with("warp ");
+                    if matches!(l, "ok logout" | "fail login first") {
+                        let _ = replies.send(l.to_string());
+                        return;
+                    }
                     if forward {
                         let _ = replies.send(l.to_string());
                     } else if l.starts_with("ok") || l.starts_with("fail") {
@@ -1008,6 +1106,7 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
 
 
 fn network(
+    mut commands: Commands,
     net: Res<Net>,
     mut f: ResMut<Form>,
     mut sync: ResMut<Sync>,
@@ -1019,6 +1118,21 @@ fn network(
 ) {
     let rx = net.rx.lock().unwrap();
     while let Ok(msg) = rx.try_recv() {
+        if msg.starts_with("fail connect")
+            || msg == "fail no reply"
+            || msg == "fail login first"
+            || msg == "ok logout"
+        {
+            // Rotate both channels so the next character cannot consume stale replies.
+            commands.insert_resource(Net::new(net.addr.clone()));
+            f.auth.status = if msg == "ok logout" {
+                String::new()
+            } else {
+                "Mất kết nối — hãy đăng nhập lại.".into()
+            };
+            reset_after_logout(&mut f);
+            return;
+        }
         let parts: Vec<&str> = msg.split_whitespace().collect();
         if parts.first() == Some(&"stat") {
             let first_sync = !stats.synced;
@@ -1152,10 +1266,7 @@ fn network(
             }
             continue;
         }
-        let auth_msg = !f.in_game
-            || msg.trim() == "ok logout"
-            || msg.trim().starts_with("fail login first");
-        if auth_msg {
+        if !f.in_game {
             match apply_auth_reply(&mut f.auth, &msg) {
                 Route::EnterGame(name, world, x, y) => {
                     f.role = name;
@@ -1167,19 +1278,10 @@ fn network(
                     continue;
                 }
                 Route::AuthHandled(cmds) => {
-                    let was_in_game = f.in_game;
                     for cmd in cmds {
                         let _ = net.tx.send(cmd);
                     }
-                    let logged_out = f.auth.logged_out;
-                    if logged_out {
-                        f.auth.logged_out = false;
-                    }
-                    if was_in_game || logged_out {
-                        reset_after_logout(&mut f);
-                    } else {
-                        f.status = f.auth.status.clone();
-                    }
+                    f.status = f.auth.status.clone();
                     continue;
                 }
                 Route::Raw => {
@@ -1264,6 +1366,8 @@ fn network(
                 "fail skill_not_learned" => "Chưa học võ công này!",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
+                "fail save_failed" => "Không lưu được nhân vật. Vui lòng thử lại.",
+                "fail reward_pending" => "Máy chủ đang thử lưu lại phần thưởng.",
                 "fail no_drop" => "Vật phẩm trên đất không còn tồn tại!",
                 _ => msg.as_str(),
             };
@@ -3392,6 +3496,7 @@ mod tests {
     fn submit_blocked_outside_login_phase() {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let net = Net {
+            addr: String::new(),
             tx,
             rx: Mutex::new(rx),
         };
@@ -3484,5 +3589,64 @@ mod tests {
         assert!(form.password.is_empty());
         assert_eq!(form.auth.phase, Phase::Login);
         assert!(form.auth.entered.is_none());
+    }
+
+    #[test]
+    fn disconnect_rebuilds_login_and_allows_a_fresh_character() {
+        fn connection(app: &mut App) -> Sender<String> {
+            let (reply, rx) = channel();
+            app.insert_resource(Net {
+                addr: String::new(),
+                tx: channel().0,
+                rx: Mutex::new(rx),
+            });
+            reply
+        }
+        let mut app = App::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan(&root);
+        app.insert_resource(Form::default())
+            .insert_resource(audio::Audio::silent(files.clone()))
+            .insert_resource(files)
+            .insert_resource(CjkFont(Handle::default()))
+            .insert_resource(Assets::<Image>::default())
+            .init_resource::<world::MapView>()
+            .init_resource::<Sync>()
+            .init_resource::<hud_ui::InGameUiState>()
+            .init_resource::<hud_ui::PlayerStats>()
+            .init_resource::<inv_ui::InventoryState>()
+            .init_resource::<GroundLoot>()
+            .init_resource::<dialog_ui::DialogState>()
+            .add_systems(Update, (network, enter_game).chain())
+            .add_systems(Last, restore_login);
+        let replies = connection(&mut app);
+        app.world_mut().resource_mut::<Form>().auth.phase = Phase::Selecting;
+        replies.send("ok Hero 53 50432 100864".into()).unwrap();
+        app.update();
+        let world = app.world_mut();
+        let mut players = world.query_filtered::<Entity, With<Player>>();
+        let old = players.single(world).unwrap();
+        assert!(world.query::<&GameUi>().iter(world).count() > 0);
+        world.resource_mut::<Sync>().pending_warp = Some((53, 1, 2));
+        replies.send("fail no reply".into()).unwrap();
+        replies.send("ok Stale 53 1 2".into()).unwrap();
+        app.update();
+        let world = app.world_mut();
+        assert!(world.get_entity(old).is_err());
+        assert_eq!(world.query::<&GameUi>().iter(world).count(), 0);
+        assert!(world.resource::<Sync>().pending_warp.is_none());
+        assert_eq!(world.resource::<Form>().auth.phase, Phase::Login);
+        let mut labels = world.query_filtered::<Entity, (With<Label>, With<LoginUi>)>();
+        let first = labels.iter(world).collect::<Vec<_>>();
+        assert_eq!(first.len(), 4);
+        app.update();
+        assert_eq!(labels.iter(app.world()).collect::<Vec<_>>(), first);
+        let replies = connection(&mut app);
+        app.world_mut().resource_mut::<Form>().auth.phase = Phase::Selecting;
+        replies.send("ok Other 53 50432 100864".into()).unwrap();
+        app.update();
+        assert_ne!(players.single(app.world()).unwrap(), old);
+        assert_eq!(app.world().resource::<Form>().role, "Other");
+        assert_eq!(labels.iter(app.world()).count(), 0);
     }
 }

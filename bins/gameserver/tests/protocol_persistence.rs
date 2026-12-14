@@ -331,3 +331,204 @@ fn protocol_persistence_survives_restart() {
         panic!("{e}");
     }
 }
+
+fn fixture(case: &str) -> (TempDb, PathBuf) {
+    let path = std::env::temp_dir().join(format!("jx-{case}-{}.sqlite", std::process::id()));
+    remove_db_files(&path);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+    (TempDb { path }, root)
+}
+
+#[test]
+fn faction_survives_logout_and_restart() -> Result<(), String> {
+    let (db, root) = fixture("faction");
+    {
+        let (mut server, port) = start_server(&root, db.path())?;
+        let mut client = Client::connect(port, &mut server)?;
+        assert_eq!(client.command("register school pw")?, ["ok register"]);
+        assert_eq!(client.command("login school pw")?, ["ok"]);
+        client.command("createchar Hero")?;
+        // Use the real Baling guard, without relying on filesystem-dependent NPC IDs.
+        let conn = rusqlite::Connection::open(db.path()).unwrap();
+        conn.execute("UPDATE characters SET level=10,x=51623,y=101582", [])
+            .unwrap();
+        assert_eq!(
+            client.command("selectchar Hero")?,
+            ["ok Hero 53 51623 101582"]
+        );
+        let npcs = client.command("npcs 51623 101582 600")?;
+        let guard = npcs
+            .iter()
+            .find(|line| line.ends_with(" 唐门侍卫"))
+            .expect("Tangmen guard");
+        let id = guard.split_whitespace().nth(1).unwrap();
+        client.command(&format!("talk {id}"))?;
+        for _ in 0..3 {
+            assert_eq!(client.command("choose 0")?.last().unwrap(), "ok choose");
+        }
+        conn.execute_batch(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON characters
+            BEGIN SELECT RAISE(ABORT,'simulated failure'); END;",
+        )
+        .unwrap();
+        assert_eq!(client.command("choose 0")?, ["fail save_failed"]);
+        assert!(client.command("stats")?[0].contains("faction=none"));
+        conn.execute_batch("DROP TRIGGER refuse").unwrap();
+        assert_eq!(client.command("choose 0")?.last().unwrap(), "ok choose");
+        assert!(client.command("stats")?[0].contains("faction=唐门"));
+        assert_eq!(client.command("logout")?, ["ok logout"]);
+        assert_eq!(client.command("listchars")?, ["fail login first"]);
+    }
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut client = Client::connect(port, &mut server)?;
+    assert_eq!(client.command("login school pw")?, ["ok"]);
+    client.command("selectchar Hero")?;
+    assert!(client.command("stats")?[0].contains("faction=唐门"));
+    assert_eq!(
+        client
+            .command("skills")?
+            .iter()
+            .filter(|s| s.starts_with("skill 45 "))
+            .count(),
+        1
+    );
+    assert_eq!(client.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn concurrent_sessions_cannot_share_or_clear_a_role() -> Result<(), String> {
+    let (db, root) = fixture("sessions");
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut a = Client::connect(port, &mut server)?;
+    let mut b = Client::connect(port, &mut server)?;
+    a.command("register shared pw")?;
+    assert_eq!(a.command("login shared pw")?, ["ok"]);
+    assert_eq!(b.command("login shared pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    assert_eq!(a.command("selectchar Hero")?, ["ok Hero 53 50432 100864"]);
+    assert_eq!(b.command("enter Hero")?, ["fail already_online"]);
+    assert_eq!(b.command("selectchar Hero")?, ["fail already_online"]);
+    assert_eq!(b.command("stats")?, ["fail enter first"]);
+    assert_eq!(b.command("quit")?, ["bye"]);
+    let mut c = Client::connect(port, &mut server)?;
+    assert_eq!(c.command("login shared pw")?, ["fail already_online"]);
+    drop(c);
+    assert_eq!(a.command("stats")?.last().unwrap(), "ok stats");
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn failed_save_rolls_back_and_blocks_exit_until_recovery() -> Result<(), String> {
+    let (db, root) = fixture("write");
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register save pw")?;
+    a.command("login save pw")?;
+    a.command("createchar Hero")?;
+    a.command("createchar Other")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    conn.execute("UPDATE characters SET world=100 WHERE name='Hero'", [])
+        .unwrap();
+    assert_eq!(a.command("selectchar Hero")?, ["ok Hero 53 50432 100864"]);
+    conn.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON characters
+        BEGIN SELECT RAISE(ABORT,'simulated failure'); END;",
+    )
+    .unwrap();
+    for cmd in ["addexp 500", "selectchar Other", "logout", "quit"] {
+        assert_eq!(a.command(cmd)?, ["fail save_failed"], "{cmd}");
+    }
+    let stats = a.command("stats")?;
+    assert!(stats[0].contains("level=1 exp=0") && stats[0].contains("cash=0"));
+    conn.execute_batch("DROP TRIGGER refuse").unwrap();
+    assert_eq!(a.command("addexp 500")?.last().unwrap(), "ok addexp 1");
+    assert_eq!(a.command("quit")?, ["bye"]);
+    let row: (i32, i32, i32, i32) = conn
+        .query_row(
+            "SELECT level,exp,cash,world FROM characters WHERE name='Hero'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (2, 400, 50, 53));
+    Ok(())
+}
+
+#[test]
+fn failed_item_transfers_and_disconnect_recover_without_duplicates() -> Result<(), String> {
+    let (db, root) = fixture("items");
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register items pw")?;
+    a.command("login items pw")?;
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    let item = serde_json::json!([{
+        "uid": 77, "name":"Test", "detail":0, "particular":0, "series":0,
+        "level":1, "req_level":1, "req_sex":null, "quality":0, "price":1,
+        "icon":"test", "obj_idx":0, "min_dmg":0, "max_dmg":0, "defense":0, "magic":[]
+    }]);
+    conn.execute("UPDATE characters SET bag=?1", [item.to_string()])
+        .unwrap();
+    a.command("selectchar Hero")?;
+    let refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON characters
+        BEGIN SELECT RAISE(ABORT,'simulated failure'); END;";
+    conn.execute_batch(refuse).unwrap();
+    assert_eq!(a.command("dropitem 77")?, ["fail save_failed"]);
+    assert!(!a
+        .command("npcs 50432 100864 600")?
+        .iter()
+        .any(|s| s.starts_with("drop ")));
+    conn.execute_batch("DROP TRIGGER refuse").unwrap();
+    assert_eq!(a.command("dropitem 77")?.last().unwrap(), "ok dropitem 77");
+    let nearby = a.command("npcs 50432 100864 600")?;
+    let drop_id = nearby
+        .iter()
+        .find(|s| s.starts_with("drop "))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    let pickup = format!("pickup {drop_id}");
+    conn.execute_batch(refuse).unwrap();
+    assert_eq!(a.command(&pickup)?, ["fail save_failed"]);
+    conn.execute_batch("DROP TRIGGER refuse").unwrap();
+    assert_eq!(a.command(&pickup)?.last().unwrap(), &format!("ok {pickup}"));
+    assert_eq!(a.command(&pickup)?, ["fail no_drop"]);
+    conn.execute_batch(refuse).unwrap();
+    assert!(a
+        .command("move 51456 98816")?
+        .last()
+        .unwrap()
+        .starts_with("ok move "));
+    assert_eq!(a.command("logout")?, ["fail save_failed"]);
+    drop(a);
+    let mut b = Client::connect(port, &mut server)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let reply = b.command("login items pw")?;
+        if reply == ["fail save_failed"] {
+            break;
+        }
+        assert_eq!(reply, ["fail already_online"]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    conn.execute_batch("DROP TRIGGER refuse").unwrap();
+    while b.command("login items pw")? != ["ok"] {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(b.command("selectchar Hero")?, ["ok Hero 53 51456 98816"]);
+    assert_eq!(
+        b.command("inv")?
+            .iter()
+            .filter(|s| s.starts_with("bag "))
+            .count(),
+        1
+    );
+    assert_eq!(b.command("quit")?, ["bye"]);
+    Ok(())
+}

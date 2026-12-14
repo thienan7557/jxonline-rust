@@ -38,6 +38,15 @@ Defaults to `data/server` on port `6666`.
 Accounts and characters persist in SQLite (`data/server.sqlite` by default; set `JX_DB_PATH` to override).
 New accounts use `register <account> <password>`, then `login`, `createchar`, and `selectchar`.
 
+Back up an existing database before upgrading. Startup migrates SQLite schema v1/v2 to v3 in a transaction.
+Older characters start with an empty faction because the previous schema did not record membership.
+If a character cannot be decoded, the server refuses to load it and preserves the stored data for recovery.
+
+Only one session can play a character on an account at a time. `logout` ends authentication.
+On `fail save_failed`, resolve the database error before retrying the action or disconnecting.
+The server retries pending combat rewards and disconnected snapshots in memory while running.
+Keep it running until storage has recovered. A restart discards unsaved retries.
+
 ### 2. Start the Client
 
 ```bash

@@ -332,6 +332,7 @@ pub struct InvTipLine(pub InvTipLineKind);
 pub fn spawn_inventory_panel(commands: &mut Commands, font: Handle<Font>, open: bool) {
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(12.0),
@@ -597,6 +598,7 @@ pub fn spawn_inventory_panel(commands: &mut Commands, font: Handle<Font>, open: 
     // Floating VLTK visible/hidden magic attribute tooltip card (left of InventoryPanel)
     commands
         .spawn((
+            crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(414.0),
