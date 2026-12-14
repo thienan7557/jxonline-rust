@@ -1,5 +1,6 @@
 use jx_data::{DataRoot, IniFile, TabFile};
 
+use crate::travel_tables::TravelTables;
 use crate::world::{load_worlds, WorldSlot, WorldState};
 
 /// Files `g_InitCore` opens on the server, in that order.
@@ -75,6 +76,7 @@ pub struct BootReport {
     pub worlds: Vec<WorldSlot>,
     pub lua_files: usize,
     pub timer_scripts_missing: Vec<String>,
+    pub travel: TravelTables,
 }
 
 pub fn boot(root: &DataRoot) -> BootReport {
@@ -101,6 +103,7 @@ pub fn boot(root: &DataRoot) -> BootReport {
         worlds: load_worlds(root),
         lua_files,
         timer_scripts_missing,
+        travel: TravelTables::load(root),
     }
 }
 
@@ -184,5 +187,16 @@ pub fn print_report(root: &DataRoot, report: &BootReport) {
             println!("  {line}");
         }
     }
+    let stats = &report.travel.stats;
+    println!(
+        "travel tables station {} price {} waypoint {} waypoint-price {} wharf {} wharf-price {} rows, {} bad rows",
+        stats.stations.rows,
+        stats.station_prices.rows,
+        stats.waypoints.rows,
+        stats.waypoint_prices.rows,
+        stats.wharves.rows,
+        stats.wharf_prices.rows,
+        stats.total_errors()
+    );
     println!("boot finished");
 }

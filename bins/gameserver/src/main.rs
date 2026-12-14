@@ -6,6 +6,7 @@ mod lua_vm;
 mod player;
 mod region;
 mod store;
+mod travel_tables;
 mod world;
 
 use std::env;
@@ -109,5 +110,7 @@ mod tests {
             .collect();
         assert_eq!(missing, vec![63, 64, 88, 89]);
         assert_eq!(report.timer_scripts_missing.len(), 3);
+        assert_eq!(report.travel.stats.total_errors(), 0);
+        assert_eq!(report.travel.stations.len(), 15);
     }
 }

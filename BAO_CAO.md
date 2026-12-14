@@ -124,3 +124,52 @@
 - `rev_pos` chỉ dùng cho nhánh quái giết người; chưa có luồng chết do PK/bẫy/sự kiện khác, chưa có `SetTempRevPos`/`SetLogoutRV`.
 - Đoạn trên M2.2 nói “chưa có luồng chết/hồi sinh dùng `rev_pos`” là đúng trước lát này; từ M3.1 chết do quái sẽ dùng `rev_pos`.
 - Các trường lưu vẫn chỉ gồm `rev_world`/`rev_index`; điểm hồi sinh luôn là điểm cố định trong ini, không lưu tọa độ tự do.
+
+## M4.1 — loader 6 bảng di chuyển (Station/StationPrice/WayPoint/WayPointPrice/Wharf/WharfPrice)
+
+Chỉ loader + nạp ở boot + test; chưa cài hàm Lua di chuyển nào (thuộc M4.2). Module: `bins/gameserver/src/travel_tables.rs` (`TravelTables`), nối vào `boot.rs` (`BootReport.travel`, dòng `travel tables …` trong `print_report`); `mod travel_tables;` ở `main.rs`. Cả 6 file đã nằm sẵn trong `BOOT_FILES` (xác minh), nên dòng `ok … N rows` cũ vẫn giữ, chỉ thêm trường mới.
+
+### Cấu trúc từng bảng (cột → trường)
+
+| File | Cột trong file | Trường Rust | Khóa |
+|---|---|---|---|
+| `Station.txt` (trạm xe) | `ID`, `DESC`, `COUNT`, `SECT1..SECT4` (`map, x, y`) | `Landing { id, name, count, points: Vec<MapPoint{map_id,x,y}> }` | `ID` (`station(id)`) |
+| `Wharf.txt` (bến thuyền) | cùng định dạng Station (SECT có thể dùng `，` toàn chiều rộng: id 7, 8) | `Landing` | `ID` (`wharf(id)`) |
+| `WayPoint.txt` | `ID`, `DESC`, `SECT` (`map,x,y` không khoảng trắng), `FightState` | `WayPoint { id, name, point, fight_state }` | `ID` (`waypoint(id)`, `waypoints()`) |
+| `StationPrice.txt` / `WharfPrice.txt` | Không có header chữ: dòng 1 = ô góc (`10`) + tên điểm đến; mỗi dòng sau = tên điểm đi + giá tới từng cột, `-1` = không có tuyến | `PriceMatrix { corner, columns, rows: Vec<(tên, Vec<Option<i32>>)> }` | cặp (tên đi, tên đến); `station_fare(from_id,to_id)` / `wharf_fare` tra tên qua `Station`/`Wharf.DESC` (tên duy nhất) |
+| `WayPointPrice.txt` | dòng 1 = ô góc (`1`) + 12 tên trạm (khớp `Station` id 1..12); mỗi dòng sau = nhãn điểm + 12 giá | `WayPointFares { corner, stations, rows: Vec<WayPointFareRow{label, fares: Option<Vec<i32>>}> }` | KHÔNG có khóa riêng (nhãn lặp lại, có dòng trống) → chỉ định vị theo thứ tự dòng: `waypoint_fare_by_order(waypoint_id, station_id)` |
+
+Ghi chú định dạng thật (không ép dạng phẳng sai ngữ nghĩa):
+- Ma trận giá là ma trận vuông theo tên, không phải bảng từ-đến phẳng; `-1` → `None`, không suy diễn đối xứng (tra một chiều đúng như file).
+- `WayPointPrice` định vị theo thứ tự dòng vì `WayPoint.ID` là tuần tự 1..151 và bằng chứng trong dữ liệu: 6 dòng giá trống trong 151 dòng đầu trùng đúng 6 waypoint có `DESC` = `1` (ID 41–45, 48); mọi dòng có giá trùng nhãn với `WayPoint.DESC` trừ ID 3 (`秦始皇陵` ↔ `秦陵西北`). Đây là suy ra từ dữ liệu, chưa đối chiếu bản gốc C++ — M4.2 nên xác nhận khi cài.
+- `Wharf` id 3 khai `COUNT=1` nhưng có 2 ô SECT: giữ cả hai trong `points`, `count` giữ giá trị khai báo, `active_points()` = `count` ô đầu. Dòng có SECT ít hơn `COUNT` hoặc SECT lỗi bị tính lỗi.
+- Giá trong `WayPointPrice` thật đều là `2000`; ô góc (`10`/`10`/`1`) chưa rõ ý nghĩa (chỉ lưu `corner`).
+- `Station` id 3, 7, 9, 12 có `COUNT=0` (không có điểm): vẫn là dòng hợp lệ, `points` rỗng.
+- Parser bỏ dòng trống, bỏ dòng đầu (header), dòng sai định dạng → cộng `TableStats.errors` (không panic); `TravelStats::total_errors()`.
+
+### Số dòng dữ liệu thật (đếm lại bằng lệnh)
+
+Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -d '\r' | grep -c .` rồi trừ 1 dòng header.
+
+| Bảng | Dòng khác rỗng | Dòng dữ liệu |
+|---|---|---|
+| Station | 16 | 15 |
+| StationPrice | 16 | 15 (ma trận 15×15) |
+| WayPoint | 152 | 151 |
+| WayPointPrice | 160 | 159 dòng (145 có giá; 6 trống trong 151 dòng đầu + 8 dòng trống ở cuối) |
+| Wharf | 9 | 8 |
+| WharfPrice | 9 | 8 (ma trận 8×8) |
+
+(`wc -l` ra 16/16/152/564/9/9: WayPointPrice còn 404 dòng chỉ có `\r`, loader bỏ qua.) Boot in `travel tables station 15 price 15 waypoint 151 waypoint-price 159 wharf 8 wharf-price 8 rows, 0 bad rows`.
+
+### Test (`travel_tables.rs`; `boots_the_gameserver_tree` giữ xanh và thêm khẳng định 0 lỗi, 15 trạm)
+
+- `real_tables_have_the_counted_data_rows`: hằng số 15/15/151/159(145 có giá)/8/8 và 0 lỗi — cắt dòng file dữ liệu thì fail.
+- `real_row_counts_match_the_files_line_for_line`: đếm lại dòng thô của file ngay trong test và so với số dòng loader nạp.
+- `real_station_and_wharf_lookups` (Ba Lăng = Station id 10 `巴陵县` tại (53,1582,3237); Station 15 có 4 điểm; Wharf 7 `天王帮` với SECT dùng `，`; Wharf 3 COUNT 1/2 điểm), `real_fares_match_the_price_files` (Station 1→2 = 20, 10→11 = 10, 10→12 = 30, 1→1 và hàng 大理府 = `None`; Wharf 1→3 = 40, 2→6 = 80), `real_waypoints_and_price_rows_line_up`, `station_counts_match_their_sections`.
+- `parser_skips_header_blank_lines_and_counts_bad_rows`, `parser_tolerates_empty_and_headerless_input`: dữ liệu giả với header/dòng trống/dòng lỗi/dấu `，`/COUNT lệch.
+
+### Chưa làm (thuộc M4.2)
+
+- Không có hàm Lua nào (`AddStation`/`Station`/`Wharf`/`WayPoint`… giữ nguyên hiện trạng), không có luồng dịch chuyển, trừ tiền hay lưu trạm đã mở.
+- Chưa rõ nghĩa ô góc của ma trận giá và `FightState` ngoài giá trị lưu thô.
