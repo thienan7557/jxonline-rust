@@ -359,6 +359,9 @@ pub struct QuestEditBtn;
 #[derive(Component)]
 pub struct QuestEditLabel;
 
+#[derive(Component)]
+pub struct QuestEditorText;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Always,
@@ -1543,7 +1546,7 @@ fn spawn_quest_panel(
                 ));
             }
 
-            for i in 0..8usize {
+            for i in 0..QUEST_LINE_SLOTS {
                 panel.spawn((
                     Node {
                         position_type: PositionType::Absolute,
@@ -1561,6 +1564,27 @@ fn spawn_quest_panel(
                     QuestLine(i),
                 ));
             }
+
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(24.0),
+                    top: Val::Px(48.0),
+                    width: Val::Px(382.0),
+                    height: Val::Px(210.0),
+                    overflow: Overflow::clip(),
+                    display: Display::None,
+                    ..default()
+                },
+                Text::new(""),
+                TextLayout {
+                    linebreak: LineBreak::WordBoundary,
+                    ..default()
+                },
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                TextColor(Color::srgb_u8(218, 255, 165)),
+                QuestEditorText,
+            ));
 
             panel
                 .spawn((
@@ -1632,9 +1656,10 @@ pub fn sync_quest_panel(
     ui_state: Res<InGameUiState>,
     chat: Res<crate::chat_ui::ChatState>,
     mut panel_q: Query<&mut Node, With<QuestPanel>>,
-    mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), (Without<QuestPanel>, Without<QuestEditLabel>)>,
-    mut edit_btn_q: Query<&mut Node, (With<QuestEditBtn>, Without<QuestPanel>, Without<QuestLine>)>,
-    mut edit_label_q: Query<&mut Text, (With<QuestEditLabel>, Without<QuestLine>)>,
+    mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), (Without<QuestPanel>, Without<QuestEditLabel>, Without<QuestEditorText>)>,
+    mut edit_btn_q: Query<&mut Node, (With<QuestEditBtn>, Without<QuestPanel>, Without<QuestLine>, Without<QuestEditorText>)>,
+    mut edit_label_q: Query<&mut Text, (With<QuestEditLabel>, Without<QuestLine>, Without<QuestEditorText>)>,
+    mut editor_q: Query<(&mut Text, &mut Node), (With<QuestEditorText>, Without<QuestPanel>, Without<QuestLine>, Without<QuestEditLabel>)>,
 ) {
     if !f.in_game {
         return;
@@ -1660,8 +1685,20 @@ pub fn sync_quest_panel(
             Display::None
         };
     }
-    let edit_label = if chat.editing_notes {
-        "Enter: Lưu · Esc: Hủy"
+    let editing = chat.notes_draft.is_some();
+    for (mut t, mut n) in &mut editor_q {
+        n.display = if editing {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if editing {
+            let draft = chat.notes_draft.as_deref().unwrap_or("");
+            t.0 = format!("{draft}{}|", chat.preedit);
+        }
+    }
+    let edit_label = if editing {
+        "Lưu ghi chép"
     } else {
         "Sửa ghi chép"
     };
@@ -1679,6 +1716,10 @@ pub fn sync_quest_panel(
         stats.task30,
     );
     for (line, mut t, mut node) in &mut lines_q {
+        if editing {
+            node.display = Display::None;
+            continue;
+        }
         match lines.get(line.0) {
             Some(text) => {
                 t.0 = text.clone();
@@ -1828,6 +1869,10 @@ pub fn update_ui_input(
         return;
     }
 
+    if keys.just_pressed(KeyCode::Escape) && chat.notes_draft.is_some() {
+        chat.cancel_notes_draft();
+        return;
+    }
     if dialog.open || chat.input_open {
         ui_state.pointer_over_ui = true;
         for (mut b, _, _, _, _) in &mut btns {
@@ -1835,6 +1880,8 @@ pub fn update_ui_input(
         }
         return;
     }
+    let editing_notes = chat.notes_draft.is_some();
+    if !editing_notes {
 
     if keys.just_pressed(KeyCode::F3) {
         ui_state.status_open = !ui_state.status_open;
@@ -1882,6 +1929,7 @@ pub fn update_ui_input(
     if keys.just_pressed(KeyCode::F9) {
         actions.add_exp = Some(((stats.next_exp + 1) / 2).max(50));
     }
+    }
 
     let phys_cursor = win.iter().next().and_then(|w| w.physical_cursor_position());
     ui_state.pointer_over_ui = phys_cursor.is_some_and(|pt| {
@@ -1910,7 +1958,7 @@ pub fn update_ui_input(
         }
         btn.was_hot = hot;
 
-        if hot && released {
+        if hot && released && (!editing_notes || matches!(btn.action, HudBtnAction::EditQuestNotes | HudBtnAction::CloseQuest | HudBtnAction::ToggleQuest)) {
             audio.play_ui(UiSound::WndOpenClose);
             match btn.action {
                 HudBtnAction::SelectSkillSlot(0) => {
@@ -1950,8 +1998,10 @@ pub fn update_ui_input(
                 HudBtnAction::ToggleQuest => {
                     ui_state.quest_open = !ui_state.quest_open;
                     if ui_state.quest_open {
-                        ui_state.quest_tab = 0;
-                        chat.pending_getnotes = true;
+                        if chat.notes_draft.is_none() {
+                            ui_state.quest_tab = 0;
+                            chat.pending_getnotes = true;
+                        }
                         ui_state.skills_open = false;
                         ui_state.inventory_open = false;
                     }
@@ -1963,10 +2013,13 @@ pub fn update_ui_input(
                     }
                 }
                 HudBtnAction::EditQuestNotes => {
-                    chat.input = chat.notes.replace('\n', " ");
-                    chat.preedit.clear();
-                    chat.input_open = true;
-                    chat.editing_notes = true;
+                    if chat.notes_draft.is_some() {
+                        if let Some(text) = chat.commit_notes_draft() {
+                            chat.pending_notes = Some(text);
+                        }
+                    } else {
+                        chat.start_notes_draft();
+                    }
                 }
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
@@ -2207,15 +2260,21 @@ pub fn sync_status_panel(
     }
 }
 
+pub const QUEST_LINE_SLOTS: usize = 14;
+
 pub fn quest_tab_lines(tab: usize, notes: &str, task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
     if tab == 1 {
         if notes.trim().is_empty() {
             vec!["Chưa có ghi chép cá nhân.".to_string()]
         } else {
-            notes
+            let mut wrapped: Vec<String> = notes
                 .lines()
                 .flat_map(|l| crate::chat_ui::wrap_one_line(l, 375.0, 12.0))
-                .collect()
+                .collect();
+            if wrapped.len() > QUEST_LINE_SLOTS {
+                wrapped = wrapped[wrapped.len() - QUEST_LINE_SLOTS..].to_vec();
+            }
+            wrapped
         }
     } else {
         quest_lines(task33, t28, t29, t30)
@@ -2343,6 +2402,11 @@ mod tests {
         assert_eq!(personal_empty, vec!["Chưa có ghi chép cá nhân.".to_string()]);
         let personal = quest_tab_lines(1, "Đánh Mộc Cọc\nquay lại Võ Sư", 2, 10, 0, 0);
         assert_eq!(personal, vec!["Đánh Mộc Cọc".to_string(), "quay lại Võ Sư".to_string()]);
+        let long_notes: Vec<String> = (0..20).map(|i| format!("dòng {i}")).collect();
+        let shown = quest_tab_lines(1, &long_notes.join("\n"), 0, 0, 0, 0);
+        assert_eq!(shown.len(), QUEST_LINE_SLOTS);
+        assert_eq!(shown[0], "dòng 6");
+        assert_eq!(shown[QUEST_LINE_SLOTS - 1], "dòng 19");
         assert_eq!(quest_tab_lines(9, "", 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
     }
 

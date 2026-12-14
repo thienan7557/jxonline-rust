@@ -27,7 +27,7 @@ pub struct ChatState {
     pub notes: String,
     pub pending_getnotes: bool,
     pub pending_notes: Option<String>,
-    pub editing_notes: bool,
+    pub notes_draft: Option<String>,
 }
 
 impl ChatState {
@@ -67,7 +67,44 @@ impl ChatState {
         self.notes.clear();
         self.pending_getnotes = false;
         self.pending_notes = None;
-        self.editing_notes = false;
+        self.notes_draft = None;
+    }
+
+    pub fn start_notes_draft(&mut self) {
+        self.notes_draft = Some(self.notes.clone());
+    }
+
+    pub fn insert_draft_text(&mut self, text: &str) {
+        if let Some(draft) = &mut self.notes_draft {
+            for ch in text.chars() {
+                if ch != '\n' && ch.is_control() {
+                    continue;
+                }
+                if draft.chars().count() >= 2000 {
+                    break;
+                }
+                draft.push(ch);
+            }
+        }
+    }
+
+    pub fn draft_backspace(&mut self) {
+        if let Some(draft) = &mut self.notes_draft {
+            draft.pop();
+        }
+    }
+
+    pub fn cancel_notes_draft(&mut self) {
+        self.notes_draft = None;
+        self.preedit.clear();
+    }
+
+    pub fn commit_notes_draft(&mut self) -> Option<String> {
+        let draft = self.notes_draft.take()?;
+        let text: String = draft.trim().chars().take(2000).collect();
+        self.notes = text.clone();
+        self.preedit.clear();
+        Some(text)
     }
 }
 
@@ -265,6 +302,7 @@ pub fn update_chat_ui(
     dialog: Res<crate::dialog_ui::DialogState>,
     mut chat: ResMut<ChatState>,
     mut env_opened: Local<bool>,
+    mut edit_env_done: Local<bool>,
 ) {
     if !f.in_game {
         return;
@@ -279,8 +317,31 @@ pub fn update_chat_ui(
             chat.push_message(format!("{}: {shown}", f.role));
         }
     }
+    if !*edit_env_done
+        && !chat.notes.is_empty()
+        && chat.notes_draft.is_none()
+        && std::env::var_os("JX_OPEN_QUEST_EDIT").is_some()
+    {
+        *edit_env_done = true;
+        chat.start_notes_draft();
+    }
 
     for e in ev.read() {
+        if chat.notes_draft.is_some() {
+            if e.state.is_pressed() {
+                match &e.logical_key {
+                    Key::Enter => chat.insert_draft_text("\n"),
+                    Key::Backspace => chat.draft_backspace(),
+                    Key::Escape => {}
+                    _ => {
+                        if let Some(t) = &e.text {
+                            chat.insert_draft_text(t);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if !e.state.is_pressed() {
             continue;
         }
@@ -291,12 +352,7 @@ pub fn update_chat_ui(
                     chat.input.clear();
                     chat.preedit.clear();
                     chat.input_open = false;
-                    if chat.editing_notes {
-                        chat.editing_notes = false;
-                        let text: String = text.chars().take(2000).collect();
-                        chat.notes = text.clone();
-                        chat.pending_notes = Some(text);
-                    } else if !text.is_empty() {
+                    if !text.is_empty() {
                         chat.push_message(format!("{}: {text}", f.role));
                         chat.pending_send = Some(text);
                     }
@@ -307,7 +363,6 @@ pub fn update_chat_ui(
             Key::Escape => {
                 if chat.input_open {
                     chat.input_open = false;
-                    chat.editing_notes = false;
                     chat.input.clear();
                     chat.preedit.clear();
                 }
@@ -327,7 +382,18 @@ pub fn update_chat_ui(
         }
     }
     for e in ime_ev.read() {
-        if chat.input_open {
+        if chat.notes_draft.is_some() {
+            match e {
+                Ime::Commit { value, .. } => {
+                    chat.insert_draft_text(value);
+                    chat.preedit.clear();
+                }
+                Ime::Preedit { value, .. } => {
+                    chat.preedit = value.clone();
+                }
+                _ => {}
+            }
+        } else if chat.input_open {
             match e {
                 Ime::Commit { value, .. } => {
                     chat.insert_text(value);
@@ -377,6 +443,29 @@ pub fn sync_chat_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_draft_multiline_edit_cycle() {
+        let mut state = ChatState::default();
+        state.notes = "dòng một\ndòng hai".to_string();
+        state.start_notes_draft();
+        state.insert_draft_text(" thêm");
+        state.insert_draft_text("\n");
+        state.insert_draft_text("dòng ba");
+        state.draft_backspace();
+        assert_eq!(
+            state.notes_draft.as_deref(),
+            Some("dòng một\ndòng hai thêm\ndòng b")
+        );
+        let saved = state.commit_notes_draft();
+        assert_eq!(saved.as_deref(), Some("dòng một\ndòng hai thêm\ndòng b"));
+        assert_eq!(state.notes, "dòng một\ndòng hai thêm\ndòng b");
+        assert!(state.notes_draft.is_none());
+        state.start_notes_draft();
+        state.cancel_notes_draft();
+        assert!(state.notes_draft.is_none());
+        assert_eq!(state.notes, "dòng một\ndòng hai thêm\ndòng b");
+    }
 
     #[test]
     fn chat_state_input_and_message_cap() {

@@ -1089,7 +1089,7 @@ pub fn ime_should_enable(phase: Phase, creating: bool, in_game: bool) -> bool {
 }
 
 fn sync_ime_enabled(f: Res<Form>, chat: Res<chat_ui::ChatState>, mut win_q: Query<&mut Window>) {
-    let target = ime_should_enable(f.auth.phase, f.auth.creating, f.in_game) || chat.input_open;
+    let target = ime_should_enable(f.auth.phase, f.auth.creating, f.in_game) || chat.input_open || chat.notes_draft.is_some();
     for mut w in &mut win_q {
         if w.ime_enabled != target {
             w.ime_enabled = target;
@@ -2050,7 +2050,7 @@ fn audio_hotkeys(
     mut actions: ResMut<hud_ui::HudActions>,
     mut audio: ResMut<audio::Audio>,
 ) {
-    if !f.in_game || chat.input_open {
+    if !f.in_game || chat.input_open || chat.notes_draft.is_some() {
         return;
     }
     if keys.just_pressed(KeyCode::KeyM) || std::mem::take(&mut actions.toggle_mute) {
@@ -2150,7 +2150,7 @@ fn walk(
     if !f.in_game {
         return;
     }
-    let kb_locked = nav.dialog.open || chat.input_open;
+    let kb_locked = nav.dialog.open || chat.input_open || chat.notes_draft.is_some();
     if ui_state.pointer_over_ui && mouse.just_pressed(MouseButton::Left) {
         f.mouse_armed = false;
     } else if !f.mouse_armed && !mouse.pressed(MouseButton::Left) {

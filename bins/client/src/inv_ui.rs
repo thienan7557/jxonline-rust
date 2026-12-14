@@ -702,7 +702,7 @@ pub fn update_inventory_ui(
     bag_q: Query<(&InvBagSlotBtn, &ComputedNode, &UiGlobalTransform), (Without<InvCloseBtn>, Without<InvEquipSlotBtn>, Without<InvDropBtn>)>,
     status_q: Query<(&ComputedNode, &UiGlobalTransform), (With<InvStatusBtn>, Without<InvCloseBtn>, Without<InvBagSlotBtn>, Without<InvDropBtn>, Without<InvEquipSlotBtn>)>,
 ) {
-    if !f.in_game || !ui_state.inventory_open || dialog.open || chat.input_open {
+    if !f.in_game || !ui_state.inventory_open || dialog.open || chat.input_open || chat.notes_draft.is_some() {
         inv.hovered = None;
         return;
     }

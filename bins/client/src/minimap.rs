@@ -515,7 +515,7 @@ pub fn update_minimap_input(
     >,
     vp_q: Query<(&ComputedNode, &UiGlobalTransform), (With<MinimapViewport>, Without<MinimapToggleBtn>)>,
 ) {
-    if !f.in_game || dialog.open || chat.input_open {
+    if !f.in_game || dialog.open || chat.input_open || chat.notes_draft.is_some() {
         state.hover_coords = None;
         return;
     }

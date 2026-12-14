@@ -376,7 +376,7 @@ pub fn update_shop_ui(
             let _ = net.tx.send(format!("openshop {id}"));
         }
     }
-    if !f.in_game || !shop.open || dialog.open || chat.input_open {
+    if !f.in_game || !shop.open || dialog.open || chat.input_open || chat.notes_draft.is_some() {
         shop.hovered_good = None;
         shop.hovered_bag = None;
         return;

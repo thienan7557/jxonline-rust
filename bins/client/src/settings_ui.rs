@@ -244,7 +244,7 @@ pub fn update_settings_ui(
         }
         return;
     }
-    if chat.input_open {
+    if chat.input_open || chat.notes_draft.is_some() {
         return;
     }
     if keys.just_pressed(KeyCode::F10) {
