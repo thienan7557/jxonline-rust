@@ -942,13 +942,57 @@ fn find_catalog<'a>(
     })
 }
 
+fn load_npc_exp_param(root: &Path, npc_name: &str) -> Result<i32, String> {
+    let data = jx_data::DataRoot::open(root).map_err(|e| format!("open data root: {e}"))?;
+    let txt = data
+        .read_text(r"\settings\NpcS.txt")
+        .map_err(|e| format!("read NpcS.txt: {e}"))?;
+    let tab = jx_data::TabFile::parse(&txt);
+    for row in 2..=tab.height() {
+        if tab.get(row, "Name").unwrap_or("").trim() == npc_name {
+            return Ok(tab.get_int(row, "ExpParam", 0));
+        }
+    }
+    Err(format!("NpcS.txt has no row named {npc_name}"))
+}
+
+fn load_character_vitals(
+    db_path: &Path,
+    name: &str,
+) -> Result<(i32, i32, i32, i32, i32, i32), String> {
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open sqlite db: {e}"))?;
+    conn.query_row(
+        "SELECT life, life_max, mana, mana_max, stamina, stamina_max FROM characters WHERE name=?1",
+        [name],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )
+    .map_err(|e| format!("query character vitals: {e}"))
+}
+
 #[test]
 fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
     let (db, root) = fixture("leveling");
     let catalog = load_catalog_templates(&root)?;
+    let deer_exp_param = load_npc_exp_param(&root, "梅花鹿")?;
     let account = "leveler";
     let char_name = "Hero";
-    let (selected_uid, eq_before_quit, bag_before_quit, stats_before_quit) = {
+    let (
+        selected_uid,
+        eq_before_quit,
+        bag_before_quit,
+        stats_before_quit,
+        db_vitals,
+        (hp_regen, mp_regen, sp_regen),
+    ) = {
         let (mut server, port) = start_server_dev(&root, db.path(), false)?;
         let mut client = Client::connect(port, &mut server)?;
         assert_eq!(client.command(&format!("register {account} pw"))?, ["ok register"]);
@@ -988,6 +1032,7 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         let mut exp_before_first: Option<(i32, i32)> = None;
         let mut exp_checked = false;
         let mut first_item_kill = 0u32;
+        let mut first_kill: Option<(String, i32)> = None;
         let deadline = Instant::now() + Duration::from_secs(90);
 
         while kills < 60 && !(selected.is_some() && bag_uids.len() >= 2) {
@@ -1084,8 +1129,13 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 continue;
             }
             kills += 1;
+            if first_kill.is_none() {
+                first_kill = Some((target.name.clone(), target.level));
+            }
             current_stats = stat_map(&client.command("stats")?).ok_or("stats after kill")?;
             if !exp_checked {
+                let (kill_name, kill_level) =
+                    first_kill.clone().ok_or("first kill monster missing")?;
                 let (lb, eb) = exp_before_first.ok_or("exp baseline")?;
                 let la = stat_int(&current_stats, "level")?;
                 let ea = stat_int(&current_stats, "exp")?;
@@ -1101,6 +1151,27 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                     return Err(format!(
                         "exp delta mismatch: before {eb}, gained {gained}, after {ea}"
                     ));
+                }
+                eprintln!(
+                    "M3.2: first_kill monster={kill_name} level={kill_level} exp={eb}->{ea} gained={gained}"
+                );
+                if kill_name == "梅花鹿" {
+                    if kill_level > 10 {
+                        return Err(format!("unexpected 梅花鹿 level {kill_level}"));
+                    }
+                    // NpcS.txt 梅花鹿 ExpParam (column "ExpParam") = 100; standard.lua GetExp(level<=10) = 5*level+40;
+                    // npc exp = floor(ExpParam * base / 100), so level 1 => 45.
+                    let expected_exp = deer_exp_param * (5 * kill_level + 40) / 100;
+                    if la != lb || ea != eb + expected_exp {
+                        return Err(format!(
+                            "exp absolute mismatch for 梅花鹿 level {kill_level}: before {lb}/{eb}, after {la}/{ea}, expected exp +{expected_exp} (ExpParam={deer_exp_param})"
+                        ));
+                    }
+                    if kill_level == 1 && ea != 45 {
+                        return Err(format!(
+                            "exp after first 梅花鹿 kill {ea} != 45 (before {eb})"
+                        ));
+                    }
                 }
                 exp_checked = true;
             }
@@ -1230,6 +1301,9 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         let mut dmg_pct = 0i32;
         let mut flat_dmg = 0i32;
         let mut def_pct = 0i32;
+        let mut hp_regen = 0i32;
+        let mut mp_regen = 0i32;
+        let mut sp_regen = 0i32;
         for (idx, (attr, val)) in eq_snap.magic.iter().enumerate() {
             let active = if idx % 2 == 0 {
                 true
@@ -1240,6 +1314,9 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 continue;
             }
             match *attr {
+                88 => hp_regen += *val,
+                92 => mp_regen += *val,
+                96 => sp_regen += *val,
                 97 => str_b += *val,
                 98 => dex_b += *val,
                 121..=125 => flat_dmg += *val,
@@ -1264,6 +1341,22 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                         "def mismatch for {}: before {before_def}, after {after_def}, expected {expected_def}, template defense {}, magic {:?}, active {}",
                         selected.name, tpl.defense, eq_snap.magic, eq_snap.active_count
                     ));
+                }
+                if dex_b == 0 && def_pct == 0 {
+                    assert_eq!(
+                        after_def - before_def,
+                        tpl.defense,
+                        "armor delta mismatch for {}: before {before_def}, after {after_def}, template defense {}",
+                        selected.name,
+                        tpl.defense
+                    );
+                    eprintln!(
+                        "M3.2: armor_delta={} template_def={} dex_b={} def_pct={}",
+                        after_def - before_def,
+                        tpl.defense,
+                        dex_b,
+                        def_pct
+                    );
                 }
                 eprintln!(
                     "M3.2: armor={} template_def={} def={}->{}",
@@ -1293,6 +1386,29 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                         "damage mismatch for {}: before {before_min}/{before_max}, after {after_min}/{after_max}, expected {expected_min}/{expected_max}, template {}/{}, magic {:?}, active {}",
                         selected.name, tpl.min_dmg, tpl.max_dmg, eq_snap.magic, eq_snap.active_count
                     ));
+                }
+                if str_b == 0 && dmg_pct == 0 && flat_dmg == 0 {
+                    assert_eq!(
+                        after_min - before_min,
+                        tpl.min_dmg,
+                        "weapon min delta mismatch for {}: before {before_min}, after {after_min}, template min {}",
+                        selected.name,
+                        tpl.min_dmg
+                    );
+                    assert_eq!(
+                        after_max - before_max,
+                        tpl.max_dmg.max(tpl.min_dmg),
+                        "weapon max delta mismatch for {}: before {before_max}, after {after_max}, template max {}",
+                        selected.name,
+                        tpl.max_dmg.max(tpl.min_dmg)
+                    );
+                    eprintln!(
+                        "M3.2: weapon_delta={}/{} template_dmg={}/{}",
+                        after_min - before_min,
+                        after_max - before_max,
+                        tpl.min_dmg,
+                        tpl.max_dmg.max(tpl.min_dmg)
+                    );
                 }
                 eprintln!(
                     "M3.2: weapon={} template_dmg={}/{} dmg={}/{}->{}/{}",
@@ -1342,7 +1458,19 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         assert_eq!(client.command("quit")?, ["bye"]);
         drop(client);
         drop(server);
-        (selected.uid, eq_before_quit, bag_before_quit, stats_before_quit)
+        let db_vitals = load_character_vitals(db.path(), char_name)?;
+        eprintln!(
+            "M3.2: db_vitals name={char_name} life={}/{} mana={}/{} stamina={}/{}",
+            db_vitals.0, db_vitals.1, db_vitals.2, db_vitals.3, db_vitals.4, db_vitals.5
+        );
+        (
+            selected.uid,
+            eq_before_quit,
+            bag_before_quit,
+            stats_before_quit,
+            db_vitals,
+            (hp_regen, mp_regen, sp_regen),
+        )
     };
     let (mut server, port) = start_server_dev(&root, db.path(), false)?;
     let mut client = Client::connect(port, &mut server)?;
@@ -1351,6 +1479,7 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
     if selected.len() != 1 || !selected[0].starts_with(&format!("ok {char_name} 53 ")) {
         return Err(format!("selectchar after relog: {selected:?}"));
     }
+    let relog_observe_start = Instant::now();
     let inv_after = client.command("inv")?;
     let eq_after: Vec<String> = inv_after
         .iter()
@@ -1379,6 +1508,7 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         return Err(format!("uid {selected_uid} missing after relog: {inv_after:?}"));
     }
     let stats_after = stat_map(&client.command("stats")?).ok_or("stats after relog")?;
+    let relog_observe_elapsed = relog_observe_start.elapsed();
     for key in [
         "series", "level", "exp", "next", "str", "dex", "vit", "eng", "attr", "spoint",
         "ws", "rs", "dmg", "dmgmax", "ar", "def", "rphy", "rcold", "rlight", "rfire",
@@ -1391,6 +1521,39 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 stats_after.get(key)
             ));
         }
+    }
+    {
+        let (db_life, db_life_max, db_mana, db_mana_max, db_stamina, db_stamina_max) =
+            db_vitals;
+        let after_hp = stat_int(&stats_after, "hp")?;
+        let after_mp = stat_int(&stats_after, "mp")?;
+        let after_sp = stat_int(&stats_after, "sp")?;
+        // listen.rs ticks every 55ms (18 FPS): tick_update every 10 frames (+2 stamina standing),
+        // tick_regen every 20 frames (+1+regen hp/mp, +sp_regen sp). +2 frames/tick slack.
+        let frames = i64::try_from(relog_observe_elapsed.as_millis() / 55).unwrap_or(i64::MAX) + 2;
+        let max_regens = frames / 20 + 2;
+        let max_updates = frames / 10 + 2;
+        let hp_allow = max_regens * i64::from(1 + hp_regen.max(0));
+        let mp_allow = max_regens * i64::from(1 + mp_regen.max(0));
+        let sp_allow = max_updates * 2 + max_regens * i64::from(sp_regen.max(0));
+        eprintln!(
+            "M3.2: relog_vitals db_hp={db_life}/{db_life_max} after_hp={after_hp} allow={hp_allow} db_mp={db_mana}/{db_mana_max} after_mp={after_mp} allow={mp_allow} db_sp={db_stamina}/{db_stamina_max} after_sp={after_sp} allow={sp_allow} elapsed_ms={}",
+            relog_observe_elapsed.as_millis()
+        );
+        let check = |label: &str, after: i32, saved: i32, saved_max: i32, allow: i64| -> Result<(), String> {
+            let lo = i64::from(saved);
+            let hi = (lo + allow).min(i64::from(saved_max));
+            let after = i64::from(after);
+            if after < lo || after > hi {
+                return Err(format!(
+                    "relog {label} out of recovery bound: saved {saved}/{saved_max}, after {after}, allowed [{lo}, {hi}]"
+                ));
+            }
+            Ok(())
+        };
+        check("hp", after_hp, db_life, db_life_max, hp_allow)?;
+        check("mp", after_mp, db_mana, db_mana_max, mp_allow)?;
+        check("sp", after_sp, db_stamina, db_stamina_max, sp_allow)?;
     }
     assert_eq!(client.command("quit")?, ["bye"]);
     Ok(())
