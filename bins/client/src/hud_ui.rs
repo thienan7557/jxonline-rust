@@ -11,7 +11,6 @@ use crate::Form;
 use crate::Player;
 
 pub const GAME_FPS: f32 = 18.0;
-const SKILL_ROWS: usize = 8;
 
 pub const BG_PANEL: Color = Color::srgba(0.075, 0.068, 0.060, 0.94);
 pub const BG_CARD: Color = Color::srgba(0.125, 0.110, 0.092, 0.96);
@@ -434,19 +433,10 @@ pub struct SkillRow(pub usize);
 pub struct SkillRowIcon(pub usize);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SkillRowField {
-    Title,
-    Sub,
-    BtnLabel,
-}
-
-#[derive(Component)]
-pub struct SkillRowText(pub usize, pub SkillRowField);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SkillPanelField {
     Points,
-    FooterTip,
+    DetailTitle,
+    DetailSub,
 }
 
 #[derive(Component)]
@@ -950,7 +940,7 @@ pub fn spawn_in_game_ui(
     spawn_status_panel(commands, &font, role_name, open_panels);
 
     // 6. Skills Window (F5)
-    spawn_skills_panel(commands, &font, open_panels);
+    spawn_skills_panel(commands, &font, open_panels, files, images);
 }
 
 fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &str, open: bool) {
@@ -1167,187 +1157,170 @@ fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &
         });
 }
 
-fn spawn_skills_panel(commands: &mut Commands, font: &Handle<Font>, open: bool) {
+fn spawn_skills_panel(
+    commands: &mut Commands,
+    font: &Handle<Font>,
+    open: bool,
+    files: &Files,
+    images: &mut Assets<Image>,
+) {
     commands
         .spawn((
             crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(10.0),
-                top: Val::Px(82.0),
-                width: Val::Px(396.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(11.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(12.0)),
+                left: Val::Px(338.0),
+                top: Val::Px(108.0),
+                width: Val::Px(205.0),
+                height: Val::Px(376.0),
                 display: if open { Display::Flex } else { Display::None },
                 ..default()
             },
-            BackgroundColor(BG_PANEL),
-            BorderColor::all(BORDER_GOLD),
+            BackgroundColor(Color::NONE),
             GlobalZIndex(20),
             UiBlocker,
             SkillsPanel,
         ))
         .with_children(|panel| {
-            // Header
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        border_radius: BorderRadius::all(Val::Px(7.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_HEADER),
-                ))
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("Võ công kỹ năng"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(16.0), ..default() },
-                        TextColor(TEXT_GOLD),
-                    ));
-                    hdr.spawn((
-                        Text::new("Điểm KN: 0"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(TEXT_MUTED),
-                        SkillPanelText(SkillPanelField::Points),
-                    ));
-                    spawn_close_btn(hdr, font, PanelKind::Skills, HudBtnAction::CloseSkills);
-                });
+            spawn_ui_sprite(panel, files, images, "\\Spr\\Ui3\\技能\\技能.spr", 0.0, 0.0, 205.0, 376.0);
+            spawn_ui_sprite(panel, files, images, "\\spr\\Ui3\\技能\\技能－战斗技能按钮.spr", 7.0, 42.0, 95.0, 14.0);
+            spawn_ui_sprite(panel, files, images, "\\spr\\Ui3\\技能\\技能－生活技能按钮.spr", 103.0, 42.0, 95.0, 14.0);
 
-            // Skill cards list
             panel
                 .spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.0),
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(7.0),
+                    top: Val::Px(57.0),
+                    width: Val::Px(191.0),
+                    height: Val::Px(257.0),
+                    overflow: Overflow::clip(),
                     ..default()
                 })
-                .with_children(|list| {
-                    for i in 0..SKILL_ROWS {
-                        list.spawn((
+                .with_children(|grid| {
+                    for i in 0..25usize {
+                        let col = (i % 5) as f32 * 39.0;
+                        let top = 3.0 + (i / 5) as f32 * 51.0;
+                        grid.spawn((
                             Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Px(54.0),
-                                flex_direction: FlexDirection::Row,
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(col),
+                                top: Val::Px(top),
+                                width: Val::Px(36.0),
+                                height: Val::Px(36.0),
+                                justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
-                                column_gap: Val::Px(10.0),
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(8.0)),
-                                display: Display::None,
+                                border: UiRect::all(Val::Px(1.5)),
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                overflow: Overflow::clip(),
                                 ..default()
                             },
                             BackgroundColor(BG_CARD),
                             BorderColor::all(BORDER_DIM),
                             SkillRow(i),
+                            HudBtn::new(PanelKind::Skills, HudBtnAction::SkillRowAction(i)),
                         ))
-                        .with_children(|row| {
-                            row.spawn((
+                        .with_children(|cell| {
+                            cell.spawn((
+                                ImageNode::default(),
                                 Node {
-                                    width: Val::Px(42.0),
-                                    height: Val::Px(42.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(Val::Px(1.0)),
-                                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                                    overflow: Overflow::clip(),
+                                    width: Val::Px(28.0),
+                                    height: Val::Px(28.0),
                                     ..default()
                                 },
-                                BackgroundColor(BG_TRACK),
-                                BorderColor::all(BORDER_DIM),
-                            ))
-                            .with_children(|ic| {
-                                ic.spawn((
-                                    ImageNode::default(),
-                                    Node {
-                                        width: Val::Px(38.0),
-                                        height: Val::Px(38.0),
-                                        ..default()
-                                    },
-                                    SkillRowIcon(i),
-                                ));
-                            });
-
-                            row.spawn(Node {
-                                flex_grow: 1.0,
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(2.0),
-                                ..default()
-                            })
-                            .with_children(|info| {
-                                info.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(14.0), ..default() },
-                                    TextColor(TEXT_MAIN),
-                                    SkillRowText(i, SkillRowField::Title),
-                                ));
-                                info.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                                    TextColor(TEXT_MUTED),
-                                    SkillRowText(i, SkillRowField::Sub),
-                                ));
-                            });
-
-                            row.spawn((
-                                Node {
-                                    width: Val::Px(92.0),
-                                    height: Val::Px(34.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(Val::Px(1.5)),
-                                    border_radius: BorderRadius::all(Val::Px(7.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(BG_BTN),
-                                BorderColor::all(BORDER_DIM),
-                                HudBtn::new(PanelKind::Skills, HudBtnAction::SkillRowAction(i)),
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                                    TextColor(TEXT_MAIN),
-                                    SkillRowText(i, SkillRowField::BtnLabel),
-                                ));
-                            });
+                                SkillRowIcon(i),
+                            ));
                         });
                     }
                 });
 
-            // Footer tip
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(7.0),
+                    top: Val::Px(316.0),
+                    width: Val::Px(100.0),
+                    height: Val::Px(14.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new(""),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                TextColor(TEXT_GOLD),
+                SkillPanelText(SkillPanelField::DetailTitle),
+            ));
+            panel
+                .spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(110.0),
+                    top: Val::Px(316.0),
+                    width: Val::Px(88.0),
+                    height: Val::Px(14.0),
+                    justify_content: JustifyContent::FlexEnd,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|p| {
+                    p.spawn((
+                        Text::new("Điểm KN: 0"),
+                        txt_nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(TEXT_MUTED),
+                        SkillPanelText(SkillPanelField::Points),
+                    ));
+                });
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(7.0),
+                    top: Val::Px(330.0),
+                    width: Val::Px(191.0),
+                    height: Val::Px(12.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new(""),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(10.0), ..default() },
+                TextColor(TEXT_MUTED),
+                SkillPanelText(SkillPanelField::DetailSub),
+            ));
+
             panel
                 .spawn((
                     Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(9.0), Val::Px(7.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(7.0)),
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(53.0),
+                        top: Val::Px(342.0),
+                        width: Val::Px(97.0),
+                        height: Val::Px(29.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         ..default()
                     },
-                    BackgroundColor(BG_CARD),
+                    BackgroundColor(BG_BTN),
                     BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Skills, HudBtnAction::CloseSkills),
                 ))
-                .with_children(|ft| {
-                    ft.spawn((
-                        Text::new("Đạt Lv.10 tìm NPC「唐门侍卫」ở Ba Lăng Huyện để nhập phái học võ công."),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(TEXT_JADE),
-                        SkillPanelText(SkillPanelField::FooterTip),
-                    ));
+                .with_children(|b| {
+                    if let Some(spr) = files.spr("\\spr\\Ui3\\技能\\技能－关闭.spr") {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(94.0),
+                                    height: Val::Px(26.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
+                    }
                 });
         });
 }
+
 
 /// Sync button enabled/active/highlight flags from latest stats & player state.
 pub fn sync_button_states(
@@ -1780,6 +1753,37 @@ pub fn sync_status_panel(
     }
 }
 
+fn skill_detail(stats: &PlayerStats, catalog: &SkillCatalog) -> (String, String) {
+    match stats
+        .skills
+        .iter()
+        .find(|s| s.id == stats.active_skill)
+        .or_else(|| stats.skills.first())
+    {
+        None => (String::new(), String::new()),
+        Some(entry) => {
+            let name = catalog
+                .0
+                .get(&entry.id)
+                .map(|m| m.name.as_str())
+                .unwrap_or("Võ công");
+            let sub = if matches!(entry.id, 1 | 2 | 53) {
+                "Chiêu cơ bản · Không thể cộng điểm".to_string()
+            } else if entry.id == 210 {
+                "Khinh công · Tốn nội 1 · Chuột phải / Space để nhảy".to_string()
+            } else if entry.id == 45 {
+                format!("Tuyệt học Đường Môn · Tốn nội 4 · Cần Lv.{}", entry.req_level)
+            } else {
+                format!("Võ công môn phái · Cần Lv.{}", entry.req_level)
+            };
+            (
+                format!("{name} Lv.{}/{}", entry.level, entry.max_level),
+                sub,
+            )
+        }
+    }
+}
+
 pub fn sync_skills_panel(
     f: Res<Form>,
     stats: Res<PlayerStats>,
@@ -1790,8 +1794,7 @@ pub fn sync_skills_panel(
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
     mut rows: Query<(&SkillRow, &mut Node)>,
     mut row_icons: Query<(&SkillRowIcon, &mut ImageNode), Without<SkillRow>>,
-    mut row_texts: Query<(&SkillRowText, &mut Text, &mut TextColor), Without<SkillRow>>,
-    mut panel_texts: Query<(&SkillPanelText, &mut Text), (Without<SkillRow>, Without<SkillRowText>)>,
+    mut panel_texts: Query<(&SkillPanelText, &mut Text), Without<SkillRow>>,
 ) {
     if !f.in_game || !ui_state.skills_open {
         return;
@@ -1820,71 +1823,12 @@ pub fn sync_skills_panel(
         };
     }
 
-    for (rt, mut t, mut color) in &mut row_texts {
-        let Some(entry) = stats.skills.get(rt.0) else { continue };
-        let name = catalog
-            .0
-            .get(&entry.id)
-            .map(|m| m.name.as_str())
-            .unwrap_or("Võ công");
-        let is_basic = matches!(entry.id, 1 | 2 | 53);
-        let is_selected = if is_basic {
-            entry.id == 53 && stats.active_skill == 53
-        } else {
-            entry.level >= 1 && stats.active_skill == entry.id
-        };
-        let can_up = !is_basic
-            && stats.skill_pts > 0
-            && entry.level < entry.max_level
-            && stats.level >= entry.req_level + entry.level;
-
-        match rt.1 {
-            SkillRowField::Title => {
-                t.0 = format!("{name}  Lv.{}/{}", entry.level, entry.max_level);
-                color.0 = if is_selected { TEXT_GOLD } else { TEXT_MAIN };
-            }
-            SkillRowField::Sub => {
-                t.0 = if is_basic {
-                    "Chiêu cơ bản · Không thể cộng điểm".to_string()
-                } else if entry.id == 210 {
-                    "Khinh công · Tốn nội 1 · Chuột phải / Space để nhảy".to_string()
-                } else if entry.id == 45 {
-                    format!("Tuyệt học Đường Môn · Tốn nội 4 · Cần Lv.{}", entry.req_level)
-                } else {
-                    format!("Võ công môn phái · Cần Lv.{}", entry.req_level)
-                };
-                color.0 = TEXT_MUTED;
-            }
-            SkillRowField::BtnLabel => {
-                t.0 = if is_basic {
-                    if is_selected { "Đang dùng".into() } else { "Dùng".into() }
-                } else if entry.id == 210 {
-                    "Nhảy [Space]".into()
-                } else if can_up {
-                    "+ Nâng cấp".into()
-                } else if entry.level >= 1 {
-                    if is_selected { "Đang dùng".into() } else { "Dùng".into() }
-                } else if stats.level < entry.req_level {
-                    format!("Cần Lv.{}", entry.req_level)
-                } else {
-                    "Thiếu điểm".into()
-                };
-                color.0 = if can_up || is_selected || entry.id == 210 { TEXT_GOLD } else { TEXT_MAIN };
-            }
-        }
-    }
-
-    let has_faction = stats.skills.iter().any(|s| !matches!(s.id, 1 | 2 | 53 | 210));
+    let (detail_title, detail_sub) = skill_detail(&stats, &catalog);
     for (pt, mut t) in &mut panel_texts {
         match pt.0 {
             SkillPanelField::Points => t.0 = format!("Điểm KN: {}", stats.skill_pts),
-            SkillPanelField::FooterTip => {
-                t.0 = if !has_faction {
-                    "Đạt Lv.10 tìm NPC「唐门侍卫」ở Ba Lăng Huyện để nhập phái học võ công.".into()
-                } else {
-                    "Nhấn 1 / 2 để đổi chiêu, bấm「+ Nâng cấp」để tăng cấp võ công.".into()
-                };
-            }
+            SkillPanelField::DetailTitle => t.0 = detail_title.clone(),
+            SkillPanelField::DetailSub => t.0 = detail_sub.clone(),
         }
     }
 }
@@ -1893,6 +1837,30 @@ pub fn sync_skills_panel(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn skill_detail_cases() {
+        let catalog = SkillCatalog::default();
+        let empty = PlayerStats::default();
+        assert_eq!(skill_detail(&empty, &catalog), (String::new(), String::new()));
+
+        let mut basic = PlayerStats::default();
+        basic.skills = vec![SkillEntry { id: 53, level: 1, max_level: 20, req_level: 0 }];
+        let (title, sub) = skill_detail(&basic, &catalog);
+        assert_eq!(title, "Võ công Lv.1/20");
+        assert_eq!(sub, "Chiêu cơ bản · Không thể cộng điểm");
+
+        let mut jump = PlayerStats::default();
+        jump.skills = vec![SkillEntry { id: 210, level: 1, max_level: 10, req_level: 0 }];
+        let (_, sub) = skill_detail(&jump, &catalog);
+        assert!(sub.starts_with("Khinh công"), "{sub}");
+
+        let mut faction = PlayerStats::default();
+        faction.skills = vec![SkillEntry { id: 45, level: 0, max_level: 20, req_level: 10 }];
+        let (title, sub) = skill_detail(&faction, &catalog);
+        assert!(title.contains("Lv.0/20"), "{title}");
+        assert!(sub.contains("Cần Lv.10"), "{sub}");
+    }
 
     #[test]
     fn scene_step_matches_original_walk_and_run_speeds() {
