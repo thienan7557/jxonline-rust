@@ -24,6 +24,10 @@ pub struct ChatState {
     pub preedit: String,
     pub input_open: bool,
     pub pending_send: Option<String>,
+    pub notes: String,
+    pub pending_getnotes: bool,
+    pub pending_notes: Option<String>,
+    pub editing_notes: bool,
 }
 
 impl ChatState {
@@ -60,6 +64,10 @@ impl ChatState {
         self.preedit.clear();
         self.input_open = false;
         self.pending_send = None;
+        self.notes.clear();
+        self.pending_getnotes = false;
+        self.pending_notes = None;
+        self.editing_notes = false;
     }
 }
 
@@ -84,7 +92,7 @@ pub fn text_display_width(text: &str, font_size: f32) -> f32 {
     text.chars().map(|c| char_display_width(c, font_size)).sum()
 }
 
-fn wrap_one_line(msg: &str, budget: f32, font_size: f32) -> Vec<String> {
+pub fn wrap_one_line(msg: &str, budget: f32, font_size: f32) -> Vec<String> {
     if msg.is_empty() {
         return vec![String::new()];
     }
@@ -283,7 +291,12 @@ pub fn update_chat_ui(
                     chat.input.clear();
                     chat.preedit.clear();
                     chat.input_open = false;
-                    if !text.is_empty() {
+                    if chat.editing_notes {
+                        chat.editing_notes = false;
+                        let text: String = text.chars().take(2000).collect();
+                        chat.notes = text.clone();
+                        chat.pending_notes = Some(text);
+                    } else if !text.is_empty() {
                         chat.push_message(format!("{}: {text}", f.role));
                         chat.pending_send = Some(text);
                     }
@@ -294,6 +307,7 @@ pub fn update_chat_ui(
             Key::Escape => {
                 if chat.input_open {
                     chat.input_open = false;
+                    chat.editing_notes = false;
                     chat.input.clear();
                     chat.preedit.clear();
                 }

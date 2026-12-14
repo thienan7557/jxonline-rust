@@ -353,6 +353,12 @@ pub struct QuestPanel;
 #[derive(Component)]
 pub struct QuestLine(pub usize);
 
+#[derive(Component)]
+pub struct QuestEditBtn;
+
+#[derive(Component)]
+pub struct QuestEditLabel;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Always,
@@ -376,6 +382,7 @@ pub enum HudBtnAction {
     SkillsPrevPage,
     SkillsNextPage,
     QuestTab(usize),
+    EditQuestNotes,
     AddStat(&'static str),
     SkillRowAction(usize),
 }
@@ -1559,6 +1566,35 @@ fn spawn_quest_panel(
                 .spawn((
                     Node {
                         position_type: PositionType::Absolute,
+                        left: Val::Px(19.0),
+                        top: Val::Px(277.0),
+                        width: Val::Px(191.0),
+                        height: Val::Px(19.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Quest, HudBtnAction::EditQuestNotes),
+                    QuestEditBtn,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("Sửa ghi chép"),
+                        txt_nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(TEXT_GOLD),
+                        QuestEditLabel,
+                    ));
+                });
+
+            panel
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
                         left: Val::Px(209.0),
                         top: Val::Px(277.0),
                         width: Val::Px(205.0),
@@ -1594,8 +1630,11 @@ pub fn sync_quest_panel(
     f: Res<Form>,
     stats: Res<PlayerStats>,
     ui_state: Res<InGameUiState>,
+    chat: Res<crate::chat_ui::ChatState>,
     mut panel_q: Query<&mut Node, With<QuestPanel>>,
-    mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), Without<QuestPanel>>,
+    mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), (Without<QuestPanel>, Without<QuestEditLabel>)>,
+    mut edit_btn_q: Query<&mut Node, (With<QuestEditBtn>, Without<QuestPanel>, Without<QuestLine>)>,
+    mut edit_label_q: Query<&mut Text, (With<QuestEditLabel>, Without<QuestLine>)>,
 ) {
     if !f.in_game {
         return;
@@ -1613,8 +1652,27 @@ pub fn sync_quest_panel(
     if !ui_state.quest_open {
         return;
     }
+    let tab = ui_state.quest_tab.min(1);
+    for mut n in &mut edit_btn_q {
+        n.display = if tab == 1 {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    let edit_label = if chat.editing_notes {
+        "Enter: Lưu · Esc: Hủy"
+    } else {
+        "Sửa ghi chép"
+    };
+    for mut t in &mut edit_label_q {
+        if t.0 != edit_label {
+            t.0 = edit_label.to_string();
+        }
+    }
     let lines = quest_tab_lines(
-        ui_state.quest_tab.min(1),
+        tab,
+        &chat.notes,
         stats.task33,
         stats.task28,
         stats.task29,
@@ -1755,7 +1813,7 @@ pub fn update_ui_input(
     f: Res<Form>,
     mut stats: ResMut<PlayerStats>,
     dialog: Res<DialogState>,
-    chat: Res<crate::chat_ui::ChatState>,
+    mut chat: ResMut<crate::chat_ui::ChatState>,
     mut ui_state: ResMut<InGameUiState>,
     mut actions: ResMut<HudActions>,
     audio: Res<Audio>,
@@ -1803,6 +1861,7 @@ pub fn update_ui_input(
         ui_state.quest_open = !ui_state.quest_open;
         if ui_state.quest_open {
             ui_state.quest_tab = 0;
+            chat.pending_getnotes = true;
             ui_state.skills_open = false;
             ui_state.inventory_open = false;
         }
@@ -1892,12 +1951,22 @@ pub fn update_ui_input(
                     ui_state.quest_open = !ui_state.quest_open;
                     if ui_state.quest_open {
                         ui_state.quest_tab = 0;
+                        chat.pending_getnotes = true;
                         ui_state.skills_open = false;
                         ui_state.inventory_open = false;
                     }
                 }
                 HudBtnAction::QuestTab(tab) => {
                     ui_state.quest_tab = tab.min(1);
+                    if ui_state.quest_tab == 1 {
+                        chat.pending_getnotes = true;
+                    }
+                }
+                HudBtnAction::EditQuestNotes => {
+                    chat.input = chat.notes.replace('\n', " ");
+                    chat.preedit.clear();
+                    chat.input_open = true;
+                    chat.editing_notes = true;
                 }
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
@@ -2138,9 +2207,16 @@ pub fn sync_status_panel(
     }
 }
 
-pub fn quest_tab_lines(tab: usize, task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
+pub fn quest_tab_lines(tab: usize, notes: &str, task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
     if tab == 1 {
-        vec!["Chưa có ghi chép cá nhân.".to_string()]
+        if notes.trim().is_empty() {
+            vec!["Chưa có ghi chép cá nhân.".to_string()]
+        } else {
+            notes
+                .lines()
+                .flat_map(|l| crate::chat_ui::wrap_one_line(l, 375.0, 12.0))
+                .collect()
+        }
     } else {
         quest_lines(task33, t28, t29, t30)
     }
@@ -2260,12 +2336,14 @@ mod tests {
 
     #[test]
     fn quest_tab_lines_switches_views() {
-        let system = quest_tab_lines(0, 2, 10, 0, 0);
+        let system = quest_tab_lines(0, "", 2, 10, 0, 0);
         assert!(system[0].contains("Giai đoạn 1"), "{}", system[0]);
         assert_eq!(system[1], "Mộc Cọc: 10/50");
-        let personal = quest_tab_lines(1, 2, 10, 0, 0);
-        assert_eq!(personal, vec!["Chưa có ghi chép cá nhân.".to_string()]);
-        assert_eq!(quest_tab_lines(9, 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
+        let personal_empty = quest_tab_lines(1, "", 2, 10, 0, 0);
+        assert_eq!(personal_empty, vec!["Chưa có ghi chép cá nhân.".to_string()]);
+        let personal = quest_tab_lines(1, "Đánh Mộc Cọc\nquay lại Võ Sư", 2, 10, 0, 0);
+        assert_eq!(personal, vec!["Đánh Mộc Cọc".to_string(), "quay lại Võ Sư".to_string()]);
+        assert_eq!(quest_tab_lines(9, "", 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
     }
 
     #[test]

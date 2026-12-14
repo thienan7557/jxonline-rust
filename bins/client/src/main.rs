@@ -1352,6 +1352,8 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                         || l == "dlg_end"
                         || l == "dlg_close"
                         || l.starts_with("shop ")
+                        || l == "notes"
+                        || l.starts_with("notes ")
                         || l.starts_with("chat ")
                         || l.starts_with("goods ")
                         || l == "shop_end"
@@ -1372,6 +1374,27 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
     }
 }
 
+
+pub fn unescape_notes_reply(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 
 fn network(
     mut commands: Commands,
@@ -1459,6 +1482,10 @@ fn network(
             if let Some(line) = chat_ui::parse_chat_line(&msg) {
                 chat.push_message(line);
             }
+            continue;
+        }
+        if msg == "notes" || msg.starts_with("notes ") {
+            chat.notes = unescape_notes_reply(msg.strip_prefix("notes ").unwrap_or(""));
             continue;
         }
         if parts.first() == Some(&"drop") && parts.len() >= 9 {
@@ -1639,6 +1666,8 @@ fn network(
                     | ["ok", "buy"]
                     | ["ok", "sell"]
                     | ["ok", "chat"]
+                    | ["ok", "setnotes"]
+                    | ["ok", "getnotes"]
                     | ["ok", "openshop"]
             )
         {
@@ -1716,6 +1745,7 @@ fn enter_game(
     mut audio: ResMut<audio::Audio>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
     mut stats: ResMut<hud_ui::PlayerStats>,
+    mut chat: ResMut<chat_ui::ChatState>,
     minimap_state: ResMut<minimap::MinimapState>,
 ) {
     if !f.in_game || f.started {
@@ -1773,6 +1803,10 @@ fn enter_game(
     }
     if std::env::var_os("JX_OPEN_QUEST").is_some() {
         ui_state.quest_open = true;
+    }
+    if std::env::var_os("JX_OPEN_QUEST_TAB1").is_some() {
+        ui_state.quest_tab = 1;
+        chat.pending_getnotes = true;
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
     shop_ui::spawn_shop_panel(&mut commands, font.0.clone(), &files, &mut images);
@@ -1972,6 +2006,14 @@ fn send_actions(
     }
     if let Some(text) = chat.pending_send.take() {
         let _ = net.tx.send(format!("chat {text}"));
+    }
+    if chat.pending_getnotes {
+        chat.pending_getnotes = false;
+        let _ = net.tx.send("getnotes".to_string());
+    }
+    if let Some(notes) = chat.pending_notes.take() {
+        let escaped = notes.replace('\\', "\\\\").replace('\n', "\\n");
+        let _ = net.tx.send(format!("setnotes {escaped}"));
     }
 }
 

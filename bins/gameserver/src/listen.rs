@@ -711,6 +711,27 @@ fn clean_line(s: &str) -> String {
     s.replace('\r', "").replace('\n', " ")
 }
 
+fn unescape_notes_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn escape_dlg_text(s: &str) -> String {
     s.replace('\r', "").replace('\n', "\\n")
 }
@@ -2285,6 +2306,47 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             role.active_sale = Some(sale_id);
             format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id))
         }
+        "getnotes" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let cid = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
+                    return "fail enter first\n".to_string();
+                };
+                role.character_id
+            };
+            match world.store.get_personal_notes(cid) {
+                Ok(text) => format!(
+                    "notes {}\nok getnotes\n",
+                    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "")
+                ),
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
+        "setnotes" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let raw = line.splitn(2, ' ').nth(1).unwrap_or("");
+            let text: String = unescape_notes_text(raw)
+                .replace('\r', "")
+                .chars()
+                .take(2000)
+                .collect();
+            let cid = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
+                    return "fail enter first\n".to_string();
+                };
+                role.character_id
+            };
+            match world.store.set_personal_notes(cid, &text) {
+                Ok(()) => "ok setnotes\n".to_string(),
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
         "chat" => {
             let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
@@ -3027,5 +3089,51 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, id_b);
         assert_eq!(command(&format!("delchar {id_a}"), &mut sa2, &world), "fail no_character\n");
+    }
+
+    #[test]
+    fn personal_notes_persist_per_character_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut sa = Session::default();
+        assert_eq!(command("register notesa notepw", &mut sa, &world), "ok register\n");
+        assert_eq!(command("login notesa notepw", &mut sa, &world), "ok\n");
+        assert!(command("createchar NotesA", &mut sa, &world).contains("ok createchar"));
+        assert!(command("createchar NotesB", &mut sa, &world).contains("ok createchar"));
+        assert_eq!(
+            command("selectchar NotesA", &mut sa, &world),
+            "ok NotesA 53 50432 100864\n"
+        );
+        assert_eq!(command("getnotes", &mut sa, &world), "notes \nok getnotes\n");
+        assert_eq!(command("setnotes dòng một\\ndòng hai", &mut sa, &world), "ok setnotes\n");
+        assert_eq!(
+            command("getnotes", &mut sa, &world),
+            "notes dòng một\\ndòng hai\nok getnotes\n"
+        );
+        assert_eq!(command("quit", &mut sa, &world), "bye\n");
+
+        let mut sb = Session::default();
+        assert_eq!(command("login notesa notepw", &mut sb, &world), "ok\n");
+        assert_eq!(
+            command("selectchar NotesB", &mut sb, &world),
+            "ok NotesB 53 50432 100864\n"
+        );
+        assert_eq!(command("getnotes", &mut sb, &world), "notes \nok getnotes\n");
+        assert_eq!(command("quit", &mut sb, &world), "bye\n");
+
+        let mut sc = Session::default();
+        assert_eq!(command("login notesa notepw", &mut sc, &world), "ok\n");
+        assert_eq!(
+            command("selectchar NotesA", &mut sc, &world),
+            "ok NotesA 53 50432 100864\n"
+        );
+        assert_eq!(
+            command("getnotes", &mut sc, &world),
+            "notes dòng một\\ndòng hai\nok getnotes\n"
+        );
+        assert_eq!(command("setnotes a\\\\nb", &mut sc, &world), "ok setnotes\n");
+        assert_eq!(
+            command("getnotes", &mut sc, &world),
+            "notes a\\\\nb\nok getnotes\n"
+        );
     }
 }

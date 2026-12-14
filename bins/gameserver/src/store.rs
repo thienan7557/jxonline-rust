@@ -23,6 +23,8 @@ pub trait Store: Send + Sync {
     ) -> Result<i64, StoreError>;
     fn load_character(&self, character_id: i64) -> Result<Option<PersistedCharacter>, StoreError>;
     fn delete_character(&self, account_id: i64, character_id: i64) -> Result<bool, StoreError>;
+    fn get_personal_notes(&self, character_id: i64) -> Result<String, StoreError>;
+    fn set_personal_notes(&self, character_id: i64, text: &str) -> Result<(), StoreError>;
     // From v2, save_core stores the whole row.
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError>;
 }
@@ -324,6 +326,13 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
     Ok(character)
 }
 
+const SCHEMA_V4_NOTES: &str = "
+CREATE TABLE IF NOT EXISTS personal_notes (
+    character_id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL DEFAULT ''
+);
+";
+
 fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -369,12 +378,23 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                     .map_err(db_err)?;
                 }
             }
-            tx.execute_batch("PRAGMA user_version = 3;")
+            tx.execute_batch(SCHEMA_V4_NOTES)
+                .map_err(db_err)?;
+            tx.execute_batch("PRAGMA user_version = 4;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        3 => Ok(()),
+        3 => {
+            let tx = conn.transaction().map_err(db_err)?;
+            tx.execute_batch(SCHEMA_V4_NOTES)
+                .map_err(db_err)?;
+            tx.execute_batch("PRAGMA user_version = 4;")
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            Ok(())
+        }
+        4 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -580,7 +600,38 @@ FROM characters WHERE id = ?1";
                 params![character_id, account_id],
             )
             .map_err(db_err)?;
+        if n > 0 {
+            conn.execute(
+                "DELETE FROM personal_notes WHERE character_id = ?1",
+                params![character_id],
+            )
+            .map_err(db_err)?;
+        }
         Ok(n > 0)
+    }
+
+    fn get_personal_notes(&self, character_id: i64) -> Result<String, StoreError> {
+        let conn = self.lock()?;
+        let text = conn
+            .query_row(
+                "SELECT text FROM personal_notes WHERE character_id = ?1",
+                params![character_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(text.unwrap_or_default())
+    }
+
+    fn set_personal_notes(&self, character_id: i64, text: &str) -> Result<(), StoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO personal_notes (character_id, text) VALUES (?1, ?2) \
+             ON CONFLICT(character_id) DO UPDATE SET text = excluded.text",
+            params![character_id, text],
+        )
+        .map_err(db_err)?;
+        Ok(())
     }
 
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError> {
@@ -677,6 +728,7 @@ struct AccountRow {
 struct MemState {
     accounts: HashMap<i64, AccountRow>,
     characters: HashMap<i64, PersistedCharacter>,
+    notes: HashMap<i64, String>,
     next_account_id: i64,
     next_character_id: i64,
 }
@@ -691,6 +743,7 @@ impl InMemoryStore {
             state: Mutex::new(MemState {
                 accounts: HashMap::new(),
                 characters: HashMap::new(),
+                notes: HashMap::new(),
                 next_account_id: 1,
                 next_character_id: 1,
             }),
@@ -811,8 +864,20 @@ impl Store for InMemoryStore {
             .is_some_and(|c| c.account_id == account_id);
         if owned {
             state.characters.remove(&character_id);
+            state.notes.remove(&character_id);
         }
         Ok(owned)
+    }
+
+    fn get_personal_notes(&self, character_id: i64) -> Result<String, StoreError> {
+        let state = self.lock()?;
+        Ok(state.notes.get(&character_id).cloned().unwrap_or_default())
+    }
+
+    fn set_personal_notes(&self, character_id: i64, text: &str) -> Result<(), StoreError> {
+        let mut state = self.lock()?;
+        state.notes.insert(character_id, text.to_string());
+        Ok(())
     }
 
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError> {
@@ -1231,7 +1296,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         drop(store);
 
         let store = SqliteStore::open(&path).expect("second open is idempotent");
@@ -1241,6 +1306,23 @@ mod tests {
             .is_some());
         drop(store);
         cleanup(&path);
+    }
+
+    #[test]
+    fn personal_notes_roundtrip_and_delete_cascade() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let account = store.create_account("notes", "pw").unwrap();
+        let snap = sample_character(account, "NotesChar");
+        let cid = store.create_character(account, &snap).unwrap();
+        assert_eq!(store.get_personal_notes(cid).unwrap(), "");
+        store.set_personal_notes(cid, "dòng một\ndòng hai").unwrap();
+        assert_eq!(store.get_personal_notes(cid).unwrap(), "dòng một\ndòng hai");
+        store.set_personal_notes(cid, "ghi đè").unwrap();
+        assert_eq!(store.get_personal_notes(cid).unwrap(), "ghi đè");
+        assert_eq!(store.get_personal_notes(cid + 100).unwrap(), "");
+        assert!(store.delete_character(account, cid).unwrap());
+        assert_eq!(store.get_personal_notes(cid).unwrap(), "");
+        assert!(!store.delete_character(account, cid).unwrap());
     }
 
     #[test]
