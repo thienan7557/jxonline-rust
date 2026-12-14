@@ -456,6 +456,7 @@ pub struct ScriptOutcome {
     pub skills_changed: bool,
     pub warped: Option<(i32, i32, i32)>,
     pub sale: Option<i32>,
+    pub bag_changed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -839,6 +840,7 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
             .messages
             .push(format!("Bạn nhận được [{}].", item.name));
         ctx.player.stats.bag.push(item);
+        ctx.outcome.bag_changed = true;
         Some(())
     })();
     (lib.pushinteger)(l, i64::from(granted.is_some()));

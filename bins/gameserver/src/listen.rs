@@ -770,6 +770,9 @@ fn emit_script_outcome(
         out.push_str(&role.stats.skill_lines(tables));
         out.push_str("skills_end\n");
     }
+    if outcome.bag_changed {
+        out.push_str(&role.stats.inv_lines());
+    }
     if let Some((w, x, y)) = outcome.warped {
         out.push_str(&format!("warp {w} {x} {y}\n"));
     }
@@ -3135,6 +3138,90 @@ mod tests {
             flush_pending(role, &world.player_tables, &mut out);
             assert!(out.contains("warp 53 50432 100864"), "{out}");
             assert!(role.active_sale.is_none());
+        }
+    }
+
+    fn script_npc(id: u32, script: &str) -> NpcInstance {
+        NpcInstance {
+            id,
+            world: 53,
+            template: 0,
+            name: format!("npc{id}"),
+            script: script.to_string(),
+            kind: 3,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 50432,
+            spawn_y: 100864,
+            x: 50432,
+            y: 100864,
+            hp: 1,
+            hp_max: 1,
+            exp: 0,
+            ar: 0,
+            def: 0,
+            min_dmg: 0,
+            max_dmg: 0,
+            walk_speed: 0,
+            revive_ticks: 0,
+            has_drops: false,
+            state: NpcState::Stand,
+            aggro: None,
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 0,
+        }
+    }
+
+    #[test]
+    fn newbie_task_46_reward_over_protocol_resends_bag_to_client() {
+        let Some(world) = test_world() else { return };
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            npcs.push(script_npc(9001, r"\script\两湖区\巴陵县\npc\巴陵县_路人4小渔对话.lua"));
+            npcs.push(script_npc(9002, r"\script\两湖区\巴陵县\npc\巴陵县_天王帮众对话.lua"));
+        }
+        for (acct, sex, particular, name) in [("boota", 0, 0u8, "草鞋"), ("bootb", 1, 2u8, "绣鞋")] {
+            let mut session = Session::default();
+            assert_eq!(command(&format!("register {acct} pw"), &mut session, &world), "ok register\n");
+            assert_eq!(command(&format!("login {acct} pw"), &mut session, &world), "ok\n");
+            let created = command(&format!("createchar Boot{acct} 1 {sex}"), &mut session, &world);
+            assert!(created.contains("ok createchar"), "{created}");
+            let sel = command(&format!("selectchar Boot{acct}"), &mut session, &world);
+            assert!(sel.starts_with("ok "), "{sel}");
+
+            let out = command("talk 9001", &mut session, &world);
+            assert!(out.ends_with("ok talk\n"), "{out}");
+            let out = command("choose 0", &mut session, &world);
+            assert!(out.ends_with("ok choose\n"), "{out}");
+            let out = command("talk 9002", &mut session, &world);
+            assert!(out.ends_with("ok talk\n"), "{out}");
+            {
+                let accounts = world.accounts.lock().expect("accounts");
+                let role = accounts.get(acct).and_then(|a| a.role.as_ref()).expect("role");
+                assert_eq!(role.stats.tasks.get(&46), Some(&2), "{out}");
+                assert!(role.stats.bag.is_empty());
+            }
+
+            let out = command("talk 9001", &mut session, &world);
+            assert!(out.ends_with("ok talk\n"), "{out}");
+            let (bag_len, uid, detail, part, level) = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let role = accounts.get(acct).and_then(|a| a.role.as_ref()).expect("role");
+                assert_eq!(role.stats.tasks.get(&46), Some(&3), "{out}");
+                let it = &role.stats.bag[0];
+                assert_eq!(it.name, name);
+                (role.stats.bag.len(), it.uid, it.detail, it.particular, it.level)
+            };
+            assert_eq!((bag_len, detail, part, level), (1, 5, particular, 1));
+            assert!(out.contains("Bạn nhận được"), "{out}");
+            let bag_line = format!("bag 0 {uid} {detail} {part} ");
+            assert!(out.contains(&bag_line), "{out}");
+            assert!(out.contains("inv_end\n"), "{out}");
+            assert!(out.find(&bag_line).unwrap() < out.find("inv_end\n").unwrap(), "{out}");
+
+            let again = command("talk 9001", &mut session, &world);
+            assert!(!again.contains("inv_end"), "{again}");
         }
     }
 

@@ -53,12 +53,13 @@
 | Server `.wor` | `server clone/server1/pak/maps.pak` (`\maps\西南北区\唐门\唐门.wor`) | `data/server/maps/西南北区/唐门/唐门.wor` | 1 | 294 B |
 | Server Region_S | `server1/pak/maps.pak`, duyệt toàn bộ lưới `.wor` rect 219,142..273,183 (2310 ô), pak có 845 ô | `data/server/maps/西南北区/唐门/唐门/v_<y>/<x>_Region_S.dat` | 845 | 1.830.187 B |
 | Client `.wor` | `Client_VLTK/data/maps.pak` (`\maps\西南北区\唐门\唐门.wor`, rect 218,142..273,183) | `data/client/maps/西南北区/唐门/唐门.wor` | 1 | 305 B |
-| Client Region_C | `Client_VLTK/data/maps.pak`, cùng cách duyệt lưới, pak có 929 ô | `data/client/maps/西南北区/唐门/唐门/v_<y>/<x>_Region_C.dat` | 929 | 7.030.447 B |
-| Client sprite địa hình/vật thể | pak của `Client_VLTK` (`pak-export ground`, đọc tên sprite từ Ground/BuildinObj của 929 Region_C: 181 tên, 180 có trong pak; thiếu `\system\spr\RegionTileDefault.spr` — không pak nào có) | `data/client/游戏资源/...` | 52 file **mới** (128 đã có trong repo, giữ nguyên) | 6.562.787 B |
-| **Tổng** | | | **1828 file** | **15.424.020 B (≈ 15,4 MB)** |
+| Client Region_C | `Client_VLTK/data/maps.pak`, cùng cách duyệt lưới (2352 ô rect 218,142..273,183), pak có 932 ô (930 trong 219..273) | `data/client/maps/西南北区/唐门/唐门/v_<y>/<x>_Region_C.dat` | 932 (929 ở `74194758` + 3 bổ sung) | 7.039.895 B |
+| Client sprite địa hình/vật thể | pak của `Client_VLTK` (`pak-export ground`, đọc tên sprite từ Ground/BuildinObj của 929 Region_C đợt đầu: 181 tên, 180 có trong pak; thiếu `\system\spr\RegionTileDefault.spr` — không pak nào có; 3 ô bổ sung chỉ dùng `碧波.spr` đã có trong repo) | `data/client/游戏资源/...` | 52 file **mới** (128 đã có trong repo, giữ nguyên) | 6.562.787 B |
+| **Tổng** | | | **1831 file** | **15.433.468 B (≈ 15,4 MB)** |
 
-- Quyết định về trần ~1500 file: mỗi phía riêng đều dưới trần (server 846, client 982); tổng 1828 file / 15,4 MB vì client cần Region_C riêng cho 929 ô. Dữ liệu nhỏ, chỉ riêng world 25 (không chép 866 file của 4 map phụ), không có cách rút gọn tập client mà vẫn nhìn thấy terrain. Nêu rõ để người duyệt cân nhắc.
+- Quyết định về trần ~1500 file: mỗi phía riêng đều dưới trần (server 846, client 985); tổng 1831 file / 15,4 MB vì client cần Region_C riêng cho 932 ô. Dữ liệu nhỏ, chỉ riêng world 25 (không chép 866 file của 4 map phụ), không có cách rút gọn tập client mà vẫn nhìn thấy terrain. Nêu rõ để người duyệt cân nhắc.
 - 128 sprite đã có trong repo mà nội dung khác bản trích từ pak (pak-export lấy pak đầu danh sách, bản repo trích lúc trước): **không ghi đè**, giữ bản repo (đã chạy đúng ở các map khác).
+- Bổ sung M2.1-fix: đợt đầu (`74194758`) thiếu 3 ô so với rect client (pak có 932 file, đợt đầu chỉ ghi 929 và số “929” trong bảng là sai): `v_158/229` (5248 B, ground thật `碧波`), `v_178/218` (2100 B), `v_181/218` (2100 B) — tổng 9.448 B. Đã duyệt lại toàn bộ 2352 ô rect, đối chiếu với repo: đúng 3 file thiếu, 929 file cũ giống hệt bản trong pak, không có file thừa. Số tổng mới: 1828 + 3 = 1831 file; 15.424.020 + 9.448 = 15.433.468 B.
 - Ảnh minimap `唐门24.jpg` đã có sẵn trong repo, không thêm.
 
 ### Boot / test
@@ -89,3 +90,9 @@
 - Khi không thấy template (không có trong catalog, `detail`/`series` ngoài khoảng, thiếu đối số), `genre` khác 0, hoặc không có catalog (đường `run_script` cũ dùng trong test): trả 0, không đổi trạng thái, không tạo event-item rác. Túi đầy (`BAG_CAPACITY = 30`): trả 0, không đổi túi, kèm thông báo “Hành trang đã đầy, không nhận được […]”. Thành công trả 1 và báo “Bạn nhận được […]”. Các script hiện có không dùng giá trị trả về, nên túi đầy làm mất phần thưởng nhưng task vẫn tiến (chưa có cơ chế hoàn tác).
 - Test (tầng `lua_vm`, chạy trọn các script thật với Role mẫu, không DB): `baling_newbie_task_46_xiaoyu_grants_real_boots` (小渔 yes → 天王帮众 → 小渔 main, nam + nữ), `baling_newbie_task_48_afang_grants_real_helm_after_200_cash_purchase` (阿芳 yes → 沈九 trừ 200 lượng + 耳环 → 阿芳 main, nam + nữ), `add_item_dispatches_by_first_argument_type` (chuỗi vs số, genre khác 0, không thấy template, series sai, thiếu đối số, túi đầy, không có catalog). Đã kiểm: đổi đăng ký về `cb_add_event_item` thì cả ba test fail. Chưa có test qua giao thức TCP cho hai task này (chỉ biên dịch + dùng chung `run_role_script`).
 - Giới hạn còn lại: `GetLucky()` (dùng ở 虎子, task 46 Giang Tân thôn) chưa được đăng ký trong Lua API nên script đó vẫn lỗi trước khi tới `AddItem`; ngoài phạm vi M2.3. Task 46/48 chuỗi Giang Tân thôn khác chưa được test.
+
+## M2.3-fix — túi client không cập nhật sau `AddItem` số
+
+- Nguyên nhân: `emit_script_outcome` (`bins/gameserver/src/listen.rs`) không gửi `inv_lines()`; client chỉ thay danh sách túi khi nhận `inv_end` (lệnh `inv` chỉ chạy lúc vào game), nên "[草鞋]" xuất hiện trong hội thoại nhưng túi trên client trống tới khi đăng nhập lại. Nhặt đồ và mua shop đã gửi lại túi nên không bị.
+- Sửa: thêm cờ `ScriptOutcome.bag_changed` (`lua_vm.rs`), đặt `true` ngay sau `stats.bag.push(item)` trong `cb_add_item`; `emit_script_outcome` gửi `role.stats.inv_lines()` (gồm `bag …` + `inv_end`) khi cờ bật. `DelItem`/`AddEventItem`/`HaveItem` chỉ đụng `event_items` (không phải `stats.bag`) nên không cần cờ; `cb_add_item` là điểm duy nhất trong `lua_vm.rs` sửa `stats.bag`.
+- Test mới (tầng `command`, chạy `talk`/`choose` qua `run_role_script`): `newbie_task_46_reward_over_protocol_resends_bag_to_client` — chuỗi 小渔 → `choose 0` → 天王帮众 → 小渔, nam nhận 草鞋 (5,0,1) và nữ nhận 绣鞋 (5,2,1); khẳng định phản hồi bước nhận thưởng chứa `bag 0 <uid> 5 <particular> …` trước `inv_end`, và lần nói chuyện sau không gửi lại `inv_end`. Đã kiểm: tắt bước gửi `inv_lines` thì test fail.
