@@ -1,5 +1,5 @@
 //! JX client (Bevy). Login screen is built from data/client/Ui/ctc/uinewlogin/登陆.ini.
-//! Usage: client [data/client] [host:port]
+//! Usage: client [data/client] [host:port]  (host:port alone also works; data is then resolved from the app bundle Resources)
 //! Env: JX_AUTOLOGIN=acct:pass, JX_AUTOPANEL=acct:pass, JX_PANEL_ACTION=select:<id|name>|create:<name>|logout (requires JX_AUTOPANEL), JX_SHOT=file.png (screenshot then exit).
 
 mod audio;
@@ -785,6 +785,35 @@ pub fn parse_window_size(s: &str) -> Option<(u32, u32)> {
     Some((w.max(320), h.max(320)))
 }
 
+pub fn looks_like_socket_addr(s: &str) -> bool {
+    let Some((host, port)) = s.rsplit_once(':') else {
+        return false;
+    };
+    if host.is_empty() || host.contains(['/', '\\']) {
+        return false;
+    }
+    if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+        return false;
+    }
+    if host.len() == 1 && host.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    port.parse::<u16>().is_ok()
+}
+
+pub fn split_client_args(args: &[String]) -> (Option<String>, Option<String>) {
+    let mut data_arg = None;
+    let mut addr_arg = None;
+    for a in args.iter().skip(1) {
+        if addr_arg.is_none() && looks_like_socket_addr(a) {
+            addr_arg = Some(a.clone());
+        } else if data_arg.is_none() {
+            data_arg = Some(a.clone());
+        }
+    }
+    (data_arg, addr_arg)
+}
+
 pub fn resolve_data_root(explicit: Option<&str>, exe_dir: &Path, cwd: &Path) -> PathBuf {
     if let Some(path) = explicit {
         return PathBuf::from(path);
@@ -807,9 +836,10 @@ fn main() {
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let root = resolve_data_root(args.get(1).map(String::as_str), &exe_dir, &cwd);
+    let (data_arg, addr_arg) = split_client_args(&args);
+    let root = resolve_data_root(data_arg.as_deref(), &exe_dir, &cwd);
     eprintln!("client: data root {}", root.display());
-    let addr = args.get(2).cloned().unwrap_or("127.0.0.1:6666".into());
+    let addr = addr_arg.unwrap_or("127.0.0.1:6666".into());
 
     let files = Files::scan(&root);
     if files.is_empty() {
@@ -4235,6 +4265,30 @@ mod tests {
         }
         assert!(files.spr("\\spr\\ui3\\login\\frame_user_pass.spr").is_some());
         assert!(files.spr("\\spr\\ui3\\login\\button_xac_dinh.spr").is_some());
+    }
+
+    #[test]
+    fn split_client_args_cases() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(looks_like_socket_addr("127.0.0.1:6666"));
+        assert!(looks_like_socket_addr("localhost:6666"));
+        assert!(!looks_like_socket_addr("data/client"));
+        assert!(!looks_like_socket_addr("data\\client"));
+        assert!(!looks_like_socket_addr("C:\\data"));
+        assert!(!looks_like_socket_addr("host:notaport"));
+        assert_eq!(
+            split_client_args(&args(&["client", "127.0.0.1:54363"])),
+            (None, Some("127.0.0.1:54363".to_string()))
+        );
+        assert_eq!(
+            split_client_args(&args(&["client", "data/client", "127.0.0.1:6666"])),
+            (Some("data/client".to_string()), Some("127.0.0.1:6666".to_string()))
+        );
+        assert_eq!(
+            split_client_args(&args(&["client", "data/client"])),
+            (Some("data/client".to_string()), None)
+        );
+        assert_eq!(split_client_args(&args(&["client"])), (None, None));
     }
 
     #[test]
