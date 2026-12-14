@@ -9,15 +9,11 @@ use crate::{CharEntry, Form, Phase};
 
 const MAX_VISIBLE_CHARS: usize = 6;
 
-const BG_PANEL: Color = Color::srgba(0.075, 0.068, 0.060, 0.95);
 const BG_OPT: Color = Color::srgb_u8(46, 39, 31);
 const BG_OPT_HOVER: Color = Color::srgb_u8(76, 63, 45);
 const BG_OPT_PRESS: Color = Color::srgb_u8(32, 26, 20);
-const BG_CLOSE: Color = Color::srgb_u8(92, 36, 34);
-const BORDER_GOLD: Color = Color::srgb_u8(186, 149, 86);
 const BORDER_GOLD_HI: Color = Color::srgb_u8(244, 210, 126);
 const BORDER_DIM: Color = Color::srgb_u8(88, 74, 54);
-const TEXT_MAIN: Color = Color::srgb_u8(244, 235, 218);
 const TEXT_GOLD: Color = Color::srgb_u8(248, 216, 120);
 const TEXT_DIM: Color = Color::srgb_u8(180, 168, 145);
 
@@ -117,13 +113,6 @@ pub const PREVIEW_ANCHOR_X: f32 = 130.0;
 pub const PREVIEW_ANCHOR_Y: f32 = 280.0;
 pub const PREVIEW_SCALE: f32 = 3.0;
 
-pub fn preview_part_pos(offset_x: i16, offset_y: i16, cx: i32, cy: i32) -> (f32, f32) {
-    (
-        PREVIEW_ANCHOR_X + (offset_x as i32 - cx) as f32,
-        PREVIEW_ANCHOR_Y + (offset_y as i32 - cy) as f32,
-    )
-}
-
 pub fn preview_part_pos_scaled(offset_x: i16, offset_y: i16, cx: i32, cy: i32, scale: f32) -> (f32, f32) {
     (
         PREVIEW_ANCHOR_X + (offset_x as i32 - cx) as f32 * scale,
@@ -174,18 +163,6 @@ pub fn char_signature(chars: &[CharEntry]) -> Vec<(i64, String, i32, i32, i32)> 
         .iter()
         .map(|c| (c.id, c.name.clone(), c.level, c.series, c.sex))
         .collect()
-}
-
-fn button_node() -> Node {
-    Node {
-        width: Val::Percent(100.0),
-        height: Val::Px(40.0),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        border: UiRect::all(Val::Px(1.5)),
-        border_radius: BorderRadius::all(Val::Px(8.0)),
-        ..default()
-    }
 }
 
 fn abs_node(left: f32, top: f32, w: f32, h: f32) -> Node {
@@ -1106,9 +1083,9 @@ mod tests {
 
     #[test]
     fn preview_part_pos_anchors_on_ref_spot() {
-        assert_eq!(preview_part_pos(10, 20, 5, 5), (135.0, 295.0));
-        assert_eq!(preview_part_pos(0, 0, 0, 0), (PREVIEW_ANCHOR_X, PREVIEW_ANCHOR_Y));
-        assert_eq!(preview_part_pos(-4, -6, 2, 3), (124.0, 271.0));
+        assert_eq!(preview_part_pos_scaled(10, 20, 5, 5, 1.0), (135.0, 295.0));
+        assert_eq!(preview_part_pos_scaled(0, 0, 0, 0, 3.0), (PREVIEW_ANCHOR_X, PREVIEW_ANCHOR_Y));
+        assert_eq!(preview_part_pos_scaled(-4, -6, 2, 3, 1.0), (124.0, 271.0));
         assert_eq!(preview_part_pos_scaled(10, 20, 5, 5, 3.0), (145.0, 325.0));
         assert_eq!(series_description(1), "Mộc: hồi phục mạnh, thiện trường dùng độc.");
         assert_eq!(series_description(9), "");

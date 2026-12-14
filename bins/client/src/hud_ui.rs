@@ -313,6 +313,7 @@ pub struct TargetInfo {
 pub struct InGameUiState {
     pub status_open: bool,
     pub skills_open: bool,
+    pub skills_page: usize,
     pub inventory_open: bool,
     pub quest_open: bool,
     pub pointer_over_ui: bool,
@@ -371,6 +372,8 @@ pub enum HudBtnAction {
     CloseStatus,
     CloseSkills,
     CloseQuest,
+    SkillsPrevPage,
+    SkillsNextPage,
     AddStat(&'static str),
     SkillRowAction(usize),
 }
@@ -458,6 +461,25 @@ pub enum SkillPanelField {
     Points,
     DetailTitle,
     DetailSub,
+    PageLabel,
+}
+
+pub const SKILLS_PER_PAGE: usize = 25;
+
+pub fn skill_page_count(len: usize) -> usize {
+    if len == 0 {
+        1
+    } else {
+        len.div_ceil(SKILLS_PER_PAGE).max(1)
+    }
+}
+
+pub fn skill_page_start(len: usize, page: usize) -> usize {
+    page.min(skill_page_count(len) - 1) * SKILLS_PER_PAGE
+}
+
+pub fn skill_global_index(page: usize, slot: usize) -> usize {
+    page * SKILLS_PER_PAGE + slot
 }
 
 #[derive(Component)]
@@ -1329,6 +1351,55 @@ fn spawn_skills_panel(
                     }
                 });
 
+            for (left, label, action) in [
+                (6.0, "<", HudBtnAction::SkillsPrevPage),
+                (183.0, ">", HudBtnAction::SkillsNextPage),
+            ] {
+                panel
+                    .spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(left),
+                            top: Val::Px(302.0),
+                            width: Val::Px(16.0),
+                            height: Val::Px(11.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                        BorderColor::all(BORDER_DIM),
+                        HudBtn::new(PanelKind::Skills, action),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(label),
+                            txt_nowrap(),
+                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                            TextColor(TEXT_GOLD),
+                        ));
+                    });
+            }
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(22.0),
+                    top: Val::Px(302.0),
+                    width: Val::Px(161.0),
+                    height: Val::Px(11.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("Trang 1/1"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
+                TextColor(TEXT_MUTED),
+                SkillPanelText(SkillPanelField::PageLabel),
+            ));
+
             panel.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1622,8 +1693,18 @@ pub fn sync_button_states(
                 b.active = false;
                 b.highlight = stats.attr_pts > 0;
             }
+            HudBtnAction::SkillsPrevPage => {
+                b.disabled = ui_state.skills_page == 0;
+                b.active = false;
+                b.highlight = false;
+            }
+            HudBtnAction::SkillsNextPage => {
+                b.disabled = ui_state.skills_page + 1 >= skill_page_count(stats.skills.len());
+                b.active = false;
+                b.highlight = false;
+            }
             HudBtnAction::SkillRowAction(idx) => {
-                if let Some(entry) = stats.skills.get(idx) {
+                if let Some(entry) = stats.skills.get(skill_global_index(ui_state.skills_page, idx)) {
                     if matches!(entry.id, 1 | 2 | 53) {
                         b.disabled = false;
                         b.active = stats.active_skill == 53;
@@ -1701,6 +1782,7 @@ pub fn update_ui_input(
     if keys.just_pressed(KeyCode::F5) {
         ui_state.skills_open = !ui_state.skills_open;
         if ui_state.skills_open {
+            ui_state.skills_page = 0;
             ui_state.inventory_open = false;
             ui_state.quest_open = false;
         }
@@ -1789,6 +1871,7 @@ pub fn update_ui_input(
                 HudBtnAction::ToggleSkills => {
                     ui_state.skills_open = !ui_state.skills_open;
                     if ui_state.skills_open {
+                        ui_state.skills_page = 0;
                         ui_state.inventory_open = false;
                         ui_state.quest_open = false;
                     }
@@ -1803,11 +1886,22 @@ pub fn update_ui_input(
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
                 HudBtnAction::CloseQuest => ui_state.quest_open = false,
+                HudBtnAction::SkillsPrevPage => {
+                    ui_state.skills_page = ui_state.skills_page.saturating_sub(1);
+                }
+                HudBtnAction::SkillsNextPage => {
+                    let pages = skill_page_count(stats.skills.len());
+                    ui_state.skills_page = (ui_state.skills_page + 1).min(pages - 1);
+                }
 
 
                 HudBtnAction::AddStat(stat) => actions.add_stat = Some(stat),
                 HudBtnAction::SkillRowAction(idx) => {
-                    if let Some(entry) = stats.skills.get(idx).cloned() {
+                    if let Some(entry) = stats
+                        .skills
+                        .get(skill_global_index(ui_state.skills_page, idx))
+                        .cloned()
+                    {
                         if matches!(entry.id, 1 | 2 | 53) {
                             stats.active_skill = 53;
                         } else if entry.id == 210 {
@@ -1840,6 +1934,16 @@ pub fn update_ui_input(
                     )
                 }
             }
+            HudBtnAction::SkillsPrevPage | HudBtnAction::SkillsNextPage => (
+                Color::NONE,
+                if btn.disabled {
+                    BORDER_DIM
+                } else if hot {
+                    BORDER_GOLD_HI
+                } else {
+                    BORDER_DIM
+                },
+            ),
             _ if btn.disabled => (BG_BTN_DIS, BORDER_DIM),
             _ if btn.highlight && !btn.active && matches!(btn.action, HudBtnAction::AddStat(_) | HudBtnAction::SkillRowAction(_)) => (
                 if hot { BG_BTN_GOLD_HI } else { BG_BTN_GOLD },
@@ -2068,7 +2172,7 @@ fn skill_detail(stats: &PlayerStats, catalog: &SkillCatalog) -> (String, String)
 pub fn sync_skills_panel(
     f: Res<Form>,
     stats: Res<PlayerStats>,
-    ui_state: Res<InGameUiState>,
+    mut ui_state: ResMut<InGameUiState>,
     catalog: Res<SkillCatalog>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
@@ -2081,8 +2185,14 @@ pub fn sync_skills_panel(
         return;
     }
 
+    let pages = skill_page_count(stats.skills.len());
+    if ui_state.skills_page >= pages {
+        ui_state.skills_page = pages - 1;
+    }
+    let start = skill_page_start(stats.skills.len(), ui_state.skills_page);
+
     for (row, mut node) in &mut rows {
-        node.display = if row.0 < stats.skills.len() {
+        node.display = if start + row.0 < stats.skills.len() {
             Display::Flex
         } else {
             Display::None
@@ -2090,7 +2200,7 @@ pub fn sync_skills_panel(
     }
 
     for (icon, mut img) in &mut row_icons {
-        let Some(entry) = stats.skills.get(icon.0) else { continue };
+        let Some(entry) = stats.skills.get(start + icon.0) else { continue };
         let Some(meta) = catalog.0.get(&entry.id) else { continue };
         if let Some(h) = load_icon(&files, &mut images, &mut icon_cache, &meta.icon) {
             if img.image != h {
@@ -2110,6 +2220,7 @@ pub fn sync_skills_panel(
             SkillPanelField::Points => t.0 = format!("Điểm KN: {}", stats.skill_pts),
             SkillPanelField::DetailTitle => t.0 = detail_title.clone(),
             SkillPanelField::DetailSub => t.0 = detail_sub.clone(),
+            SkillPanelField::PageLabel => t.0 = format!("Trang {}/{}", ui_state.skills_page + 1, pages),
         }
     }
 }
@@ -2151,6 +2262,22 @@ mod tests {
         assert_eq!(stats.task29, 12);
         assert_eq!(stats.task30, 0);
         assert_eq!(stats.cash, 250);
+    }
+
+    #[test]
+    fn skill_pagination_cases() {
+        assert_eq!(skill_page_count(0), 1);
+        assert_eq!(skill_page_count(1), 1);
+        assert_eq!(skill_page_count(25), 1);
+        assert_eq!(skill_page_count(26), 2);
+        assert_eq!(skill_page_count(50), 2);
+        assert_eq!(skill_page_count(51), 3);
+        assert_eq!(skill_page_start(26, 0), 0);
+        assert_eq!(skill_page_start(26, 1), 25);
+        assert_eq!(skill_page_start(26, 5), 25);
+        assert_eq!(skill_page_start(0, 3), 0);
+        assert_eq!(skill_global_index(1, 3), 28);
+        assert_eq!(skill_global_index(0, 24), 24);
     }
 
     #[test]
