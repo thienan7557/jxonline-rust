@@ -956,24 +956,12 @@ fn load_npc_exp_param(root: &Path, npc_name: &str) -> Result<i32, String> {
     Err(format!("NpcS.txt has no row named {npc_name}"))
 }
 
-fn load_character_vitals(
-    db_path: &Path,
-    name: &str,
-) -> Result<(i32, i32, i32, i32, i32, i32), String> {
+fn load_character_vitals(db_path: &Path, name: &str) -> Result<(i32, i32, i32), String> {
     let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open sqlite db: {e}"))?;
     conn.query_row(
-        "SELECT life, life_max, mana, mana_max, stamina, stamina_max FROM characters WHERE name=?1",
+        "SELECT life, mana, stamina FROM characters WHERE name=?1",
         [name],
-        |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
-        },
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .map_err(|e| format!("query character vitals: {e}"))
 }
@@ -982,7 +970,6 @@ fn load_character_vitals(
 fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
     let (db, root) = fixture("leveling");
     let catalog = load_catalog_templates(&root)?;
-    let deer_exp_param = load_npc_exp_param(&root, "梅花鹿")?;
     let account = "leveler";
     let char_name = "Hero";
     let (
@@ -1155,23 +1142,27 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 eprintln!(
                     "M3.2: first_kill monster={kill_name} level={kill_level} exp={eb}->{ea} gained={gained}"
                 );
-                if kill_name == "梅花鹿" {
-                    if kill_level > 10 {
-                        return Err(format!("unexpected 梅花鹿 level {kill_level}"));
-                    }
-                    // NpcS.txt 梅花鹿 ExpParam (column "ExpParam") = 100; standard.lua GetExp(level<=10) = 5*level+40;
-                    // npc exp = floor(ExpParam * base / 100), so level 1 => 45.
-                    let expected_exp = deer_exp_param * (5 * kill_level + 40) / 100;
-                    if la != lb || ea != eb + expected_exp {
-                        return Err(format!(
-                            "exp absolute mismatch for 梅花鹿 level {kill_level}: before {lb}/{eb}, after {la}/{ea}, expected exp +{expected_exp} (ExpParam={deer_exp_param})"
-                        ));
-                    }
-                    if kill_level == 1 && ea != 45 {
-                        return Err(format!(
-                            "exp after first 梅花鹿 kill {ea} != 45 (before {eb})"
-                        ));
-                    }
+                assert!(
+                    matches!(kill_name.as_str(), "梅花鹿" | "白猪" | "金猫"),
+                    "unexpected first kill monster {kill_name:?}: no absolute EXP oracle"
+                );
+                if kill_level > 10 {
+                    return Err(format!("unexpected {kill_name} level {kill_level}"));
+                }
+                // NpcS.txt 梅花鹿/白猪/金猫 ExpParam (column "ExpParam") = 100;
+                // standard.lua GetExp(level<=10) = 5*level+40;
+                // npc exp = floor(ExpParam * base / 100), so level 1 => 45.
+                let exp_param = load_npc_exp_param(&root, &kill_name)?;
+                let expected_exp = exp_param * (5 * kill_level + 40) / 100;
+                if la != lb || ea != eb + expected_exp {
+                    return Err(format!(
+                        "exp absolute mismatch for {kill_name} level {kill_level}: before {lb}/{eb}, after {la}/{ea}, expected exp +{expected_exp} (ExpParam={exp_param})"
+                    ));
+                }
+                if kill_level == 1 && ea != 45 {
+                    return Err(format!(
+                        "exp after first {kill_name} kill {ea} != 45 (before {eb})"
+                    ));
                 }
                 exp_checked = true;
             }
@@ -1460,8 +1451,8 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         drop(server);
         let db_vitals = load_character_vitals(db.path(), char_name)?;
         eprintln!(
-            "M3.2: db_vitals name={char_name} life={}/{} mana={}/{} stamina={}/{}",
-            db_vitals.0, db_vitals.1, db_vitals.2, db_vitals.3, db_vitals.4, db_vitals.5
+            "M3.2: db_vitals name={char_name} life={} mana={} stamina={}",
+            db_vitals.0, db_vitals.1, db_vitals.2
         );
         (
             selected.uid,
@@ -1523,11 +1514,13 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         }
     }
     {
-        let (db_life, db_life_max, db_mana, db_mana_max, db_stamina, db_stamina_max) =
-            db_vitals;
+        let (db_life, db_mana, db_stamina) = db_vitals;
         let after_hp = stat_int(&stats_after, "hp")?;
         let after_mp = stat_int(&stats_after, "mp")?;
         let after_sp = stat_int(&stats_after, "sp")?;
+        let hp_max = stat_int(&stats_after, "hpmax")?;
+        let mp_max = stat_int(&stats_after, "mpmax")?;
+        let sp_max = stat_int(&stats_after, "spmax")?;
         // listen.rs ticks every 55ms (18 FPS): tick_update every 10 frames (+2 stamina standing),
         // tick_regen every 20 frames (+1+regen hp/mp, +sp_regen sp). +2 frames/tick slack.
         let frames = i64::try_from(relog_observe_elapsed.as_millis() / 55).unwrap_or(i64::MAX) + 2;
@@ -1537,23 +1530,23 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
         let mp_allow = max_regens * i64::from(1 + mp_regen.max(0));
         let sp_allow = max_updates * 2 + max_regens * i64::from(sp_regen.max(0));
         eprintln!(
-            "M3.2: relog_vitals db_hp={db_life}/{db_life_max} after_hp={after_hp} allow={hp_allow} db_mp={db_mana}/{db_mana_max} after_mp={after_mp} allow={mp_allow} db_sp={db_stamina}/{db_stamina_max} after_sp={after_sp} allow={sp_allow} elapsed_ms={}",
+            "M3.2: relog_vitals db_hp={db_life} after_hp={after_hp}/{hp_max} allow={hp_allow} db_mp={db_mana} after_mp={after_mp}/{mp_max} allow={mp_allow} db_sp={db_stamina} after_sp={after_sp}/{sp_max} allow={sp_allow} elapsed_ms={}",
             relog_observe_elapsed.as_millis()
         );
-        let check = |label: &str, after: i32, saved: i32, saved_max: i32, allow: i64| -> Result<(), String> {
+        let check = |label: &str, after: i32, saved: i32, actual_max: i32, allow: i64| -> Result<(), String> {
             let lo = i64::from(saved);
-            let hi = (lo + allow).min(i64::from(saved_max));
+            let hi = (lo + allow).min(i64::from(actual_max));
             let after = i64::from(after);
             if after < lo || after > hi {
                 return Err(format!(
-                    "relog {label} out of recovery bound: saved {saved}/{saved_max}, after {after}, allowed [{lo}, {hi}]"
+                    "relog {label} out of recovery bound: saved {saved}, after {after}, actual_max {actual_max}, allowed [{lo}, {hi}]"
                 ));
             }
             Ok(())
         };
-        check("hp", after_hp, db_life, db_life_max, hp_allow)?;
-        check("mp", after_mp, db_mana, db_mana_max, mp_allow)?;
-        check("sp", after_sp, db_stamina, db_stamina_max, sp_allow)?;
+        check("hp", after_hp, db_life, hp_max, hp_allow)?;
+        check("mp", after_mp, db_mana, mp_max, mp_allow)?;
+        check("sp", after_sp, db_stamina, sp_max, sp_allow)?;
     }
     assert_eq!(client.command("quit")?, ["bye"]);
     Ok(())
