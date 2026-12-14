@@ -886,7 +886,7 @@ fn main() {
                     hud_ui::sync_skills_panel,
                     inv_ui::sync_inventory_ui,
                     inv_ui::sync_inventory_tooltip,
-                    minimap::sync_minimap_ui,
+                    (minimap::sync_minimap_ui, minimap::sync_minimap_root_height).chain(),
                     minimap::sync_minimap_path_dots,
                     dialog_ui::sync_dialog_ui,
                 )
@@ -1599,6 +1599,7 @@ fn enter_game(
     mut audio: ResMut<audio::Audio>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
     mut stats: ResMut<hud_ui::PlayerStats>,
+    minimap_state: ResMut<minimap::MinimapState>,
 ) {
     if !f.in_game || f.started {
         return;
@@ -1643,6 +1644,8 @@ fn enter_game(
         &f.role,
         open_panels,
         &mut ui_state,
+        &files,
+        &mut images,
     );
     if open_inv {
         ui_state.status_open = true;
@@ -1651,7 +1654,7 @@ fn enter_game(
         ui_state.inventory_open = true;
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip);
-    minimap::spawn_minimap_ui(&mut commands, font.0.clone());
+    minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);
     dialog_ui::spawn_dialog_ui(&mut commands, font.0.clone());
     commands
         .spawn((
@@ -3945,6 +3948,7 @@ mod tests {
             .init_resource::<world::MapView>()
             .init_resource::<Sync>()
             .init_resource::<hud_ui::InGameUiState>()
+            .init_resource::<minimap::MinimapState>()
             .init_resource::<hud_ui::PlayerStats>()
             .init_resource::<inv_ui::InventoryState>()
             .init_resource::<GroundLoot>()

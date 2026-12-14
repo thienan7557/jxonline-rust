@@ -1215,13 +1215,6 @@ impl Audio {
         });
     }
 
-    pub fn volume_pct(&self) -> u8 {
-        (self.master_vol * 100.0).round() as u8
-    }
-
-    pub fn is_muted(&self) -> bool {
-        self.muted
-    }
 }
 
 #[cfg(test)]

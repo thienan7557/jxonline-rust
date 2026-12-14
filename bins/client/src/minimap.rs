@@ -14,6 +14,7 @@ use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
+use crate::files::frame_image;
 use crate::hud_ui::UiBlocker;
 use crate::npcres::NpcAction;
 use crate::world::MapView;
@@ -24,13 +25,11 @@ pub const MAP_SCALE_V: f32 = 32.0;
 const REGION_SCENE_W: f32 = 512.0;
 const REGION_SCENE_H: f32 = 1024.0;
 
-const COMPACT_VP_W: f32 = 204.0;
-const COMPACT_VP_H: f32 = 154.0;
+const COMPACT_VP_W: f32 = 128.0;
+const COMPACT_VP_H: f32 = 128.0;
 const MAX_NPC_DOTS: usize = 64;
 const MAX_PATH_DOTS: usize = 48;
 
-const BG_PANEL: Color = Color::srgba(0.075, 0.068, 0.060, 0.94);
-const BG_HEADER: Color = Color::srgb_u8(34, 28, 22);
 const BG_VP: Color = Color::srgb_u8(16, 18, 16);
 const BG_BTN: Color = Color::srgb_u8(48, 40, 31);
 const BG_BTN_HOVER: Color = Color::srgb_u8(76, 62, 45);
@@ -60,6 +59,7 @@ pub struct MinimapState {
     pub lt_scene_y: f32,
     pub hover_coords: Option<(i32, i32)>,
     pub pending_move_target: Option<Vec2>,
+    pub root_entity: Option<Entity>,
     /// Current viewport layout cached each frame for accurate mouse-to-scene mapping.
     vp_w: f32,
     vp_h: f32,
@@ -161,6 +161,9 @@ pub struct MinimapNpcDot(pub usize);
 pub struct MinimapPathDot(pub usize);
 
 #[derive(Component)]
+pub struct MinimapScenePos;
+
+#[derive(Component)]
 pub struct MinimapFooter;
 
 fn parse_wor_lt_region(wor_text: &str) -> Option<(i32, i32)> {
@@ -242,14 +245,20 @@ fn display_map_name(dir: Option<&Path>) -> String {
     }
 }
 
-pub fn spawn_minimap_ui(commands: &mut Commands, font: Handle<Font>) {
+pub fn spawn_minimap_ui(
+    commands: &mut Commands,
+    font: Handle<Font>,
+    files: &crate::Files,
+    images: &mut Assets<Image>,
+    mut state: ResMut<MinimapState>,
+) {
     commands
         .spawn((
             crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(10.0),
-                top: Val::Px(86.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 ..default()
@@ -258,74 +267,95 @@ pub fn spawn_minimap_ui(commands: &mut Commands, font: Handle<Font>) {
             MinimapWrap,
         ))
         .with_children(|wrap| {
-            wrap.spawn((
+            let mut root_cmd = wrap.spawn((
                 Node {
+                    position_type: PositionType::Relative,
+                    width: Val::Px(130.0),
+                    height: Val::Px(144.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(5.0),
-                    padding: UiRect::all(Val::Px(7.0)),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    padding: UiRect::all(Val::Px(0.0)),
+                    border: UiRect::all(Val::Px(0.0)),
+                    border_radius: BorderRadius::all(Val::Px(0.0)),
                     ..default()
                 },
-                BackgroundColor(BG_PANEL),
+                BackgroundColor(Color::NONE),
                 BorderColor::all(BORDER_GOLD),
                 UiBlocker,
                 MinimapRoot,
-            ))
-            .with_children(|root| {
-                // Header: Title + Expand/Collapse [Tab] button
+            ));
+            state.root_entity = Some(root_cmd.id());
+            root_cmd.with_children(|root| {
                 root.spawn((
                     Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                        justify_content: JustifyContent::SpaceBetween,
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(2.0),
+                        top: Val::Px(1.0),
+                        width: Val::Px(112.0),
+                        height: Val::Px(14.0),
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(8.0),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         ..default()
                     },
-                    BackgroundColor(BG_HEADER),
-                ))
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("Bản đồ"),
-                        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_GOLD),
-                        MinimapTitle,
-                    ));
-                    hdr.spawn((
+                    Text::new("Bản đồ"),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(TEXT_GOLD),
+                    GlobalZIndex(13),
+                    MinimapTitle,
+                ));
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(-24.0),
+                        top: Val::Px(129.0),
+                        width: Val::Px(110.0),
+                        height: Val::Px(14.0),
+                        justify_content: JustifyContent::FlexEnd,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Text::new(""),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(TEXT_MAIN),
+                    MinimapScenePos,
+                ));
+                for (left, vpath) in [
+                    (87.0, "\\Spr\\Ui3\\小地图\\小地图－切换按钮0.spr"),
+                    (101.0, "\\Spr\\Ui3\\小地图\\小地图－世界大地图按钮.spr"),
+                ] {
+                    let mut btn = root.spawn((
                         Node {
-                            padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(left),
+                            top: Val::Px(129.0),
+                            width: Val::Px(14.0),
+                            height: Val::Px(14.0),
                             border: UiRect::all(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(5.0)),
                             ..default()
                         },
                         BackgroundColor(BG_BTN),
                         BorderColor::all(BORDER_DIM),
                         MinimapToggleBtn,
-                    ))
-                    .with_children(|btn| {
-                        btn.spawn((
-                            Text::new("[Tab] +"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(TEXT_MAIN),
-                            MinimapToggleLabel,
-                        ));
-                    });
-                });
+                    ));
+                    if let Some(spr) = files.spr(vpath) {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            btn.insert(ImageNode::new(images.add(img)));
+                        }
+                    }
+                }
+
 
                 // Map viewport (clipped)
                 root.spawn((
                     Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(1.0),
+                        top: Val::Px(1.0),
                         width: Val::Px(COMPACT_VP_W),
                         height: Val::Px(COMPACT_VP_H),
                         overflow: Overflow::clip(),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(0.0)),
+                        border_radius: BorderRadius::all(Val::Px(0.0)),
                         ..default()
                     },
                     BackgroundColor(BG_VP),
@@ -549,6 +579,7 @@ pub fn sync_minimap_ui(
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
     mut vp_q: Query<
@@ -562,6 +593,7 @@ pub fn sync_minimap_ui(
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
     mut img_q: Query<
@@ -575,6 +607,7 @@ pub fn sync_minimap_ui(
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
     mut player_dot_q: Query<
@@ -588,6 +621,7 @@ pub fn sync_minimap_ui(
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
     mut target_dot_q: Query<
@@ -601,6 +635,7 @@ pub fn sync_minimap_ui(
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
     mut npc_dots_q: Query<
@@ -613,10 +648,33 @@ pub fn sync_minimap_ui(
             Without<MinimapTargetDot>,
             Without<MinimapPathDot>,
             Without<MinimapFooter>,
+            Without<MinimapScenePos>,
         ),
     >,
-    mut title_q: Query<&mut Text, (With<MinimapTitle>, Without<MinimapToggleLabel>)>,
-    mut toggle_lbl_q: Query<&mut Text, (With<MinimapToggleLabel>, Without<MinimapTitle>)>,
+    mut title_q: Query<
+        &mut Text,
+        (With<MinimapTitle>, Without<MinimapToggleLabel>, Without<MinimapScenePos>),
+    >,
+    mut toggle_lbl_q: Query<
+        &mut Text,
+        (With<MinimapToggleLabel>, Without<MinimapTitle>, Without<MinimapScenePos>),
+    >,
+    mut scene_pos_q: Query<
+        (&mut Text, &mut Node),
+        (
+            With<MinimapScenePos>,
+            Without<MinimapTitle>,
+            Without<MinimapToggleLabel>,
+            Without<MinimapWrap>,
+            Without<MinimapViewport>,
+            Without<MinimapImage>,
+            Without<MinimapPlayerDot>,
+            Without<MinimapTargetDot>,
+            Without<MinimapNpcDot>,
+            Without<MinimapPathDot>,
+            Without<MinimapFooter>,
+        ),
+    >,
     mut footer_q: Query<
         &mut Node,
         (
@@ -628,6 +686,7 @@ pub fn sync_minimap_ui(
             Without<MinimapTargetDot>,
             Without<MinimapNpcDot>,
             Without<MinimapPathDot>,
+            Without<MinimapScenePos>,
         ),
     >,
 ) {
@@ -659,8 +718,8 @@ pub fn sync_minimap_ui(
             z.0 = 26;
         } else {
             node.left = Val::Auto;
-            node.right = Val::Px(10.0);
-            node.top = Val::Px(86.0);
+            node.right = Val::Px(0.0);
+            node.top = Val::Px(0.0);
             node.bottom = Val::Auto;
             node.width = Val::Auto;
             node.height = Val::Auto;
@@ -671,6 +730,15 @@ pub fn sync_minimap_ui(
     for mut node in &mut vp_q {
         node.width = Val::Px(vp_w);
         node.height = Val::Px(vp_h);
+        if state.expanded {
+            node.position_type = PositionType::Relative;
+            node.left = Val::Px(0.0);
+            node.top = Val::Px(0.0);
+        } else {
+            node.position_type = PositionType::Absolute;
+            node.left = Val::Px(1.0);
+            node.top = Val::Px(1.0);
+        }
     }
 
     for (mut img, mut node, mut vis) in &mut img_q {
@@ -761,6 +829,17 @@ pub fn sync_minimap_ui(
     for mut t in &mut title_q {
         t.0 = title_str.clone();
     }
+    for (mut t, mut n) in &mut scene_pos_q {
+        n.display = if state.expanded {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        let (cx, cy) = state
+            .hover_coords
+            .unwrap_or((player.pos.x as i32, player.pos.y as i32));
+        t.0 = format!("{}, {}", cx / 100, cy / 100);
+    }
     for mut t in &mut toggle_lbl_q {
         t.0 = if state.expanded {
             "[Tab] Thu nhỏ".into()
@@ -773,6 +852,32 @@ pub fn sync_minimap_ui(
             Display::Flex
         } else {
             Display::None
+        };
+    }
+}
+
+pub fn sync_minimap_root_height(
+    state: Res<MinimapState>,
+    mut root_q: Query<&mut Node, (With<MinimapRoot>, Without<MinimapToggleBtn>)>,
+    mut toggle_q: Query<&mut Node, (With<MinimapToggleBtn>, Without<MinimapRoot>)>,
+) {
+    for mut node in &mut root_q {
+        node.width = if state.expanded {
+            Val::Auto
+        } else {
+            Val::Px(130.0)
+        };
+        node.height = if state.expanded {
+            Val::Auto
+        } else {
+            Val::Px(144.0)
+        };
+    }
+    for mut node in &mut toggle_q {
+        node.display = if state.expanded {
+            Display::None
+        } else {
+            Display::Flex
         };
     }
 }
@@ -876,6 +981,14 @@ mod tests {
         assert!(evw > COMPACT_VP_W && evh > COMPACT_VP_H);
         assert!(esc > 0.25 && esc <= 1.5);
         assert_eq!((eox, eoy), (0.0, 0.0));
+    }
+
+    #[test]
+    fn root_height_system_initializes_without_query_conflicts() {
+        let mut app = App::new();
+        app.init_resource::<MinimapState>()
+            .add_systems(Update, sync_minimap_root_height);
+        app.update();
     }
 
     #[test]
