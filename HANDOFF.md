@@ -58,7 +58,7 @@ bins/pak-export    Export dữ liệu client
 crates/jx-spr      Parser sprite SPR dùng chung
 crates/jx-data     Đọc TabFile/INI/data roots dùng chung
 crates/jx-pak      Định dạng/trích xuất pak dùng chung
-data/client        Dữ liệu client đã trích + sprite bổ sung chọn lọc (~1.1G, một phần gitignored)
+data/client        Dữ liệu client đã trích + sprite bổ sung chọn lọc (~1.1G, toàn bộ được git theo dõi: 21.836 file)
 data/server        Settings/script/map của server (7k+ script Lua gốc)
 packaging/macos    build_app.sh + Info.plist + JXOnline.icns
 ```
@@ -102,7 +102,7 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 5. **Màn hình đăng nhập ctc** — đúng INI `uinewlogin/登陆.ini`, sprite trích vào repo, text sáng đọc được.
 6. **Âm thanh macOS** — cpal/CoreAudio thật (đã nghe nhạc trong game), fallback tắt tiếng giữ nguyên.
 7. **App bundle + CI** — `packaging/macos/`, `LINK_DATA` cho dev / full-copy cho phát hành,
-   ký ad-hoc; CI Linux+macOS xanh.
+   ký ad-hoc; CI Linux xanh; job macOS gần đây không được GitHub cấp máy chạy (không phải lỗi code).
 8. **HUD đợt 1** — thanh máu sprite, minimap vuông, khung đáy toàn màn hình, toolbar icon 20px
    đúng INI `工具控制条.ini` (5 nút chức năng thật, còn lại trang trí ở thời điểm đó).
 9. **Panel Võ công (F5)** — khung `技能.spr`, lưới 5×5, tab, chi tiết kỹ năng; **phân trang** khi >25 kỹ năng.
@@ -153,7 +153,7 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 
 ## 7. Cách phát triển sâu tiếp (gợi ý theo thứ tự giá trị)
 
-1. **Chiều sâu gameplay từ dữ liệu gốc**: server đã nạp 7.313 script Lua và 2.159 settings từ
+1. **Chiều sâu gameplay từ dữ liệu gốc**: server đã nạp 861 script Lua và 53 file settings (đếm qua `git ls-files`) từ
    `data/server` (tham chiếu `server clone/server1`). Phần lớn quest/NPC hội thoại đã chạy qua
    lua_vm (Talk/Say/GetTask/SetTask/HaveItem/DelItem/Sale...). Việc lớn tiếp theo là rà soát các
    hàm Lua còn là stub/no-op trong `lua_vm.rs` (tìm "chưa mở" / `cb_noop`) và nối dần vào protocol.

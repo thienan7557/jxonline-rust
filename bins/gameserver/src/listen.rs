@@ -968,7 +968,15 @@ fn select_role(
     reply
 }
 
+fn dev_enabled() -> bool {
+    std::env::var("JX_DEV").is_ok_and(|v| v == "1")
+}
+
 fn command(line: &str, session: &mut Session, world: &World) -> String {
+    command_with_dev(line, session, world, dev_enabled())
+}
+
+fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool) -> String {
     let mut parts = line.split_whitespace();
     let Some(verb) = parts.next() else {
         return "fail empty\n".to_string();
@@ -1458,6 +1466,9 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             }
         }
         "addexp" => {
+            if !dev {
+                return "fail dev_disabled\n".to_string();
+            }
             let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
@@ -2295,6 +2306,9 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             )
         }
         "openshop" => {
+            if !dev {
+                return "fail dev_disabled\n".to_string();
+            }
             let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
             };
@@ -2403,6 +2417,12 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn command(line: &str, session: &mut Session, world: &World) -> String {
+        command_with_dev(line, session, world, true)
+    }
 
     #[test]
     fn baling_safe_zone_is_watertight_at_all_gates() {
@@ -2981,6 +3001,84 @@ mod tests {
             .expect("character persisted");
         assert!(persisted.bag.iter().all(|i| i.uid != bag_uid));
         assert_eq!(persisted.cash, cash_after + (price / 2).max(1));
+    }
+
+    #[test]
+    fn dev_commands_disabled_without_flag_but_sale_path_works() {
+        let Some(world) = test_world() else { return };
+        let off = |line: &str, session: &mut Session| command_with_dev(line, session, &world, false);
+        let mut session = Session::default();
+        assert_eq!(off("register devacct devpw", &mut session), "ok register\n");
+        assert_eq!(off("login devacct devpw", &mut session), "ok\n");
+        assert!(off("createchar DevChar", &mut session).ends_with("ok createchar 1\n"));
+        assert_eq!(
+            off("selectchar DevChar", &mut session),
+            "ok DevChar 53 50432 100864\n"
+        );
+
+        assert_eq!(off("addexp 500", &mut session), "fail dev_disabled\n");
+        assert_eq!(off("openshop 10", &mut session), "fail dev_disabled\n");
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("devacct")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            assert_eq!(role.stats.cash, 0);
+            assert_eq!(role.stats.level, 1);
+            assert!(role.active_sale.is_none());
+        }
+        assert_eq!(off("buy 10 0", &mut session), "fail no_shop\n");
+
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("devacct")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.active_sale = Some(10);
+            role.stats.cash = 100_000;
+        }
+        let tpl_idx = *world
+            .item_catalog
+            .shop_goods(10)
+            .first()
+            .expect("a goods template");
+        let out = off(&format!("buy 10 {tpl_idx}"), &mut session);
+        assert!(out.ends_with(&format!("ok buy {tpl_idx}\n")), "{out}");
+        let uid = {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts
+                .get("devacct")
+                .and_then(|a| a.role.as_ref())
+                .and_then(|r| r.stats.bag.last().map(|i| i.uid))
+                .expect("bag item")
+        };
+        let out = off(&format!("sell {uid}"), &mut session);
+        assert!(out.ends_with(&format!("ok sell {uid}\n")), "{out}");
+
+        let on = command_with_dev("addexp 500", &mut session, &world, true);
+        assert!(on.ends_with("ok addexp 1\n"), "{on}");
+        let on = command_with_dev("openshop 10", &mut session, &world, true);
+        assert!(on.ends_with("ok openshop 10\n"), "{on}");
+    }
+
+    #[test]
+    fn dev_enabled_requires_exactly_one() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("JX_DEV");
+        std::env::remove_var("JX_DEV");
+        assert!(!dev_enabled());
+        for bad in ["0", "", "true", "11"] {
+            std::env::set_var("JX_DEV", bad);
+            assert!(!dev_enabled(), "{bad}");
+        }
+        std::env::set_var("JX_DEV", "1");
+        assert!(dev_enabled());
+        match prev {
+            Some(v) => std::env::set_var("JX_DEV", v),
+            None => std::env::remove_var("JX_DEV"),
+        }
     }
 
     #[test]

@@ -1857,6 +1857,14 @@ pub fn sync_button_states(
     }
 }
 
+fn dev_enabled() -> bool {
+    std::env::var("JX_DEV").is_ok_and(|v| v == "1")
+}
+
+fn f9_add_exp(pressed: bool, dev: bool, next_exp: i32) -> Option<i32> {
+    (pressed && dev).then(|| ((next_exp + 1) / 2).max(50))
+}
+
 /// Processes hotkeys (`F3`, `F5`, `Esc`, `F9`), blocks clicks over UI panels, and dispatches button actions.
 pub fn update_ui_input(
     keys: Res<ButtonInput<KeyCode>>,
@@ -1938,8 +1946,12 @@ pub fn update_ui_input(
         ui_state.quest_open = false;
         audio.play_ui(UiSound::WndOpenClose);
     }
-    if keys.just_pressed(KeyCode::F9) {
-        actions.add_exp = Some(((stats.next_exp + 1) / 2).max(50));
+    if let Some(amt) = f9_add_exp(
+        keys.just_pressed(KeyCode::F9),
+        dev_enabled(),
+        stats.next_exp,
+    ) {
+        actions.add_exp = Some(amt);
     }
     }
 
@@ -2473,6 +2485,14 @@ pub fn sync_skills_panel(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn f9_add_exp_requires_dev_flag() {
+        assert_eq!(f9_add_exp(true, false, 1000), None);
+        assert_eq!(f9_add_exp(false, true, 1000), None);
+        assert_eq!(f9_add_exp(true, true, 1000), Some(500));
+        assert_eq!(f9_add_exp(true, true, 10), Some(50));
+    }
 
     #[test]
     fn quest_tab_lines_switches_views() {

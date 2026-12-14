@@ -109,11 +109,23 @@ fn free_port() -> u16 {
 }
 
 fn start_server(data_root: &Path, db_path: &Path) -> Result<(ServerGuard, u16), String> {
+    start_server_dev(data_root, db_path, true)
+}
+
+fn start_server_dev(
+    data_root: &Path,
+    db_path: &Path,
+    dev: bool,
+) -> Result<(ServerGuard, u16), String> {
     let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_gameserver"))
-        .arg(data_root)
-        .arg(port.to_string())
-        .env("JX_DB_PATH", db_path)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gameserver"));
+    cmd.arg(data_root).arg(port.to_string()).env("JX_DB_PATH", db_path);
+    if dev {
+        cmd.env("JX_DEV", "1");
+    } else {
+        cmd.env_remove("JX_DEV");
+    }
+    let child = cmd
         .env_remove("JX_GAME_ROOT")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -393,6 +405,23 @@ fn faction_survives_logout_and_restart() -> Result<(), String> {
         1
     );
     assert_eq!(client.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn dev_commands_rejected_without_jx_dev() -> Result<(), String> {
+    let (db, root) = fixture("devoff");
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register nodev pw")?;
+    assert_eq!(a.command("login nodev pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    assert_eq!(a.command("selectchar Hero")?, ["ok Hero 53 50432 100864"]);
+    assert_eq!(a.command("addexp 500")?, ["fail dev_disabled"]);
+    assert_eq!(a.command("openshop 10")?, ["fail dev_disabled"]);
+    let stats = a.command("stats")?;
+    assert!(stats[0].contains("level=1 exp=0") && stats[0].contains("cash=0"));
+    assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())
 }
 
