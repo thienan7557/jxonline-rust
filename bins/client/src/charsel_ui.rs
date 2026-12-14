@@ -27,6 +27,9 @@ pub struct CharSelectState {
     pub pending_select: Option<i64>,
     pub pending_create: bool,
     pub pending_logout: bool,
+    pub pending_delete: Option<i64>,
+    pub confirm_delete: bool,
+    pub confirm_elapsed: f32,
     pub list_container: Option<Entity>,
     pub preview_container: Option<Entity>,
     pub preview_entities: Vec<Entity>,
@@ -64,6 +67,9 @@ pub struct CharSexRow;
 
 #[derive(Component)]
 pub struct CharLogoutBtn;
+
+#[derive(Component)]
+pub struct CharDelBtn;
 
 #[derive(Component)]
 pub struct CharListContainer;
@@ -387,7 +393,7 @@ pub fn spawn_charsel_ui(
     let new_btn = spawn_abs_button(commands, sel_view, 214.0, 547.0, 186.0, 30.0, "\\spr\\ui3\\login\\button_register_create_role.spr", files, images);
     commands.entity(new_btn).insert(CharNewBtn);
     let del_btn = spawn_abs_button(commands, sel_view, 404.0, 547.0, 186.0, 30.0, "\\spr\\ui3\\login\\button_register_del_role.spr", files, images);
-    commands.entity(del_btn).insert(crate::hud_ui::UiBlocker);
+    commands.entity(del_btn).insert(CharDelBtn);
     let logout_btn = spawn_abs_button(commands, sel_view, 594.0, 547.0, 120.0, 30.0, "\\spr\\ui3\\login\\button_huy.spr", files, images);
     commands.entity(logout_btn).insert(CharLogoutBtn);
     let prev_btn = spawn_abs_button(commands, sel_view, 32.0, 513.0, 28.0, 28.0, "\\Spr\\Ui3\\登入界面\\人物选择向左.spr", files, images);
@@ -551,6 +557,9 @@ pub fn spawn_charsel_ui(
         pending_select: None,
         pending_create: false,
         pending_logout: false,
+        pending_delete: None,
+        confirm_delete: std::env::var_os("JX_ARM_DELETE").is_some(),
+        confirm_elapsed: 0.0,
         list_container: Some(list_container),
         preview_container: Some(preview_container),
         preview_entities: Vec::new(),
@@ -565,6 +574,7 @@ pub fn spawn_charsel_ui(
 
 
 pub fn update_charsel_ui(
+    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     win: Query<&Window>,
     mut f: ResMut<Form>,
@@ -579,10 +589,20 @@ pub fn update_charsel_ui(
     prev_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharPrevBtn>>,
     next_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharNextBtn>>,
     cancel_create_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharCancelCreateBtn>>,
+    del_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharDelBtn>>,
 ) {
     if f.auth.phase != Phase::CharSelect || f.in_game {
         state.hovered = None;
+        state.confirm_delete = false;
+        state.confirm_elapsed = 0.0;
         return;
+    }
+    if state.confirm_delete {
+        state.confirm_elapsed += time.delta_secs();
+        if state.confirm_elapsed > 5.0 {
+            state.confirm_delete = false;
+            state.confirm_elapsed = 0.0;
+        }
     }
     let phys_cursor = win.iter().next().and_then(|w| w.physical_cursor_position());
     let hot_row = phys_cursor.and_then(|pt| {
@@ -594,6 +614,8 @@ pub fn update_charsel_ui(
     if mouse.just_released(MouseButton::Left) {
         if let Some(idx) = state.hovered {
             state.selected_idx = idx;
+            state.confirm_delete = false;
+            state.confirm_elapsed = 0.0;
             return;
         }
         let hot = |cn: &ComputedNode, tf: &UiGlobalTransform| {
@@ -608,6 +630,8 @@ pub fn update_charsel_ui(
         if let Some(v) = hot_series {
             f.auth.create_series = v;
         } else if new_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            state.confirm_delete = false;
+            state.confirm_elapsed = 0.0;
             f.auth.creating = true;
         } else if create_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             state.pending_create = true;
@@ -618,14 +642,30 @@ pub fn update_charsel_ui(
                 state.pending_select = Some(c.id);
             }
         } else if prev_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            state.confirm_delete = false;
+            state.confirm_elapsed = 0.0;
             let len = visible_char_count(f.auth.chars.len());
             if len > 0 {
                 state.selected_idx = (state.selected_idx + len - 1) % len;
             }
         } else if next_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            state.confirm_delete = false;
+            state.confirm_elapsed = 0.0;
             let len = visible_char_count(f.auth.chars.len());
             if len > 0 {
                 state.selected_idx = (state.selected_idx + 1) % len;
+            }
+        } else if del_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+            if let Some(c) = f.auth.chars.get(state.selected_idx) {
+                if state.confirm_delete {
+                    state.pending_delete = Some(c.id);
+                    state.confirm_delete = false;
+                    state.confirm_elapsed = 0.0;
+                } else {
+                    state.confirm_delete = true;
+                    state.confirm_elapsed = 0.0;
+                    f.status = format!("Bấm Xóa Nhân Vật lần nữa để xác nhận xóa {}!", c.name);
+                }
             }
         } else if let Some(v) = hot_sex {
             f.auth.create_sex = v;
@@ -868,6 +908,7 @@ pub fn sync_charsel_views(
     mut plate_name_q: Query<&mut Text, (With<CharPlateName>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateLevel>, Without<CharPropertyText>)>,
     mut plate_level_q: Query<&mut Text, (With<CharPlateLevel>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateName>, Without<CharPropertyText>)>,
     mut property_q: Query<&mut Text, (With<CharPropertyText>, Without<CharStatusText>, Without<CharNameText>, Without<CharExtraText>, Without<CharPlateName>, Without<CharPlateLevel>)>,
+    mut del_border_q: Query<&mut BorderColor, With<CharDelBtn>>,
 ) {
     let visible_len = visible_char_count(f.auth.chars.len());
     if visible_len > 0 && state.selected_idx >= visible_len {
@@ -899,6 +940,13 @@ pub fn sync_charsel_views(
         if t.0 != plate_level {
             t.0 = plate_level.clone();
         }
+    }
+    for mut b in &mut del_border_q {
+        *b = BorderColor::all(if state.confirm_delete {
+            Color::srgb(0.86, 0.31, 0.31)
+        } else {
+            BORDER_DIM
+        });
     }
     let property = if f.auth.creating {
         series_description(f.auth.create_series).to_string()

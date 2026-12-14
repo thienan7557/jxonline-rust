@@ -22,6 +22,7 @@ pub trait Store: Send + Sync {
         snap: &PersistedCharacter,
     ) -> Result<i64, StoreError>;
     fn load_character(&self, character_id: i64) -> Result<Option<PersistedCharacter>, StoreError>;
+    fn delete_character(&self, account_id: i64, character_id: i64) -> Result<bool, StoreError>;
     // From v2, save_core stores the whole row.
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError>;
 }
@@ -571,6 +572,17 @@ FROM characters WHERE id = ?1";
             .map_err(db_err)
     }
 
+    fn delete_character(&self, account_id: i64, character_id: i64) -> Result<bool, StoreError> {
+        let conn = self.lock()?;
+        let n = conn
+            .execute(
+                "DELETE FROM characters WHERE id = ?1 AND account_id = ?2",
+                params![character_id, account_id],
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError> {
         validate_snap(snap)?;
         let conn = self.lock()?;
@@ -789,6 +801,18 @@ impl Store for InMemoryStore {
     fn load_character(&self, character_id: i64) -> Result<Option<PersistedCharacter>, StoreError> {
         let state = self.lock()?;
         Ok(state.characters.get(&character_id).cloned())
+    }
+
+    fn delete_character(&self, account_id: i64, character_id: i64) -> Result<bool, StoreError> {
+        let mut state = self.lock()?;
+        let owned = state
+            .characters
+            .get(&character_id)
+            .is_some_and(|c| c.account_id == account_id);
+        if owned {
+            state.characters.remove(&character_id);
+        }
+        Ok(owned)
     }
 
     fn save_core(&self, snap: &PersistedCharacter) -> Result<(), StoreError> {

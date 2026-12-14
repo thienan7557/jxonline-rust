@@ -224,6 +224,12 @@ impl AuthFlow {
                     }
                     return Vec::new();
                 }
+                if trimmed.starts_with("ok delchar") {
+                    self.chars = std::mem::take(&mut self.pending_chars);
+                    self.creating = self.chars.is_empty();
+                    self.status = "Đã xóa nhân vật.".into();
+                    return Vec::new();
+                }
                 if trimmed.starts_with("ok createchar") {
                     self.creating_inflight = false;
                     let Some(id) = trimmed
@@ -347,6 +353,8 @@ pub fn auth_error_text(msg: &str) -> Option<String> {
         Some("Tài khoản đã tồn tại — hãy đăng nhập.".into())
     } else if rest.starts_with("name_taken") {
         Some("Tên nhân vật đã có người dùng — hãy chọn tên khác.".into())
+    } else if rest.starts_with("char_online") {
+        Some("Nhân vật đang trực tuyến, không thể xóa.".into())
     } else if rest.starts_with("no_character") {
         Some("Nhân vật không còn tồn tại — danh sách đã được làm mới.".into())
     } else if rest.starts_with("selectchar_first") {
@@ -1957,6 +1965,9 @@ fn send_charsel_actions(
     if state.pending_logout {
         state.pending_logout = false;
         let _ = net.tx.send("logout".to_string());
+    }
+    if let Some(id) = state.pending_delete.take() {
+        let _ = net.tx.send(format!("delchar {id}"));
     }
 }
 
@@ -3739,6 +3750,24 @@ mod tests {
             flow.entered,
             Some(("Hero".to_string(), 53, 50432, 100864))
         );
+    }
+
+    #[test]
+    fn delchar_reply_replaces_list_and_opens_create_when_empty() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("char 4 Other 2 53 50432 100864");
+        flow.on_reply("ok listchars 2");
+        assert_eq!(flow.chars.len(), 2);
+        flow.on_reply("char 4 Other 2 53 50432 100864");
+        assert!(flow.on_reply("ok delchar 3").is_empty());
+        assert_eq!(flow.chars.len(), 1);
+        assert_eq!(flow.chars[0].name, "Other");
+        assert!(!flow.creating);
+        assert!(flow.status.contains("Đã xóa"));
+        flow.on_reply("ok delchar 4");
+        assert!(flow.chars.is_empty());
+        assert!(flow.creating);
     }
 
     #[test]

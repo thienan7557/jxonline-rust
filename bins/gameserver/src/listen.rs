@@ -961,6 +961,7 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                 | "login"
                 | "listchars"
                 | "createchar"
+                | "delchar"
                 | "enter"
                 | "selectchar"
                 | "logout"
@@ -1152,6 +1153,47 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
                     snap.level, snap.world, snap.x, snap.y, snap.series, snap.sex
                 ),
                 Err(crate::store::StoreError::NameTaken) => "fail name_taken\n".to_string(),
+                Err(e) => format!("fail {e}\n"),
+            }
+        }
+        "delchar" => {
+            if session.account.is_none() {
+                return "fail login first\n".to_string();
+            }
+            let Some(account_id) = session.account_id else {
+                return "fail login first\n".to_string();
+            };
+            let Some(target_id) = parts.next().and_then(|v| v.parse::<i64>().ok()) else {
+                return "fail delchar <id>\n".to_string();
+            };
+            {
+                let accounts = world.accounts.lock().expect("accounts");
+                let online = accounts.values().any(|a| {
+                    a.role.as_ref().is_some_and(|r| r.character_id == target_id)
+                        || a.pending_close
+                            .as_ref()
+                            .is_some_and(|p| p.id == target_id)
+                });
+                if online {
+                    return "fail char_online\n".to_string();
+                }
+            }
+            match world.store.delete_character(account_id, target_id) {
+                Ok(true) => match world.store.list_characters(account_id) {
+                    Ok(chars) => {
+                        let mut out = String::new();
+                        for c in &chars {
+                            out.push_str(&format!(
+                                "char {} {} {} {} {} {} {} {}\n",
+                                c.id, c.name, c.level, c.world, c.x, c.y, c.series, c.sex
+                            ));
+                        }
+                        out.push_str(&format!("ok delchar {target_id}\n"));
+                        out
+                    }
+                    Err(e) => format!("fail {e}\n"),
+                },
+                Ok(false) => "fail no_character\n".to_string(),
                 Err(e) => format!("fail {e}\n"),
             }
         }
@@ -2928,5 +2970,62 @@ mod tests {
         let out = command(&format!("move {} {} stand", cpos.0, cpos.1), &mut sc, &world);
         assert!(!out.contains("chat ChatA hello world"), "late joiner must not receive earlier chat: {out}");
         assert!(out.contains("chat ChatA second message\n"), "{out}");
+    }
+
+    #[test]
+    fn delchar_validates_ownership_and_online_state() {
+        let Some(world) = test_world() else { return };
+        let mut sa = Session::default();
+        assert_eq!(command("register dela delpw", &mut sa, &world), "ok register\n");
+        assert_eq!(command("login dela delpw", &mut sa, &world), "ok\n");
+        assert!(command("createchar DelA", &mut sa, &world).contains("ok createchar"));
+        assert!(command("createchar DelB", &mut sa, &world).contains("ok createchar"));
+        let ids: Vec<i64> = world
+            .store
+            .list_characters(
+                world
+                    .store
+                    .authenticate("dela", "delpw")
+                    .unwrap()
+                    .expect("account id"),
+            )
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        let (id_a, id_b) = (ids[0], ids[1]);
+
+        let mut sb = Session::default();
+        assert_eq!(command("register delb delpw", &mut sb, &world), "ok register\n");
+        assert_eq!(command("login delb delpw", &mut sb, &world), "ok\n");
+        assert_eq!(command(&format!("delchar {id_a}"), &mut sb, &world), "fail no_character\n");
+
+        assert_eq!(
+            command(&format!("selectchar {id_a}"), &mut sa, &world),
+            format!("ok DelA 53 50432 100864\n")
+        );
+        assert_eq!(command(&format!("delchar {id_a}"), &mut sa, &world), "fail char_online\n");
+        assert_eq!(command("quit", &mut sa, &world), "bye\n");
+
+        let mut sa2 = Session::default();
+        assert_eq!(command("login dela delpw", &mut sa2, &world), "ok\n");
+        let out = command(&format!("delchar {id_a}"), &mut sa2, &world);
+        assert!(out.ends_with(&format!("ok delchar {id_a}\n")), "{out}");
+        assert!(out.contains("DelB"), "{out}");
+        assert!(!out.contains("DelA"), "{out}");
+        let remaining = world
+            .store
+            .list_characters(
+                world
+                    .store
+                    .authenticate("dela", "delpw")
+                    .unwrap()
+                    .expect("account id"),
+            )
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, id_b);
+        assert_eq!(command(&format!("delchar {id_a}"), &mut sa2, &world), "fail no_character\n");
     }
 }
