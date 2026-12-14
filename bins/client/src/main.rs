@@ -898,6 +898,7 @@ fn main() {
                     charsel_ui::sync_preview,
                 )
                     .chain(),
+                hud_ui::sync_quest_panel,
                 animate_player,
                 sync_player_hp_bar,
                 report,
@@ -1652,6 +1653,9 @@ fn enter_game(
         ui_state.inventory_open = true;
     } else if show_tip {
         ui_state.inventory_open = true;
+    }
+    if std::env::var_os("JX_OPEN_QUEST").is_some() {
+        ui_state.quest_open = true;
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
     minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);

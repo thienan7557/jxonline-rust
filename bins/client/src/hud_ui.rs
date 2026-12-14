@@ -138,6 +138,10 @@ pub struct PlayerStats {
     pub cash: i32,
     pub active_skill: u16,
     pub skills: Vec<SkillEntry>,
+    pub task33: i32,
+    pub task28: i32,
+    pub task29: i32,
+    pub task30: i32,
 }
 
 impl Default for PlayerStats {
@@ -180,6 +184,10 @@ impl Default for PlayerStats {
             cash: 0,
             active_skill: 53,
             skills: Vec::new(),
+            task33: 0,
+            task28: 0,
+            task29: 0,
+            task30: 0,
         }
     }
 }
@@ -245,6 +253,10 @@ impl PlayerStats {
                 "fight" => self.fight_state = val,
                 "sex" => self.sex = val,
                 "cash" => self.cash = val.max(0),
+                "task33" => self.task33 = val.max(0),
+                "t28" => self.task28 = val.max(0),
+                "t29" => self.task29 = val.max(0),
+                "t30" => self.task30 = val.max(0),
                 _ => {}
             }
         }
@@ -303,6 +315,7 @@ pub struct InGameUiState {
     pub status_open: bool,
     pub skills_open: bool,
     pub inventory_open: bool,
+    pub quest_open: bool,
     pub pointer_over_ui: bool,
     pub target: Option<TargetInfo>,
     pub map_name: String,
@@ -333,11 +346,18 @@ pub struct StatusPanel;
 #[derive(Component)]
 pub struct SkillsPanel;
 
+#[derive(Component)]
+pub struct QuestPanel;
+
+#[derive(Component)]
+pub struct QuestLine(pub usize);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Always,
     Status,
     Skills,
+    Quest,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -348,8 +368,10 @@ pub enum HudBtnAction {
     ToggleStatus,
     ToggleInventory,
     ToggleSkills,
+    ToggleQuest,
     CloseStatus,
     CloseSkills,
+    CloseQuest,
     AddStat(&'static str),
     SkillRowAction(usize),
 }
@@ -805,6 +827,7 @@ pub fn spawn_in_game_ui(
                 (278.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\物品.spr", HudBtnAction::ToggleInventory),
                 (324.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\武功.spr", HudBtnAction::ToggleSkills),
                 (370.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\跑步.spr", HudBtnAction::ToggleRun),
+                (497.0, "\\spr\\Ui3\\按钮条按钮\\任务按钮.spr", HudBtnAction::ToggleQuest),
                 (429.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\打坐.spr", HudBtnAction::ToggleSit),
             ] {
                 wrap.spawn((
@@ -846,7 +869,6 @@ pub fn spawn_in_game_ui(
                 (406.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\帮派.spr"),
                 (451.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\骑马.spr"),
                 (474.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\交易.spr"),
-                (497.0, 534.0, 20.0, 20.0, "\\spr\\Ui3\\按钮条按钮\\任务按钮.spr"),
                 (520.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\pk.spr"),
                 (543.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\录像按钮.spr"),
             ] {
@@ -973,6 +995,9 @@ pub fn spawn_in_game_ui(
 
     // 6. Skills Window (F5)
     spawn_skills_panel(commands, &font, open_panels, files, images);
+
+    // 7. Quest Journal (toolbar Task button / F6)
+    spawn_quest_panel(commands, &font, open_panels, files, images);
 }
 
 fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &str, open: bool) {
@@ -1354,6 +1379,140 @@ fn spawn_skills_panel(
 }
 
 
+fn spawn_quest_panel(
+    commands: &mut Commands,
+    font: &Handle<Font>,
+    open: bool,
+    files: &Files,
+    images: &mut Assets<Image>,
+) {
+    commands
+        .spawn((
+            crate::GameUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(182.0),
+                top: Val::Px(60.0),
+                width: Val::Px(433.0),
+                height: Val::Px(300.0),
+                display: if open { Display::Flex } else { Display::None },
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            GlobalZIndex(24),
+            UiBlocker,
+            QuestPanel,
+        ))
+        .with_children(|panel| {
+            spawn_ui_sprite_full(panel, files, images, "\\Spr\\Ui3\\任务记事\\任务记事.spr", 0.0, 0.0, 433.0, 300.0);
+            spawn_ui_sprite(panel, files, images, "\\Spr\\Ui3\\任务记事\\任务记事－分页.spr", 18.0, 42.0, 397.0, 255.0);
+
+            for (left, w) in [(19.0, 99.0), (118.0, 99.0), (217.0, 99.0), (316.0, 100.0)] {
+                panel.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(24.0),
+                        width: Val::Px(w),
+                        height: Val::Px(18.0),
+                        ..default()
+                    },
+                    UiBlocker,
+                ));
+            }
+
+            for i in 0..8usize {
+                panel.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(24.0),
+                        top: Val::Px(48.0 + i as f32 * 16.0),
+                        width: Val::Px(382.0),
+                        height: Val::Px(14.0),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Text::new(""),
+                    txt_nowrap(),
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    TextColor(Color::srgb_u8(218, 255, 165)),
+                    QuestLine(i),
+                ));
+            }
+
+            panel
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(209.0),
+                        top: Val::Px(277.0),
+                        width: Val::Px(205.0),
+                        height: Val::Px(19.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Quest, HudBtnAction::CloseQuest),
+                ))
+                .with_children(|b| {
+                    if let Some(spr) = files.spr("\\spr\\Ui3\\任务记事\\任务记事－关闭.spr") {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(202.0),
+                                    height: Val::Px(16.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
+                    }
+                });
+        });
+}
+
+pub fn sync_quest_panel(
+    f: Res<Form>,
+    stats: Res<PlayerStats>,
+    ui_state: Res<InGameUiState>,
+    mut panel_q: Query<&mut Node, With<QuestPanel>>,
+    mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), Without<QuestPanel>>,
+) {
+    if !f.in_game {
+        return;
+    }
+    let want_disp = if ui_state.quest_open {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut panel_q {
+        if node.display != want_disp {
+            node.display = want_disp;
+        }
+    }
+    if !ui_state.quest_open {
+        return;
+    }
+    let lines = quest_lines(stats.task33, stats.task28, stats.task29, stats.task30);
+    for (line, mut t, mut node) in &mut lines_q {
+        match lines.get(line.0) {
+            Some(text) => {
+                t.0 = text.clone();
+                node.display = Display::Flex;
+            }
+            None => {
+                node.display = Display::None;
+            }
+        }
+    }
+}
+
+
 /// Sync button enabled/active/highlight flags from latest stats & player state.
 pub fn sync_button_states(
     f: Res<Form>,
@@ -1413,6 +1572,11 @@ pub fn sync_button_states(
                 b.disabled = false;
                 b.active = ui_state.skills_open;
                 b.highlight = stats.skill_pts > 0 || ui_state.skills_open;
+            }
+            HudBtnAction::ToggleQuest => {
+                b.disabled = false;
+                b.active = ui_state.quest_open;
+                b.highlight = ui_state.quest_open;
             }
             HudBtnAction::AddStat(_) => {
                 b.disabled = stats.attr_pts <= 0;
@@ -1490,6 +1654,7 @@ pub fn update_ui_input(
         ui_state.inventory_open = !ui_state.inventory_open;
         if ui_state.inventory_open {
             ui_state.skills_open = false;
+            ui_state.quest_open = false;
         }
         audio.play_ui(UiSound::WndOpenClose);
     }
@@ -1497,15 +1662,28 @@ pub fn update_ui_input(
         ui_state.skills_open = !ui_state.skills_open;
         if ui_state.skills_open {
             ui_state.inventory_open = false;
+            ui_state.quest_open = false;
+        }
+        audio.play_ui(UiSound::WndOpenClose);
+    }
+    if keys.just_pressed(KeyCode::F6) {
+        ui_state.quest_open = !ui_state.quest_open;
+        if ui_state.quest_open {
+            ui_state.skills_open = false;
+            ui_state.inventory_open = false;
         }
         audio.play_ui(UiSound::WndOpenClose);
     }
     if keys.just_pressed(KeyCode::Escape)
-        && (ui_state.status_open || ui_state.skills_open || ui_state.inventory_open)
+        && (ui_state.status_open
+            || ui_state.skills_open
+            || ui_state.inventory_open
+            || ui_state.quest_open)
     {
         ui_state.status_open = false;
         ui_state.skills_open = false;
         ui_state.inventory_open = false;
+        ui_state.quest_open = false;
         audio.play_ui(UiSound::WndOpenClose);
     }
     if keys.just_pressed(KeyCode::F9) {
@@ -1527,6 +1705,7 @@ pub fn update_ui_input(
             PanelKind::Always => true,
             PanelKind::Status => ui_state.status_open,
             PanelKind::Skills => ui_state.skills_open,
+            PanelKind::Quest => ui_state.quest_open,
         };
         let hot = panel_visible
             && !btn.disabled
@@ -1564,16 +1743,26 @@ pub fn update_ui_input(
                     ui_state.inventory_open = !ui_state.inventory_open;
                     if ui_state.inventory_open {
                         ui_state.skills_open = false;
+                        ui_state.quest_open = false;
                     }
                 }
                 HudBtnAction::ToggleSkills => {
                     ui_state.skills_open = !ui_state.skills_open;
                     if ui_state.skills_open {
                         ui_state.inventory_open = false;
+                        ui_state.quest_open = false;
+                    }
+                }
+                HudBtnAction::ToggleQuest => {
+                    ui_state.quest_open = !ui_state.quest_open;
+                    if ui_state.quest_open {
+                        ui_state.skills_open = false;
+                        ui_state.inventory_open = false;
                     }
                 }
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
+                HudBtnAction::CloseQuest => ui_state.quest_open = false,
 
 
                 HudBtnAction::AddStat(stat) => actions.add_stat = Some(stat),
@@ -1597,7 +1786,7 @@ pub fn update_ui_input(
         }
 
         let (fill, edge) = match btn.action {
-            HudBtnAction::CloseStatus | HudBtnAction::CloseSkills => (
+            HudBtnAction::CloseStatus | HudBtnAction::CloseSkills | HudBtnAction::CloseQuest => (
                 if hot { BG_CLOSE_HI } else { BG_CLOSE },
                 if hot { BORDER_GOLD_HI } else { BORDER_GOLD },
             ),
@@ -1785,6 +1974,26 @@ pub fn sync_status_panel(
     }
 }
 
+pub fn quest_lines(task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
+    let mut lines = Vec::new();
+    lines.push(match task33 {
+        0 => "Nhiệm vụ tân thủ: Gặp Võ Sư ở Ba Lăng Huyện (phí 50 lượng).".to_string(),
+        2 => "Giai đoạn 1: Đánh bại Mộc Cọc.".to_string(),
+        4 => "Giai đoạn 2: Đánh bại Bao Cát.".to_string(),
+        6 => "Giai đoạn 3: Đánh bại Mộc Nhân.".to_string(),
+        v if v >= 10 => "Hoàn thành nhiệm vụ tân thủ: đã học Khinh Công.".to_string(),
+        v => format!("Nhiệm vụ tân thủ: giai đoạn {v}."),
+    });
+    for (label, cur) in [("Mộc Cọc", t28), ("Bao Cát", t29), ("Mộc Nhân", t30)] {
+        let done = if cur >= 50 { " ✓" } else { "" };
+        lines.push(format!("{label}: {}/50{done}", cur.min(50).max(0)));
+    }
+    if task33 >= 10 {
+        lines.push("Khinh Công (210): Space/chuột phải để nhảy.".to_string());
+    }
+    lines
+}
+
 fn skill_detail(stats: &PlayerStats, catalog: &SkillCatalog) -> (String, String) {
     match stats
         .skills
@@ -1869,6 +2078,40 @@ pub fn sync_skills_panel(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn quest_lines_stages_and_counters() {
+        let fresh = quest_lines(0, 0, 0, 0);
+        assert!(fresh[0].contains("Võ Sư"), "{}", fresh[0]);
+        assert_eq!(fresh[1], "Mộc Cọc: 0/50");
+        assert_eq!(fresh.len(), 4);
+
+        let mid = quest_lines(2, 37, 0, 0);
+        assert!(mid[0].contains("Giai đoạn 1"), "{}", mid[0]);
+        assert_eq!(mid[1], "Mộc Cọc: 37/50");
+
+        let done_stage = quest_lines(4, 50, 50, 0);
+        assert!(done_stage[0].contains("Giai đoạn 2"), "{}", done_stage[0]);
+        assert_eq!(done_stage[2], "Bao Cát: 50/50 ✓");
+
+        let finished = quest_lines(10, 50, 50, 50);
+        assert!(finished[0].contains("Khinh Công"), "{}", finished[0]);
+        assert!(finished.iter().any(|l| l.contains("Space")), "{finished:?}");
+
+        let clamped = quest_lines(6, 99, 0, 0);
+        assert_eq!(clamped[1], "Mộc Cọc: 50/50 ✓");
+    }
+
+    #[test]
+    fn apply_stat_line_parses_quest_keys() {
+        let mut stats = PlayerStats::default();
+        stats.apply_stat_line("stat level=3 cash=250 task33=4 t28=50 t29=12 t30=0");
+        assert_eq!(stats.task33, 4);
+        assert_eq!(stats.task28, 50);
+        assert_eq!(stats.task29, 12);
+        assert_eq!(stats.task30, 0);
+        assert_eq!(stats.cash, 250);
+    }
 
     #[test]
     fn skill_detail_cases() {

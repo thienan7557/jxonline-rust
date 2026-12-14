@@ -713,7 +713,7 @@ impl CharacterStats {
             self.faction.replace(' ', "_")
         };
         format!(
-            "stat series={} level={} exp={} next={} hp={} hpmax={} mp={} mpmax={} sp={} spmax={} str={} dex={} vit={} eng={} attr={} spoint={} ws={} rs={} dmg={} dmgmax={} ar={} def={} rphy={} rcold={} rlight={} rfire={} rpois={} run={} sit={} fight={} sex={} faction={} cash={}\n",
+            "stat series={} level={} exp={} next={} hp={} hpmax={} mp={} mpmax={} sp={} spmax={} str={} dex={} vit={} eng={} attr={} spoint={} ws={} rs={} dmg={} dmgmax={} ar={} def={} rphy={} rcold={} rlight={} rfire={} rpois={} run={} sit={} fight={} sex={} faction={} cash={} task33={} t28={} t29={} t30={}\n",
             self.series,
             self.level,
             self.exp,
@@ -746,7 +746,11 @@ impl CharacterStats {
             self.fight_state,
             self.sex,
             faction,
-            self.cash
+            self.cash,
+            self.tasks.get(&33).copied().unwrap_or(0),
+            self.task_temps.get(&28).copied().unwrap_or(0),
+            self.task_temps.get(&29).copied().unwrap_or(0),
+            self.task_temps.get(&30).copied().unwrap_or(0)
         )
     }
 
