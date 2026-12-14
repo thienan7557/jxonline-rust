@@ -317,10 +317,24 @@ pub fn sync_charsel_ui(
     mouse: Res<ButtonInput<MouseButton>>,
     mut state: ResMut<CharSelectState>,
     mut commands: Commands,
-    mut overlay_q: Query<&mut Node, With<CharSelectOverlay>>,
-    mut status_q: Query<&mut Text, With<CharStatusText>>,
-    mut name_q: Query<&mut Text, With<CharNameText>>,
-    mut extra_q: Query<(&mut Node, &mut Text), With<CharExtraText>>,
+    mut overlay_q: Query<&mut Node, (With<CharSelectOverlay>, Without<CharExtraText>)>,
+    mut status_q: Query<
+        &mut Text,
+        (With<CharStatusText>, Without<CharNameText>, Without<CharExtraText>),
+    >,
+    mut name_q: Query<
+        &mut Text,
+        (With<CharNameText>, Without<CharStatusText>, Without<CharExtraText>),
+    >,
+    mut extra_q: Query<
+        (&mut Node, &mut Text),
+        (
+            With<CharExtraText>,
+            Without<CharStatusText>,
+            Without<CharNameText>,
+            Without<CharSelectOverlay>,
+        ),
+    >,
     mut row_q: Query<
         (&CharRow, &mut BackgroundColor, &mut BorderColor),
         Without<CharSelectOverlay>,
