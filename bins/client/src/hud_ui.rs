@@ -316,6 +316,7 @@ pub struct InGameUiState {
     pub skills_page: usize,
     pub inventory_open: bool,
     pub quest_open: bool,
+    pub quest_tab: usize,
     pub pointer_over_ui: bool,
     pub target: Option<TargetInfo>,
     pub map_name: String,
@@ -374,6 +375,7 @@ pub enum HudBtnAction {
     CloseQuest,
     SkillsPrevPage,
     SkillsNextPage,
+    QuestTab(usize),
     AddStat(&'static str),
     SkillRowAction(usize),
 }
@@ -1517,17 +1519,20 @@ fn spawn_quest_panel(
             spawn_ui_sprite_full(panel, files, images, "\\Spr\\Ui3\\任务记事\\任务记事.spr", 0.0, 0.0, 433.0, 300.0);
             spawn_ui_sprite(panel, files, images, "\\Spr\\Ui3\\任务记事\\任务记事－分页.spr", 18.0, 42.0, 397.0, 255.0);
 
-            for (left, w) in [(19.0, 99.0), (118.0, 99.0), (217.0, 99.0), (316.0, 100.0)] {
+            for (left, tab) in [(18.0, 0usize), (217.0, 1usize)] {
                 panel.spawn((
                     Node {
                         position_type: PositionType::Absolute,
                         left: Val::Px(left),
                         top: Val::Px(24.0),
-                        width: Val::Px(w),
+                        width: Val::Px(198.0),
                         height: Val::Px(18.0),
+                        border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
-                    UiBlocker,
+                    BackgroundColor(Color::NONE),
+                    BorderColor::all(Color::NONE),
+                    HudBtn::new(PanelKind::Quest, HudBtnAction::QuestTab(tab)),
                 ));
             }
 
@@ -1608,7 +1613,13 @@ pub fn sync_quest_panel(
     if !ui_state.quest_open {
         return;
     }
-    let lines = quest_lines(stats.task33, stats.task28, stats.task29, stats.task30);
+    let lines = quest_tab_lines(
+        ui_state.quest_tab.min(1),
+        stats.task33,
+        stats.task28,
+        stats.task29,
+        stats.task30,
+    );
     for (line, mut t, mut node) in &mut lines_q {
         match lines.get(line.0) {
             Some(text) => {
@@ -1791,6 +1802,7 @@ pub fn update_ui_input(
     if keys.just_pressed(KeyCode::F6) {
         ui_state.quest_open = !ui_state.quest_open;
         if ui_state.quest_open {
+            ui_state.quest_tab = 0;
             ui_state.skills_open = false;
             ui_state.inventory_open = false;
         }
@@ -1879,9 +1891,13 @@ pub fn update_ui_input(
                 HudBtnAction::ToggleQuest => {
                     ui_state.quest_open = !ui_state.quest_open;
                     if ui_state.quest_open {
+                        ui_state.quest_tab = 0;
                         ui_state.skills_open = false;
                         ui_state.inventory_open = false;
                     }
+                }
+                HudBtnAction::QuestTab(tab) => {
+                    ui_state.quest_tab = tab.min(1);
                 }
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
@@ -1934,6 +1950,10 @@ pub fn update_ui_input(
                     )
                 }
             }
+            HudBtnAction::QuestTab(_) => (
+                Color::NONE,
+                if hot { BORDER_GOLD_HI } else { Color::NONE },
+            ),
             HudBtnAction::SkillsPrevPage | HudBtnAction::SkillsNextPage => (
                 Color::NONE,
                 if btn.disabled {
@@ -2118,6 +2138,14 @@ pub fn sync_status_panel(
     }
 }
 
+pub fn quest_tab_lines(tab: usize, task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
+    if tab == 1 {
+        vec!["Chưa có ghi chép cá nhân.".to_string()]
+    } else {
+        quest_lines(task33, t28, t29, t30)
+    }
+}
+
 pub fn quest_lines(task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push(match task33 {
@@ -2229,6 +2257,16 @@ pub fn sync_skills_panel(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn quest_tab_lines_switches_views() {
+        let system = quest_tab_lines(0, 2, 10, 0, 0);
+        assert!(system[0].contains("Giai đoạn 1"), "{}", system[0]);
+        assert_eq!(system[1], "Mộc Cọc: 10/50");
+        let personal = quest_tab_lines(1, 2, 10, 0, 0);
+        assert_eq!(personal, vec!["Chưa có ghi chép cá nhân.".to_string()]);
+        assert_eq!(quest_tab_lines(9, 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
+    }
 
     #[test]
     fn quest_lines_stages_and_counters() {
