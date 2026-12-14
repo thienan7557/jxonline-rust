@@ -27,7 +27,7 @@ pub struct CharSelectState {
     pub pending_logout: bool,
     pub list_container: Option<Entity>,
     pub row_entities: Vec<Entity>,
-    pub last_sig: Vec<(i64, String, i32)>,
+    pub last_sig: Vec<(i64, String, i32, i32, i32)>,
     pub last_name_text: String,
     pub last_status_text: String,
 }
@@ -43,6 +43,18 @@ pub struct CharNewBtn;
 
 #[derive(Component)]
 pub struct CharCreateBtn;
+
+#[derive(Component)]
+pub struct CharSeriesBtn(pub i32);
+
+#[derive(Component)]
+pub struct CharSexBtn(pub i32);
+
+#[derive(Component)]
+pub struct CharSeriesRow;
+
+#[derive(Component)]
+pub struct CharSexRow;
 
 #[derive(Component)]
 pub struct CharLogoutBtn;
@@ -67,10 +79,29 @@ pub fn extra_char_count(total: usize) -> usize {
     total.saturating_sub(MAX_VISIBLE_CHARS)
 }
 
-pub fn char_signature(chars: &[CharEntry]) -> Vec<(i64, String, i32)> {
+pub fn series_label(series: i32) -> &'static str {
+    match series {
+        0 => "Kim",
+        1 => "Mộc",
+        2 => "Thủy",
+        3 => "Hỏa",
+        4 => "Thổ",
+        _ => "?",
+    }
+}
+
+pub fn sex_label(sex: i32) -> &'static str {
+    match sex {
+        0 => "Nam",
+        1 => "Nữ",
+        _ => "?",
+    }
+}
+
+pub fn char_signature(chars: &[CharEntry]) -> Vec<(i64, String, i32, i32, i32)> {
     chars
         .iter()
-        .map(|c| (c.id, c.name.clone(), c.level))
+        .map(|c| (c.id, c.name.clone(), c.level, c.series, c.sex))
         .collect()
 }
 
@@ -218,6 +249,106 @@ pub fn spawn_charsel_ui(commands: &mut Commands, font: Handle<Font>) {
         .id();
     commands.entity(panel).add_child(name_text);
 
+    let series_row = commands
+        .spawn((Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            align_items: AlignItems::Center,
+            width: Val::Percent(100.0),
+            display: Display::None,
+            ..default()
+        }, CharSeriesRow))
+        .with_children(|b| {
+            b.spawn((
+                Text::new("Ngũ hành:"),
+                TextLayout {
+                    linebreak: LineBreak::NoWrap,
+                    ..default()
+                },
+                text_font(15.0),
+                TextColor(TEXT_DIM),
+            ));
+            for (value, label) in [(0, "Kim"), (1, "Mộc"), (2, "Thủy"), (3, "Hỏa"), (4, "Thổ")] {
+                b.spawn((
+                    Node {
+                        width: Val::Px(66.0),
+                        height: Val::Px(36.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_OPT),
+                    BorderColor::all(BORDER_DIM),
+                    CharSeriesBtn(value),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextLayout {
+                            linebreak: LineBreak::NoWrap,
+                            ..default()
+                        },
+                        text_font(14.0),
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+            }
+        })
+        .id();
+    commands.entity(panel).add_child(series_row);
+
+    let sex_row = commands
+        .spawn((Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            align_items: AlignItems::Center,
+            width: Val::Percent(100.0),
+            display: Display::None,
+            ..default()
+        }, CharSexRow))
+        .with_children(|b| {
+            b.spawn((
+                Text::new("Giới tính:"),
+                TextLayout {
+                    linebreak: LineBreak::NoWrap,
+                    ..default()
+                },
+                text_font(15.0),
+                TextColor(TEXT_DIM),
+            ));
+            for (value, label) in [(0, "Nam"), (1, "Nữ")] {
+                b.spawn((
+                    Node {
+                        width: Val::Px(84.0),
+                        height: Val::Px(36.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_OPT),
+                    BorderColor::all(BORDER_DIM),
+                    CharSexBtn(value),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextLayout {
+                            linebreak: LineBreak::NoWrap,
+                            ..default()
+                        },
+                        text_font(14.0),
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+            }
+        })
+        .id();
+    commands.entity(panel).add_child(sex_row);
+
     let create_btn = commands
         .spawn((
             button_node(),
@@ -282,6 +413,8 @@ pub fn update_charsel_ui(
     new_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharNewBtn>>,
     create_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharCreateBtn>>,
     logout_q: Query<(&ComputedNode, &UiGlobalTransform), With<CharLogoutBtn>>,
+    series_q: Query<(&CharSeriesBtn, &ComputedNode, &UiGlobalTransform)>,
+    sex_q: Query<(&CharSexBtn, &ComputedNode, &UiGlobalTransform)>,
 ) {
     if f.auth.phase != Phase::CharSelect || f.in_game {
         state.hovered = None;
@@ -302,7 +435,17 @@ pub fn update_charsel_ui(
         let hot = |cn: &ComputedNode, tf: &UiGlobalTransform| {
             cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt))
         };
-        if new_q.iter().any(|(cn, tf)| hot(cn, tf)) {
+        let hot_series = series_q
+            .iter()
+            .find_map(|(btn, cn, tf)| hot(cn, tf).then_some(btn.0));
+        let hot_sex = sex_q
+            .iter()
+            .find_map(|(btn, cn, tf)| hot(cn, tf).then_some(btn.0));
+        if let Some(v) = hot_series {
+            f.auth.create_series = v;
+        } else if let Some(v) = hot_sex {
+            f.auth.create_sex = v;
+        } else if new_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             f.auth.creating = true;
         } else if create_q.iter().any(|(cn, tf)| hot(cn, tf)) {
             state.pending_create = true;
@@ -321,9 +464,24 @@ pub fn sync_charsel_ui(
     mut commands: Commands,
     mut overlay_q: Query<
         &mut Node,
-        (With<CharSelectOverlay>, Without<CharExtraText>, Without<CharListContainer>),
+        (
+            With<CharSelectOverlay>,
+            Without<CharExtraText>,
+            Without<CharListContainer>,
+            Without<CharSeriesRow>,
+            Without<CharSexRow>,
+        ),
     >,
-    mut list_q: Query<&mut Node, (With<CharListContainer>, Without<CharExtraText>, Without<CharSelectOverlay>)>,
+    mut list_q: Query<
+        &mut Node,
+        (
+            With<CharListContainer>,
+            Without<CharExtraText>,
+            Without<CharSelectOverlay>,
+            Without<CharSeriesRow>,
+            Without<CharSexRow>,
+        ),
+    >,
     mut status_q: Query<
         &mut Text,
         (With<CharStatusText>, Without<CharNameText>, Without<CharExtraText>),
@@ -340,11 +498,41 @@ pub fn sync_charsel_ui(
             Without<CharNameText>,
             Without<CharSelectOverlay>,
             Without<CharListContainer>,
+            Without<CharSeriesRow>,
+            Without<CharSexRow>,
         ),
     >,
     mut row_q: Query<
         (&CharRow, &mut BackgroundColor, &mut BorderColor),
-        Without<CharSelectOverlay>,
+        (Without<CharSelectOverlay>, Without<CharSeriesBtn>, Without<CharSexBtn>),
+    >,
+    mut series_btn_q: Query<
+        (&CharSeriesBtn, &mut BackgroundColor, &mut BorderColor),
+        (Without<CharRow>, Without<CharSexBtn>),
+    >,
+    mut sex_btn_q: Query<
+        (&CharSexBtn, &mut BackgroundColor, &mut BorderColor),
+        (Without<CharRow>, Without<CharSeriesBtn>),
+    >,
+    mut series_row_q: Query<
+        &mut Node,
+        (
+            With<CharSeriesRow>,
+            Without<CharSelectOverlay>,
+            Without<CharListContainer>,
+            Without<CharSexRow>,
+            Without<CharExtraText>,
+        ),
+    >,
+    mut sex_row_q: Query<
+        &mut Node,
+        (
+            With<CharSexRow>,
+            Without<CharSelectOverlay>,
+            Without<CharListContainer>,
+            Without<CharSeriesRow>,
+            Without<CharExtraText>,
+        ),
     >,
 ) {
     let open = f.auth.phase == Phase::CharSelect && !f.in_game;
@@ -353,14 +541,31 @@ pub fn sync_charsel_ui(
     }
 
     let win_h = win.iter().next().map(|w| w.height()).unwrap_or(600.0);
-    let overhead = if extra_char_count(f.auth.chars.len()) > 0 {
+    let mut overhead = if extra_char_count(f.auth.chars.len()) > 0 {
         308.0
     } else {
         279.0
     };
+    if f.auth.creating {
+        overhead += 96.0;
+    }
     let list_cap = (win_h - 40.0 - overhead).max(80.0);
     for mut n in &mut list_q {
         n.max_height = Val::Px(list_cap);
+    }
+    for mut n in &mut series_row_q {
+        n.display = if f.auth.creating {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for mut n in &mut sex_row_q {
+        n.display = if f.auth.creating {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
 
     let sig = char_signature(&f.auth.chars);
@@ -390,7 +595,13 @@ pub fn sync_charsel_ui(
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(format!("{} · Cấp {}", c.name, c.level)),
+                            Text::new(format!(
+                                "{} · Cấp {} · {} · {}",
+                                c.name,
+                                c.level,
+                                series_label(c.series),
+                                sex_label(c.sex)
+                            )),
                             TextLayout {
                                 linebreak: LineBreak::NoWrap,
                                 ..default()
@@ -454,6 +665,24 @@ pub fn sync_charsel_ui(
         };
         *border = BorderColor::all(if hot { BORDER_GOLD_HI } else { BORDER_DIM });
     }
+    for (btn, mut bg, mut border) in &mut series_btn_q {
+        let selected = f.auth.create_series == btn.0;
+        bg.0 = if selected { BG_OPT_HOVER } else { BG_OPT };
+        *border = BorderColor::all(if selected {
+            BORDER_GOLD_HI
+        } else {
+            BORDER_DIM
+        });
+    }
+    for (btn, mut bg, mut border) in &mut sex_btn_q {
+        let selected = f.auth.create_sex == btn.0;
+        bg.0 = if selected { BG_OPT_HOVER } else { BG_OPT };
+        *border = BorderColor::all(if selected {
+            BORDER_GOLD_HI
+        } else {
+            BORDER_DIM
+        });
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +697,8 @@ mod tests {
             world: 53,
             x: 0,
             y: 0,
+            series: 1,
+            sex: 0,
         }
     }
 
@@ -479,7 +710,26 @@ mod tests {
         assert_ne!(char_signature(&a), char_signature(&reordered));
         let leveled = vec![entry(1, "Alpha", 3), entry(2, "Beta", 5)];
         assert_ne!(char_signature(&a), char_signature(&leveled));
+        let mut series_changed = a.clone();
+        series_changed[0].series = 2;
+        assert_ne!(char_signature(&a), char_signature(&series_changed));
+        let mut sex_changed = a.clone();
+        sex_changed[1].sex = 1;
+        assert_ne!(char_signature(&a), char_signature(&sex_changed));
         assert!(char_signature(&[]).is_empty());
+    }
+
+    #[test]
+    fn series_and_sex_labels() {
+        assert_eq!(series_label(0), "Kim");
+        assert_eq!(series_label(1), "Mộc");
+        assert_eq!(series_label(2), "Thủy");
+        assert_eq!(series_label(3), "Hỏa");
+        assert_eq!(series_label(4), "Thổ");
+        assert_eq!(series_label(9), "?");
+        assert_eq!(sex_label(0), "Nam");
+        assert_eq!(sex_label(1), "Nữ");
+        assert_eq!(sex_label(-1), "?");
     }
 
     #[test]

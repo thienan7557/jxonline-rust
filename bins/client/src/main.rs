@@ -51,6 +51,8 @@ pub struct CharEntry {
     pub world: i32,
     pub x: i32,
     pub y: i32,
+    pub series: i32,
+    pub sex: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,8 @@ pub struct AuthFlow {
     pub creating: bool,
     pub list_loaded: bool,
     pub new_char_name: String,
+    pub create_series: i32,
+    pub create_sex: i32,
     pub auto_direct: bool,
     pub status: String,
     pub entered: Option<(String, i32, i32, i32)>,
@@ -91,6 +95,8 @@ impl AuthFlow {
             creating: false,
             list_loaded: false,
             new_char_name: String::new(),
+            create_series: 1,
+            create_sex: 0,
             auto_direct: false,
             status: String::new(),
             entered: None,
@@ -110,7 +116,10 @@ impl AuthFlow {
         }
         self.status.clear();
         self.creating_inflight = true;
-        Some(format!("createchar {name}"))
+        Some(format!(
+            "createchar {name} {} {}",
+            self.create_series, self.create_sex
+        ))
     }
 
     pub fn retry_listchars(&mut self) -> String {
@@ -129,6 +138,8 @@ impl AuthFlow {
         if trimmed.starts_with("fail login first") {
             self.status = "Phiên đăng nhập đã hết — hãy đăng nhập lại.".into();
             self.phase = Phase::Login;
+            self.create_series = 1;
+            self.create_sex = 0;
             self.chars.clear();
             self.pending_chars.clear();
             self.creating = false;
@@ -158,6 +169,8 @@ impl AuthFlow {
             self.chars.clear();
             self.pending_chars.clear();
             self.new_char_name.clear();
+            self.create_series = 1;
+            self.create_sex = 0;
             self.creating = false;
             self.register_mode = false;
             self.status.clear();
@@ -293,9 +306,14 @@ impl AuthFlow {
 
 pub fn parse_char_line(msg: &str) -> Option<CharEntry> {
     let tokens: Vec<&str> = msg.split_whitespace().collect();
-    if tokens.len() != 7 || tokens[0] != "char" {
+    if (tokens.len() != 7 && tokens.len() != 9) || tokens[0] != "char" {
         return None;
     }
+    let (series, sex) = if tokens.len() == 9 {
+        (tokens[7].parse().ok()?, tokens[8].parse().ok()?)
+    } else {
+        (1, 0)
+    };
     Some(CharEntry {
         id: tokens[1].parse().ok()?,
         name: tokens[2].to_string(),
@@ -303,6 +321,8 @@ pub fn parse_char_line(msg: &str) -> Option<CharEntry> {
         world: tokens[4].parse().ok()?,
         x: tokens[5].parse().ok()?,
         y: tokens[6].parse().ok()?,
+        series,
+        sex,
     })
 }
 
@@ -328,6 +348,10 @@ pub fn auth_error_text(msg: &str) -> Option<String> {
         Some("Nhân vật không còn tồn tại — danh sách đã được làm mới.".into())
     } else if rest.starts_with("selectchar_first") {
         Some("Hãy chọn một nhân vật để vào game.".into())
+    } else if rest.starts_with("bad_series") {
+        Some("Ngũ hành không hợp lệ.".into())
+    } else if rest.starts_with("bad_sex") {
+        Some("Giới tính không hợp lệ.".into())
     } else if rest.starts_with("createchar") {
         Some("Tên nhân vật không hợp lệ.".into())
     } else {
@@ -338,7 +362,11 @@ pub fn auth_error_text(msg: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelAction {
     Select(String),
-    Create(String),
+    Create {
+        name: String,
+        series: i32,
+        sex: i32,
+    },
     Logout,
 }
 
@@ -354,12 +382,36 @@ pub fn parse_panel_action(s: &str) -> Option<PanelAction> {
         }
         return Some(PanelAction::Select(token.to_string()));
     }
-    if let Some(name) = trimmed.strip_prefix("create:") {
-        let name = name.trim();
+    if let Some(rest) = trimmed.strip_prefix("create:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        if parts.len() > 3 {
+            return None;
+        }
+        let name = parts[0].trim();
         if name.is_empty() {
             return None;
         }
-        return Some(PanelAction::Create(name.to_string()));
+        let series = if parts.len() >= 2 {
+            match parts[1].trim().parse::<i32>() {
+                Ok(v) if (0..=4).contains(&v) => v,
+                _ => return None,
+            }
+        } else {
+            1
+        };
+        let sex = if parts.len() >= 3 {
+            match parts[2].trim().parse::<i32>() {
+                Ok(v) if (0..=1).contains(&v) => v,
+                _ => return None,
+            }
+        } else {
+            0
+        };
+        return Some(PanelAction::Create {
+            name: name.to_string(),
+            series,
+            sex,
+        });
     }
     None
 }
@@ -3338,9 +3390,11 @@ fn panel_driver(
             }
             f.panel_driver_done = true;
         }
-        PanelAction::Create(name) => {
+        PanelAction::Create { name, series, sex } => {
             f.auth.creating = true;
             f.auth.new_char_name = name;
+            f.auth.create_series = series;
+            f.auth.create_sex = sex;
             submit_create(&mut f, &net);
             if !f.auth.creating_inflight {
                 warn!("JX_PANEL_ACTION create was not sent: {}", f.auth.status);
@@ -3397,7 +3451,7 @@ fn shot(
         .and_then(|v| parse_panel_action(&v))
     {
         match action {
-            PanelAction::Select(_) | PanelAction::Create(_) => in_game_ready,
+            PanelAction::Select(_) | PanelAction::Create { .. } => in_game_ready,
             PanelAction::Logout => f.panel_logout_sent && f.auth.phase == Phase::Login,
         }
     } else if std::env::var("JX_AUTOPANEL").is_ok() {
@@ -3495,8 +3549,25 @@ mod tests {
                 world: 53,
                 x: 50432,
                 y: 100864,
+                series: 1,
+                sex: 0,
             })
         );
+        assert_eq!(
+            parse_char_line("char 3 Hero 7 53 50432 100864 2 1"),
+            Some(CharEntry {
+                id: 3,
+                name: "Hero".to_string(),
+                level: 7,
+                world: 53,
+                x: 50432,
+                y: 100864,
+                series: 2,
+                sex: 1,
+            })
+        );
+        assert_eq!(parse_char_line("char 3 Hero 7 53 50432 100864 2 1 extra"), None);
+        assert_eq!(parse_char_line("char 3 Hero 7 53 50432 100864 x 1"), None);
         assert_eq!(parse_char_line("char 3 Hero 7 53 50432"), None);
         assert_eq!(parse_char_line("char 3 Hero 7 53 50432 100864 extra"), None);
         assert_eq!(parse_char_line("ok Hero 7 53 50432 100864"), None);
@@ -3575,7 +3646,11 @@ mod tests {
         flow.on_reply("char 3 Hero 7 53 50432 100864");
         flow.on_reply("ok listchars 1");
         flow.new_char_name = "NewHero".to_string();
+        flow.create_series = 3;
+        flow.create_sex = 1;
         assert!(flow.on_reply("ok logout").is_empty());
+        assert_eq!(flow.create_series, 1);
+        assert_eq!(flow.create_sex, 0);
         assert_eq!(flow.phase, Phase::Login);
         assert!(flow.chars.is_empty());
         assert!(flow.pending_chars.is_empty());
@@ -3653,6 +3728,8 @@ mod tests {
             world: 53,
             x: 1,
             y: 2,
+            series: 1,
+            sex: 0,
         });
         flow.creating_inflight = true;
         assert_eq!(
@@ -3691,7 +3768,7 @@ mod tests {
         flow.new_char_name = "Hero".to_string();
         assert_eq!(
             flow.on_submit_create(),
-            Some("createchar Hero".to_string())
+            Some("createchar Hero 1 0".to_string())
         );
         assert!(flow.creating_inflight);
         assert_eq!(flow.on_submit_create(), None);
@@ -3705,7 +3782,12 @@ mod tests {
         let mut flow2 = flow_in_char_select();
         flow2.on_reply("ok listchars 0");
         flow2.new_char_name = "Hero".to_string();
-        assert!(flow2.on_submit_create().is_some());
+        flow2.create_series = 2;
+        flow2.create_sex = 1;
+        assert_eq!(
+            flow2.on_submit_create(),
+            Some("createchar Hero 2 1".to_string())
+        );
         assert!(flow2.on_reply("fail name_taken").is_empty());
         assert!(!flow2.creating_inflight);
         assert!(flow2.creating);
@@ -3759,6 +3841,8 @@ mod tests {
             world: 53,
             x: 1,
             y: 2,
+            series: 1,
+            sex: 0,
         });
         flow.creating_inflight = true;
         assert!(flow.on_reply("fail connection lost").is_empty());
@@ -3781,6 +3865,8 @@ mod tests {
             world: 53,
             x: 1,
             y: 2,
+            series: 1,
+            sex: 0,
         });
         flow.creating_inflight = true;
         assert_eq!(flow.retry_listchars(), "listchars");
@@ -3879,8 +3965,31 @@ mod tests {
         );
         assert_eq!(
             parse_panel_action("create:  Hero  "),
-            Some(PanelAction::Create("Hero".to_string()))
+            Some(PanelAction::Create {
+                name: "Hero".to_string(),
+                series: 1,
+                sex: 0,
+            })
         );
+        assert_eq!(
+            parse_panel_action("create:Hero:2"),
+            Some(PanelAction::Create {
+                name: "Hero".to_string(),
+                series: 2,
+                sex: 0,
+            })
+        );
+        assert_eq!(
+            parse_panel_action("create:Hero:2:1"),
+            Some(PanelAction::Create {
+                name: "Hero".to_string(),
+                series: 2,
+                sex: 1,
+            })
+        );
+        assert_eq!(parse_panel_action("create:Hero:5"), None);
+        assert_eq!(parse_panel_action("create:Hero:2:2"), None);
+        assert_eq!(parse_panel_action("create:Hero:x"), None);
         assert_eq!(parse_panel_action("logout"), Some(PanelAction::Logout));
         assert_eq!(parse_panel_action("  logout  "), Some(PanelAction::Logout));
         assert_eq!(parse_panel_action("frobnicate"), None);
