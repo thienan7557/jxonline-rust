@@ -244,3 +244,37 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
   - `out/shots/m6-minimap-title.png` — 800x600, minimap thu gọn, chuỗi `Ba Lăng Huyện` hiện đầy đủ ngay dưới hộp minimap (cùng hàng tọa độ `516, 1021` phía trên).
   - `out/shots/m6-minimap-title-expanded.png` — 800x600, chế độ mở rộng, chuỗi `Bản đồ · Ba Lăng Huyện (516, 1021)` nằm trên khung bản đồ, không bị che.
   - Ghi chú chụp: màn hình máy đang khóa nên `JX_SHOT` mặc định (surface cửa sổ) ra ảnh đen; đã chụp bằng camera render-target tạm thời (hook local, đã khôi phục `main.rs`, không nằm trong commit) để lấy đúng frame render của client thật.
+
+## M3.2 — test giao thức đầu-cuối vòng luyện cấp 1–20
+
+### Test mới
+
+- `leveling_loop_kill_loot_equip_stats_and_relog` trong `bins/gameserver/tests/protocol_persistence.rs` (chỉ thêm test + helper, không sửa test cũ, không sửa production code).
+- Server chạy tiến trình con cổng 0, DB tạm `JX_DB_PATH` qua `fixture("leveling")` + `start_server_dev(.., false)` (`JX_DEV` bị bỏ khỏi env): không dùng `addexp`/`JX_DEV` cho EXP; không chạm `data/server.sqlite`, không mở `accounts.txt`, không chạy binary server clone.
+
+### Quái mẫu và drop table
+
+- Bãi quái Ba Lăng: nhân vật mới bắt đầu `53 50432 100864`, đi đúng đường test mẫu hiện có: `move 51456 98816` → `move 52148 97217` (2 lệnh, mỗi lệnh trong hạn `|dx|<=1200`, `|dy|<=2400`; test assert `ok move` và `fight=1` ngoài khu an toàn).
+- Quái mẫu: 梅花鹿 (hươu) quanh `(52148,97217)`, lv 1–5, `Kind=0`; test còn chọn 白猪/金猫 lv≤5 khi cần. Dòng `NpcS.txt` của 梅花鹿 (row 44) có `DropRateFile=\settings\item\npcdroprate.ini` nên `has_drops=true`; trong `NpcS.txt` 203/252 dòng quái có `DropRateFile` (196 `ncdroprate.ini` + 7 `armydroprate.ini`), 梅花鹿/白猪/金猫 đều thuộc nhóm này.
+- Đường rơi thực tế (`listen.rs` nhánh `CombatStep::Kill` + `item.rs`): mỗi quái `has_drops` luôn rơi tiền (`roll_money_drop`), và `roll_equip_drop(npc_level, uid, seed)` rơi trang bị xác suất 65% (`splitmix(seed ^ ...) % 100 < 65`); pool là template có `item.level <= max_lv` với `max_lv=((npc_level+9)/10).clamp(1,5)`. Với quái lv 1–5 → `max_lv=1`: catalog `data/server/settings/item/*.txt` có 50 template level 1, trong đó 30 mặc được bởi nam lv1 (`req_level<=1`, `req_sex=None/0`), 27 món có thuộc tính nền (`defense>0` hoặc `min_dmg/max_dmg>0`, gồm vũ khí/áo/giày/đai/mũ/bao tay); 3 món còn lại là nhẫn/dây chuyền/ngọc bội không có chỉ số nền nên test không chọn làm món trang bị để khẳng định.
+- Test lặp giết tối đa 60 lần (sleep 60ms khi `miss`, tối đa 10s/quái) cho tới khi có ít nhất 1 món mặc được + có ít nhất 1 món khác trong túi. Lần chạy local (thuần deterministic theo tick frame): **2 lần giết**, món đầu rơi ở lần giết 1 (`uid=4`, 草鞋, detail=5).
+
+### Chuỗi lệnh và khẳng định
+
+- `register` → `login` → `createchar Hero` → `selectchar Hero` (male, series 木=1, lv1). `stats`: `level=1 exp=0 cash=0`; sau 2 lệnh `move` → `fight=1`.
+- Vòng `attack <npc_id>` lặp tới khi dòng `kill <id> <gained> <levels>` xuất hiện. Trước/sau lần giết đầu: `stats` qua `stat_line` cho `exp 0 → 45` (level giữ 1, khớp `gained=45` từ dòng `kill`), `gained>0`, không gọi `addexp`.
+- Rơi đồ: sau mỗi kill, `npcs <x> <y> 600 1200` liệt kê `drop <id> ... item ... <name>`; test khẳng định có dòng `drop` item trên đất rồi `pickup <drop_id>` → phản hồi chứa `bag ...` với `uid` mới; `inv` có món đó trong túi.
+- Đối chiếu catalog: test đọc `data/server/settings/item/{meleeweapon,rangeweapon,armor,ring,amulet,boot,belt,helm,cuff,pendant}.txt` bằng `jx_data::DataRoot`/`TabFile` (GBK decode sẵn) và dựng lại đúng logic loader: `detail` (`具体类别`), `particular` (`详细类别`), `level` (`等级`), `req_level` (`需求属性*类型=36`, mặc định 1 nếu level<=1), `req_sex` (`类型=38`, 0=Nam/1=Nữ/None), min/max damage/defense từ `基础属性*类型` 28/29/30. Mỗi món nhặt được assert khớp template (kể cả `req_level` sau khi giảm bởi dòng ma thuật `42` và `quality`: 0 nếu `magic=none`, 1 nếu có ma thuật). Khi giết có thể rơi xen món nữ/`req_level>1` (ví dụ 牛皮靴 req_level 3, 女式防具); test vẫn nhặt vào túi nhưng chỉ chọn món mặc được (req_level <= level hiện tại, req_sex Nam/None) để trang bị.
+- Trang bị: `equip <uid>` → dòng `eq <slot> ...` và `stat` trong phản hồi; assert item `eq` khớp item vừa nhặt và khớp template. Tính chỉ số kỳ vọng từ template + các dòng ma thuật *đang active* theo `active_count` trong dòng `eq`:
+  - Áo/giày/đai/mũ/bao tay (`detail 2,5,6,7,8`, `template.defense>0`): `def = (dex + dex_b)/4 + (template.defense*(100+def_pct)+50)/100` (attr 98/150).
+  - Vũ khí (`detail 0,1`, `min_dmg/max_dmg>0`): `dmg = (str+str_b)/5 + 1 + (min_dmg*(100+dmg_pct)+50)/100 + flat_dmg` và `dmgmax` tương tự với `max_dmg.max(min_dmg)` (attr 97/121..125/126).
+  - Assert `stat_line` sau trang bị đúng công thức và chỉ số tương ứng tăng (`def` hoặc `dmgmax` tăng so với trước equip). Lần chạy local chọn 草鞋 (template `defense=7`, không có ma thuật ảnh hưởng def): **`def 8 → 15`**.
+- Bền vững: trước `quit`, assert `inv` có đúng 1 dòng `eq` (uid chọn) và >=1 dòng `bag` (món thứ hai). `quit` → dựng server mới trên cùng DB tạm (`JX_DB_PATH`), `login` → `selectchar Hero` (world 53). `inv` sau relog có tập dòng `eq` và `bag` **giống hệt** trước khi quit; các trường `stat_line` ổn định (`series level exp next str dex vit eng attr spoint ws rs dmg dmgmax ar def rphy rcold rlight rfire rpois sex faction cash hpmax mpmax spmax`) **giữ nguyên** (riêng hp/mp/sp hiện tại và run/sit/fight không so vì có thể đổi theo tick/relog).
+
+### Điểm gãy / ghi chú
+
+- Không phát hiện điểm gãy rơi/nhặt/trang bị/stat_line trên tuyến 1–20: không sửa `combat.rs`, không sửa `listen.rs`/`lua_vm.rs`/script Đường Môn.
+- Dữ liệu drop hiện tại: pool rơi trang bị lọc theo `template.level` chứ không lọc `req_sex`/`req_level`, nên quái lv1–5 có thể rơi đồ nữ hoặc `牛皮靴` (req_level 3) không mặc được ở lv1; test xử lý bằng cách tiếp tục vòng lặp giết có giới hạn (không phải bug chặn tuyến, ghi lại để quyết định sau nếu muốn sửa pool).
+- Nhánh assert vũ khí (`detail 0/1`) đã cài trong test nhưng các lần chạy local hiện đều rơi 草鞋 (do RNG drop neo theo frame tick ổn định); nhánh `detail 2/5/6/7/8` đã được chạy thực tế.
+- Test mới chạy xanh: `cargo test -p gameserver --test protocol_persistence leveling_loop_kill_loot_equip_stats_and_relog` (pass 10/10 lần chạy lặp local); toàn bộ `protocol_persistence` 8/8 pass.
+- Gate `~/harness/gates/verify.sh .` chạy ở bước riêng sau khi hoàn tất; cây làm việc đang có thay đổi dở của worker M2.2/M2.4 ở `listen.rs`, `lua_vm.rs`, `巴陵县_唐门弟子对话.lua` (không stage/commit bởi lát này).

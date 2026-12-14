@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -666,5 +667,731 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
     assert!(closed, "no non-shop NPC dialog reachable near the smith");
     assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
     assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct CatalogTemplate {
+    name: String,
+    detail: u8,
+    particular: u8,
+    level: i32,
+    req_level: i32,
+    req_sex: Option<u8>,
+    min_dmg: i32,
+    max_dmg: i32,
+    defense: i32,
+}
+
+fn load_catalog_templates(root: &Path) -> Result<Vec<CatalogTemplate>, String> {
+    let data = jx_data::DataRoot::open(root).map_err(|e| format!("open data root: {e}"))?;
+    let files: [(&str, u8); 10] = [
+        (r"\settings\item\meleeweapon.txt", 0),
+        (r"\settings\item\rangeweapon.txt", 1),
+        (r"\settings\item\armor.txt", 2),
+        (r"\settings\item\ring.txt", 3),
+        (r"\settings\item\amulet.txt", 4),
+        (r"\settings\item\boot.txt", 5),
+        (r"\settings\item\belt.txt", 6),
+        (r"\settings\item\helm.txt", 7),
+        (r"\settings\item\cuff.txt", 8),
+        (r"\settings\item\pendant.txt", 9),
+    ];
+    let mut out = Vec::new();
+    for (vpath, default_detail) in files {
+        let txt = data
+            .read_text(vpath)
+            .map_err(|e| format!("read {vpath}: {e}"))?;
+        let tab = jx_data::TabFile::parse(&txt);
+        for row in 2..=tab.height() {
+            let name = tab.get(row, "名称").unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let detail = tab
+                .get_int(row, "具体类别", default_detail as i32)
+                .clamp(0, 9) as u8;
+            let particular = tab.get_int(row, "详细类别", 0).clamp(0, 255) as u8;
+            let level = tab.get_int(row, "等级", 1).clamp(1, 10);
+            let (mut min_dmg, mut max_dmg, mut defense) = (0, 0, 0);
+            for i in 1..=3 {
+                let ty = tab.get_int(row, &format!("基础属性{i}类型"), 0);
+                let vmin = tab.get_int(row, &format!("基础属性{i}最小值"), 0);
+                let vmax = tab
+                    .get_int(row, &format!("基础属性{i}最大值"), vmin)
+                    .max(vmin);
+                let avg = (vmin + vmax) / 2;
+                match ty {
+                    28 => min_dmg += avg.max(0),
+                    29 => max_dmg += avg.max(0),
+                    30 => defense += avg.max(0),
+                    _ => {}
+                }
+            }
+            if min_dmg > max_dmg {
+                max_dmg = min_dmg;
+            }
+            let mut req_level = None;
+            let mut req_sex = None;
+            for i in 1..=6 {
+                let ty = tab.get_int(row, &format!("需求属性{i}类型"), 0);
+                let val = tab.get_int(row, &format!("需求属性{i}数值"), -1);
+                match ty {
+                    36 => req_level = Some(val.max(1)),
+                    38 if val == 0 || val == 1 => req_sex = Some(val as u8),
+                    _ => {}
+                }
+            }
+            let req_level =
+                req_level.unwrap_or_else(|| if level <= 1 { 1 } else { (level - 1) * 7 });
+            out.push(CatalogTemplate {
+                name,
+                detail,
+                particular,
+                level,
+                req_level,
+                req_sex,
+                min_dmg,
+                max_dmg,
+                defense,
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ItemSnap {
+    uid: u32,
+    detail: u8,
+    particular: u8,
+    series: u8,
+    level: i32,
+    req_level: i32,
+    req_sex: i32,
+    quality: u8,
+    active_count: u8,
+    min_dmg: i32,
+    max_dmg: i32,
+    defense: i32,
+    price: i32,
+    magic: Vec<(u16, i32)>,
+    name: String,
+}
+
+impl ItemSnap {
+    fn same_identity(&self, other: &Self) -> bool {
+        self.uid == other.uid
+            && self.detail == other.detail
+            && self.particular == other.particular
+            && self.series == other.series
+            && self.level == other.level
+            && self.req_level == other.req_level
+            && self.req_sex == other.req_sex
+            && self.quality == other.quality
+            && self.min_dmg == other.min_dmg
+            && self.max_dmg == other.max_dmg
+            && self.defense == other.defense
+            && self.price == other.price
+            && self.magic == other.magic
+            && self.name == other.name
+    }
+}
+
+fn parse_item_line(line: &str) -> Option<ItemSnap> {
+    let t: Vec<&str> = line.split_whitespace().collect();
+    if t.len() < 18 || (t[0] != "bag" && t[0] != "eq") {
+        return None;
+    }
+    let magic = if t[15] == "none" {
+        Vec::new()
+    } else {
+        let mut rows = Vec::new();
+        for part in t[15].split(',') {
+            let (attr, val) = part.split_once(':')?;
+            rows.push((attr.parse().ok()?, val.parse().ok()?));
+        }
+        rows
+    };
+    Some(ItemSnap {
+        uid: t[2].parse().ok()?,
+        detail: t[3].parse().ok()?,
+        particular: t[4].parse().ok()?,
+        series: t[5].parse().ok()?,
+        level: t[6].parse().ok()?,
+        req_level: t[7].parse().ok()?,
+        req_sex: t[8].parse().ok()?,
+        quality: t[9].parse().ok()?,
+        active_count: t[10].parse().ok()?,
+        min_dmg: t[11].parse().ok()?,
+        max_dmg: t[12].parse().ok()?,
+        defense: t[13].parse().ok()?,
+        price: t[14].parse().ok()?,
+        magic,
+        name: t[17].to_string(),
+    })
+}
+
+fn stat_map(lines: &[String]) -> Option<HashMap<String, String>> {
+    let line = lines.iter().find(|l| l.starts_with("stat "))?;
+    Some(
+        line.split_whitespace()
+            .skip(1)
+            .filter_map(|tok| tok.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    )
+}
+
+fn stat_int(stats: &HashMap<String, String>, key: &str) -> Result<i32, String> {
+    stats
+        .get(key)
+        .ok_or_else(|| format!("missing stat {key}"))?
+        .parse()
+        .map_err(|e| format!("bad stat {key}: {e}"))
+}
+
+struct MonsterSnap {
+    id: u32,
+    x: i32,
+    y: i32,
+    level: i32,
+    name: String,
+}
+
+fn parse_monsters(lines: &[String]) -> Vec<MonsterSnap> {
+    lines
+        .iter()
+        .filter(|l| l.starts_with("npc "))
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            if t.len() < 12 || t[6] != "0" || t[10] == "dead" {
+                return None;
+            }
+            Some(MonsterSnap {
+                id: t[1].parse().ok()?,
+                x: t[2].parse().ok()?,
+                y: t[3].parse().ok()?,
+                level: t[7].parse().ok()?,
+                name: t[11].to_string(),
+            })
+        })
+        .collect()
+}
+
+struct GroundDropSnap {
+    id: u32,
+    x: i32,
+    y: i32,
+    is_item: bool,
+    item_level: i32,
+    name: String,
+}
+
+fn parse_drops(lines: &[String]) -> Vec<GroundDropSnap> {
+    lines
+        .iter()
+        .filter(|l| l.starts_with("drop "))
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            if t.len() < 5 {
+                return None;
+            }
+            let is_item = t[4] == "item";
+            let item_level = if is_item {
+                t.get(7).and_then(|v| v.parse().ok()).unwrap_or(0)
+            } else {
+                0
+            };
+            let name = if is_item {
+                t.get(8).copied().unwrap_or("").to_string()
+            } else {
+                String::new()
+            };
+            Some(GroundDropSnap {
+                id: t[1].parse().ok()?,
+                x: t[2].parse().ok()?,
+                y: t[3].parse().ok()?,
+                is_item,
+                item_level,
+                name,
+            })
+        })
+        .collect()
+}
+
+fn expected_req_level(tpl: &CatalogTemplate, item: &ItemSnap) -> i32 {
+    let mut req_level = tpl.req_level;
+    for (idx, (attr, val)) in item.magic.iter().enumerate() {
+        if idx % 2 == 0 && *attr == 42 {
+            req_level = (req_level * (100 - *val).max(10) / 100).max(1);
+        }
+    }
+    req_level
+}
+
+fn find_catalog<'a>(
+    catalog: &'a [CatalogTemplate],
+    snap: &ItemSnap,
+) -> Option<&'a CatalogTemplate> {
+    catalog.iter().find(|t| {
+        t.name == snap.name
+            && t.detail == snap.detail
+            && t.particular == snap.particular
+            && t.level == snap.level
+    })
+}
+
+#[test]
+fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
+    let (db, root) = fixture("leveling");
+    let catalog = load_catalog_templates(&root)?;
+    let account = "leveler";
+    let char_name = "Hero";
+    let (selected_uid, eq_before_quit, bag_before_quit, stats_before_quit) = {
+        let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+        let mut client = Client::connect(port, &mut server)?;
+        assert_eq!(client.command(&format!("register {account} pw"))?, ["ok register"]);
+        assert_eq!(client.command(&format!("login {account} pw"))?, ["ok"]);
+        let created = client.command(&format!("createchar {char_name}"))?;
+        if !created
+            .last()
+            .is_some_and(|l| l.starts_with("ok createchar"))
+        {
+            return Err(format!("createchar: {created:?}"));
+        }
+        assert_eq!(
+            client.command(&format!("selectchar {char_name}"))?,
+            ["ok Hero 53 50432 100864"]
+        );
+        let initial = stat_map(&client.command("stats")?).ok_or("initial stats")?;
+        assert_eq!(stat_int(&initial, "level")?, 1);
+        assert_eq!(stat_int(&initial, "exp")?, 0);
+        assert_eq!(stat_int(&initial, "cash")?, 0);
+
+        let moved = client.command("move 51456 98816")?;
+        if !moved.last().is_some_and(|l| l.starts_with("ok move")) {
+            return Err(format!("move intermediate: {moved:?}"));
+        }
+        let moved = client.command("move 52148 97217")?;
+        if !moved.last().is_some_and(|l| l.starts_with("ok move")) {
+            return Err(format!("move to hunting ground: {moved:?}"));
+        }
+        let mut pos = (52148i32, 97217i32);
+        let mut current_stats = stat_map(&client.command("stats")?).ok_or("stats at ground")?;
+        assert_eq!(stat_int(&current_stats, "fight")?, 1);
+
+        let mut kills = 0u32;
+        let mut seen_drops: HashSet<u32> = HashSet::new();
+        let mut bag_uids: HashSet<u32> = HashSet::new();
+        let mut selected: Option<ItemSnap> = None;
+        let mut exp_before_first: Option<(i32, i32)> = None;
+        let mut exp_checked = false;
+        let mut first_item_kill = 0u32;
+        let deadline = Instant::now() + Duration::from_secs(90);
+
+        while kills < 60 && !(selected.is_some() && bag_uids.len() >= 2) {
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "hunting deadline after {kills} kills and {} bag items",
+                    bag_uids.len()
+                ));
+            }
+            let nearby = client.command(&format!("npcs {} {} 600 1200", pos.0, pos.1))?;
+            let mut monsters: Vec<MonsterSnap> = parse_monsters(&nearby)
+                .into_iter()
+                .filter(|m| {
+                    m.level <= 5
+                        && matches!(m.name.as_str(), "梅花鹿" | "白猪" | "金猫")
+                })
+                .collect();
+            monsters.sort_by_key(|m| {
+                i64::from(m.x - pos.0).pow(2) + i64::from(m.y - pos.1).pow(2)
+            });
+            let mut target = None;
+            for m in monsters {
+                if m.x == pos.0 && m.y == pos.1 {
+                    target = Some(m);
+                    break;
+                }
+                let mv = client.command(&format!("move {} {}", m.x, m.y))?;
+                if mv.iter().any(|l| l.starts_with("warp ")) {
+                    return Err(format!("died moving to monster {}: {mv:?}", m.id));
+                }
+                if mv.last().is_some_and(|l| l.starts_with("ok move")) {
+                    pos = (m.x, m.y);
+                    target = Some(m);
+                    break;
+                }
+            }
+            let Some(target) = target else {
+                return Err(format!(
+                    "no reachable low-level monster near {pos:?} after {kills} kills"
+                ));
+            };
+            if exp_before_first.is_none() {
+                let before = stat_map(&client.command("stats")?).ok_or("stats before kill")?;
+                exp_before_first = Some((
+                    stat_int(&before, "level")?,
+                    stat_int(&before, "exp")?,
+                ));
+            }
+            let mut killed = false;
+            let mut gained = 0i32;
+            let combat_start = Instant::now();
+            for _ in 0..200 {
+                if combat_start.elapsed() > Duration::from_secs(10) {
+                    return Err(format!(
+                        "monster {} not killed within deadline after {kills} kills",
+                        target.id
+                    ));
+                }
+                let reply = client.command(&format!("attack {}", target.id))?;
+                if reply.iter().any(|l| l.starts_with("warp ")) {
+                    return Err(format!(
+                        "died fighting monster {}: {reply:?}",
+                        target.id
+                    ));
+                }
+                if let Some(line) = reply.iter().find(|l| l.starts_with("kill ")) {
+                    let t: Vec<&str> = line.split_whitespace().collect();
+                    gained = t
+                        .get(2)
+                        .and_then(|v| v.parse::<i32>().ok())
+                        .unwrap_or(0);
+                    killed = true;
+                    break;
+                }
+                if reply.iter().any(|l| {
+                    matches!(
+                        l.as_str(),
+                        "fail dead" | "fail no_npc" | "fail too_far" | "fail safe_zone"
+                    )
+                }) {
+                    break;
+                }
+                if reply.iter().any(|l| l.starts_with("miss ")) {
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                if let Some(fail) = reply
+                    .iter()
+                    .find(|l| *l == "fail" || l.starts_with("fail "))
+                {
+                    return Err(format!("attack {} failed: {fail:?} in {reply:?}", target.id));
+                }
+            }
+            if !killed {
+                continue;
+            }
+            kills += 1;
+            current_stats = stat_map(&client.command("stats")?).ok_or("stats after kill")?;
+            if !exp_checked {
+                let (lb, eb) = exp_before_first.ok_or("exp baseline")?;
+                let la = stat_int(&current_stats, "level")?;
+                let ea = stat_int(&current_stats, "exp")?;
+                if gained <= 0 {
+                    return Err(format!("kill reported no exp gain: {gained}"));
+                }
+                if !(la > lb || ea > eb) {
+                    return Err(format!(
+                        "exp did not increase after first kill: before {lb}/{eb}, after {la}/{ea}"
+                    ));
+                }
+                if la == lb && ea != eb + gained {
+                    return Err(format!(
+                        "exp delta mismatch: before {eb}, gained {gained}, after {ea}"
+                    ));
+                }
+                exp_checked = true;
+            }
+            let drop_lines = client.command(&format!("npcs {} {} 600 1200", pos.0, pos.1))?;
+            for d in parse_drops(&drop_lines) {
+                if !seen_drops.insert(d.id) {
+                    continue;
+                }
+                if !d.is_item || bag_uids.len() >= 30 {
+                    continue;
+                }
+                let tpl0 = catalog
+                    .iter()
+                    .find(|t| t.name == d.name && t.level == d.item_level)
+                    .ok_or_else(|| {
+                        format!(
+                            "ground item {} level {} not in catalog",
+                            d.name, d.item_level
+                        )
+                    })?;
+                let _ = tpl0;
+                if d.x != pos.0 || d.y != pos.1 {
+                    let mv = client.command(&format!("move {} {}", d.x, d.y))?;
+                    if mv.last().is_some_and(|l| l.starts_with("ok move")) {
+                        pos = (d.x, d.y);
+                    }
+                }
+                let pickup = client.command(&format!("pickup {}", d.id))?;
+                let expected_ok = format!("ok pickup {}", d.id);
+                if pickup.last().map(String::as_str) != Some(expected_ok.as_str()) {
+                    return Err(format!("pickup {}: {pickup:?}", d.id));
+                }
+                let bag_line = pickup
+                    .iter()
+                    .rev()
+                    .find(|l| l.starts_with("bag "))
+                    .ok_or_else(|| format!("pickup {} no bag line: {pickup:?}", d.id))?;
+                let snap = parse_item_line(bag_line)
+                    .ok_or_else(|| format!("bad bag line: {bag_line}"))?;
+                if first_item_kill == 0 {
+                    first_item_kill = kills;
+                }
+                if !bag_uids.insert(snap.uid) {
+                    return Err(format!("duplicate bag uid {}: {pickup:?}", snap.uid));
+                }
+                let tpl = find_catalog(&catalog, &snap)
+                    .ok_or_else(|| format!("dropped item not in catalog: {snap:?}"))?;
+                let tpl_req_sex = tpl.req_sex.map(i32::from).unwrap_or(-1);
+                if snap.req_sex != tpl_req_sex
+                    || snap.min_dmg != tpl.min_dmg
+                    || snap.max_dmg != tpl.max_dmg
+                    || snap.defense != tpl.defense
+                {
+                    return Err(format!(
+                        "item {} differs from catalog template {:?}: {:?}",
+                        snap.name, tpl, snap
+                    ));
+                }
+                let expected_req = expected_req_level(tpl, &snap);
+                if snap.req_level != expected_req {
+                    return Err(format!(
+                        "item {} req_level {} != expected {}",
+                        snap.name, snap.req_level, expected_req
+                    ));
+                }
+                let expected_quality = if snap.magic.is_empty() { 0 } else { 1 };
+                if snap.quality != expected_quality {
+                    return Err(format!(
+                        "item {} quality {} != {}",
+                        snap.name, snap.quality, expected_quality
+                    ));
+                }
+                let cur_level = stat_int(&current_stats, "level")?;
+                let cur_sex = stat_int(&current_stats, "sex")?;
+                let equippable =
+                    snap.req_level <= cur_level && (snap.req_sex == -1 || snap.req_sex == cur_sex);
+                let has_template_stat = match snap.detail {
+                    0 | 1 => snap.min_dmg > 0 || snap.max_dmg > 0,
+                    2 | 5 | 6 | 7 | 8 => snap.defense > 0,
+                    _ => false,
+                };
+                if selected.is_none() && equippable && has_template_stat {
+                    selected = Some(snap);
+                }
+            }
+        }
+        if !exp_checked {
+            return Err(format!("no monster killed after {kills} kills"));
+        }
+        let selected = selected.ok_or_else(|| {
+            format!(
+                "no equippable template-stat item dropped after {kills} kills ({} bag items)",
+                bag_uids.len()
+            )
+        })?;
+        if bag_uids.len() < 2 {
+            return Err(format!(
+                "bag holds no second item after {kills} kills (uid {})",
+                selected.uid
+            ));
+        }
+        let stats_before_equip =
+            stat_map(&client.command("stats")?).ok_or("stats before equip")?;
+        let equip_reply = client.command(&format!("equip {}", selected.uid))?;
+        let expected_equip = format!("ok equip {}", selected.uid);
+        if equip_reply.last().map(String::as_str) != Some(expected_equip.as_str()) {
+            return Err(format!("equip {}: {equip_reply:?}", selected.uid));
+        }
+        let stats_after_equip = stat_map(&equip_reply)
+            .ok_or_else(|| format!("equip reply has no stat line: {equip_reply:?}"))?;
+        let eq_line = equip_reply
+            .iter()
+            .find(|l| {
+                l.starts_with("eq ")
+                    && parse_item_line(l).is_some_and(|s| s.uid == selected.uid)
+            })
+            .ok_or_else(|| format!("equip reply missing eq line: {equip_reply:?}"))?;
+        let eq_snap = parse_item_line(eq_line).ok_or("parse eq line")?;
+        if !eq_snap.same_identity(&selected) {
+            return Err(format!(
+                "equipped item changed: bag {:?} vs eq {:?}",
+                selected, eq_snap
+            ));
+        }
+        let mut str_b = 0i32;
+        let mut dex_b = 0i32;
+        let mut dmg_pct = 0i32;
+        let mut flat_dmg = 0i32;
+        let mut def_pct = 0i32;
+        for (idx, (attr, val)) in eq_snap.magic.iter().enumerate() {
+            let active = if idx % 2 == 0 {
+                true
+            } else {
+                (idx / 2) < eq_snap.active_count as usize
+            };
+            if !active {
+                continue;
+            }
+            match *attr {
+                97 => str_b += *val,
+                98 => dex_b += *val,
+                121..=125 => flat_dmg += *val,
+                126 => dmg_pct += *val,
+                150 => def_pct += *val,
+                _ => {}
+            }
+        }
+        let tpl = find_catalog(&catalog, &selected).ok_or("selected template missing")?;
+        match selected.detail {
+            2 | 5 | 6 | 7 | 8 => {
+                if tpl.defense <= 0 {
+                    return Err(format!("{} has no template defense", selected.name));
+                }
+                let base_dex = stat_int(&stats_before_equip, "dex")?;
+                let expected_def =
+                    (base_dex + dex_b) / 4 + (tpl.defense * (100 + def_pct) + 50) / 100;
+                let before_def = stat_int(&stats_before_equip, "def")?;
+                let after_def = stat_int(&stats_after_equip, "def")?;
+                if after_def != expected_def || after_def <= before_def {
+                    return Err(format!(
+                        "def mismatch for {}: before {before_def}, after {after_def}, expected {expected_def}, template defense {}, magic {:?}, active {}",
+                        selected.name, tpl.defense, eq_snap.magic, eq_snap.active_count
+                    ));
+                }
+                eprintln!(
+                    "M3.2: armor={} template_def={} def={}->{}",
+                    selected.name, tpl.defense, before_def, after_def
+                );
+            }
+            0 | 1 => {
+                if tpl.min_dmg <= 0 && tpl.max_dmg <= 0 {
+                    return Err(format!("{} has no template damage", selected.name));
+                }
+                let base_str = stat_int(&stats_before_equip, "str")?;
+                let expected_min =
+                    (base_str + str_b) / 5 + 1 + (tpl.min_dmg * (100 + dmg_pct) + 50) / 100 + flat_dmg;
+                let expected_max = (base_str + str_b) / 5
+                    + 1
+                    + (tpl.max_dmg.max(tpl.min_dmg) * (100 + dmg_pct) + 50) / 100
+                    + flat_dmg;
+                let before_min = stat_int(&stats_before_equip, "dmg")?;
+                let before_max = stat_int(&stats_before_equip, "dmgmax")?;
+                let after_min = stat_int(&stats_after_equip, "dmg")?;
+                let after_max = stat_int(&stats_after_equip, "dmgmax")?;
+                if after_min != expected_min
+                    || after_max != expected_max
+                    || after_max <= before_max
+                {
+                    return Err(format!(
+                        "damage mismatch for {}: before {before_min}/{before_max}, after {after_min}/{after_max}, expected {expected_min}/{expected_max}, template {}/{}, magic {:?}, active {}",
+                        selected.name, tpl.min_dmg, tpl.max_dmg, eq_snap.magic, eq_snap.active_count
+                    ));
+                }
+                eprintln!(
+                    "M3.2: weapon={} template_dmg={}/{} dmg={}/{}->{}/{}",
+                    selected.name,
+                    tpl.min_dmg,
+                    tpl.max_dmg,
+                    before_min,
+                    before_max,
+                    after_min,
+                    after_max
+                );
+            }
+            other => return Err(format!("unexpected selected detail {other}")),
+        }
+        let inv_before = client.command("inv")?;
+        let eq_before_quit: Vec<String> = inv_before
+            .iter()
+            .filter(|l| l.starts_with("eq "))
+            .cloned()
+            .collect();
+        let bag_before_quit: Vec<String> = inv_before
+            .iter()
+            .filter(|l| l.starts_with("bag "))
+            .cloned()
+            .collect();
+        if eq_before_quit.len() != 1 {
+            return Err(format!("expected one equipped item: {eq_before_quit:?}"));
+        }
+        if bag_before_quit.is_empty() {
+            return Err("bag empty after equip".to_string());
+        }
+        if !eq_before_quit
+            .iter()
+            .any(|l| parse_item_line(l).is_some_and(|s| s.uid == selected.uid))
+        {
+            return Err(format!(
+                "equipped uid {} missing from inv: {inv_before:?}",
+                selected.uid
+            ));
+        }
+        let stats_before_quit =
+            stat_map(&client.command("stats")?).ok_or("stats before quit")?;
+        eprintln!(
+            "M3.2: kills={kills} first_item_kill={first_item_kill} equipped_uid={} name={} detail={}",
+            selected.uid, selected.name, selected.detail
+        );
+        assert_eq!(client.command("quit")?, ["bye"]);
+        drop(client);
+        drop(server);
+        (selected.uid, eq_before_quit, bag_before_quit, stats_before_quit)
+    };
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut client = Client::connect(port, &mut server)?;
+    assert_eq!(client.command(&format!("login {account} pw"))?, ["ok"]);
+    let selected = client.command(&format!("selectchar {char_name}"))?;
+    if selected.len() != 1 || !selected[0].starts_with(&format!("ok {char_name} 53 ")) {
+        return Err(format!("selectchar after relog: {selected:?}"));
+    }
+    let inv_after = client.command("inv")?;
+    let eq_after: Vec<String> = inv_after
+        .iter()
+        .filter(|l| l.starts_with("eq "))
+        .cloned()
+        .collect();
+    let bag_after: Vec<String> = inv_after
+        .iter()
+        .filter(|l| l.starts_with("bag "))
+        .cloned()
+        .collect();
+    if eq_after != eq_before_quit {
+        return Err(format!(
+            "equipment changed after relog: before {eq_before_quit:?}, after {eq_after:?}"
+        ));
+    }
+    if bag_after != bag_before_quit {
+        return Err(format!(
+            "bag changed after relog: before {bag_before_quit:?}, after {bag_after:?}"
+        ));
+    }
+    if !eq_after
+        .iter()
+        .any(|l| parse_item_line(l).is_some_and(|s| s.uid == selected_uid))
+    {
+        return Err(format!("uid {selected_uid} missing after relog: {inv_after:?}"));
+    }
+    let stats_after = stat_map(&client.command("stats")?).ok_or("stats after relog")?;
+    for key in [
+        "series", "level", "exp", "next", "str", "dex", "vit", "eng", "attr", "spoint",
+        "ws", "rs", "dmg", "dmgmax", "ar", "def", "rphy", "rcold", "rlight", "rfire",
+        "rpois", "sex", "faction", "cash", "hpmax", "mpmax", "spmax",
+    ] {
+        if stats_before_quit.get(key) != stats_after.get(key) {
+            return Err(format!(
+                "stat {key} changed after relog: {:?} -> {:?}",
+                stats_before_quit.get(key),
+                stats_after.get(key)
+            ));
+        }
+    }
+    assert_eq!(client.command("quit")?, ["bye"]);
     Ok(())
 }
