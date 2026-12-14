@@ -32,12 +32,334 @@ use ui::{Clicked, LoginUi, Rect4, H, W};
 struct Layout {
     account: Rect4,
     password: Rect4,
+    mode_toggle: Rect4,
 }
 
 #[derive(Resource)]
 struct Net {
     tx: Sender<String>,
     rx: Mutex<Receiver<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharEntry {
+    pub id: i64,
+    pub name: String,
+    pub level: i32,
+    pub world: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Login,
+    CharSelect,
+    Selecting,
+}
+
+pub struct AuthFlow {
+    pub register_mode: bool,
+    pub phase: Phase,
+    pub chars: Vec<CharEntry>,
+    pub pending_chars: Vec<CharEntry>,
+    pub creating: bool,
+    pub new_char_name: String,
+    pub auto_direct: bool,
+    pub status: String,
+    pub entered: Option<(String, i32, i32, i32)>,
+    pub logged_out: bool,
+    pub creating_inflight: bool,
+}
+
+impl Default for AuthFlow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AuthFlow {
+    pub fn new() -> Self {
+        Self {
+            register_mode: false,
+            phase: Phase::Login,
+            chars: Vec::new(),
+            pending_chars: Vec::new(),
+            creating: false,
+            new_char_name: String::new(),
+            auto_direct: false,
+            status: String::new(),
+            entered: None,
+            logged_out: false,
+            creating_inflight: false,
+        }
+    }
+
+    pub fn on_submit_create(&mut self) -> Option<String> {
+        if self.creating_inflight {
+            return None;
+        }
+        let name = self.new_char_name.trim();
+        if name.is_empty() || name.chars().any(|c| c.is_whitespace()) {
+            self.status = "Tên nhân vật không hợp lệ.".into();
+            return None;
+        }
+        self.status.clear();
+        self.creating_inflight = true;
+        Some(format!("createchar {name}"))
+    }
+
+    pub fn retry_listchars(&mut self) -> String {
+        self.pending_chars.clear();
+        self.creating_inflight = false;
+        if self.phase == Phase::Selecting {
+            self.phase = Phase::CharSelect;
+        }
+        self.creating = self.chars.is_empty();
+        "listchars".to_string()
+    }
+
+    pub fn on_reply(&mut self, msg: &str) -> Vec<String> {
+        let trimmed = msg.trim();
+        if trimmed.starts_with("fail login first") {
+            self.status = "Phiên đăng nhập đã hết — hãy đăng nhập lại.".into();
+            self.phase = Phase::Login;
+            self.chars.clear();
+            self.pending_chars.clear();
+            self.creating = false;
+            self.creating_inflight = false;
+            self.entered = None;
+            return Vec::new();
+        }
+        if trimmed.starts_with("fail connect")
+            || trimmed.starts_with("fail no reply")
+            || trimmed.starts_with("fail connection lost")
+        {
+            self.creating_inflight = false;
+            self.status = trimmed.to_string();
+            if self.phase == Phase::Selecting {
+                self.phase = Phase::CharSelect;
+                self.pending_chars.clear();
+            }
+            return Vec::new();
+        }
+        if self.creating_inflight && trimmed.starts_with("fail ") {
+            self.creating_inflight = false;
+            self.status = trimmed.to_string();
+        }
+        if trimmed == "ok logout" {
+            self.phase = Phase::Login;
+            self.chars.clear();
+            self.pending_chars.clear();
+            self.new_char_name.clear();
+            self.creating = false;
+            self.register_mode = false;
+            self.status.clear();
+            self.entered = None;
+            self.logged_out = true;
+            self.creating_inflight = false;
+            return Vec::new();
+        }
+        match self.phase {
+            Phase::Login => {
+                if trimmed == "ok" {
+                    self.phase = Phase::CharSelect;
+                    self.pending_chars.clear();
+                    self.creating = false;
+                    self.status.clear();
+                    return vec!["listchars".to_string()];
+                }
+                if trimmed == "ok register" {
+                    self.register_mode = false;
+                    self.status = "Đăng ký thành công — hãy đăng nhập.".into();
+                    return Vec::new();
+                }
+                if let Some(text) = auth_error_text(trimmed) {
+                    self.status = text;
+                }
+                Vec::new()
+            }
+            Phase::CharSelect => {
+                if let Some(entry) = parse_char_line(trimmed) {
+                    self.pending_chars.push(entry);
+                    return Vec::new();
+                }
+                if trimmed.starts_with("ok listchars") {
+                    self.chars = std::mem::take(&mut self.pending_chars);
+                    self.creating = self.chars.is_empty();
+                    self.status.clear();
+                    if self.auto_direct {
+                        if !self.chars.is_empty() {
+                            self.phase = Phase::Selecting;
+                            return vec![format!("selectchar {}", self.chars[0].id)];
+                        }
+                        self.auto_direct = false;
+                        self.status =
+                            "Chưa có nhân vật nào — hãy tạo nhân vật để vào game.".into();
+                    }
+                    return Vec::new();
+                }
+                if trimmed.starts_with("ok createchar") {
+                    self.creating_inflight = false;
+                    let Some(id) = trimmed
+                        .split_whitespace()
+                        .last()
+                        .and_then(|tok| tok.parse::<i64>().ok())
+                    else {
+                        return Vec::new();
+                    };
+                    if self.pending_chars.iter().any(|c| c.id == id)
+                        && !self.chars.iter().any(|c| c.id == id)
+                    {
+                        if let Some(entry) = self.pending_chars.iter().find(|c| c.id == id) {
+                            let entry = entry.clone();
+                            self.chars.push(entry);
+                        }
+                    }
+                    self.phase = Phase::Selecting;
+                    self.creating = false;
+                    return vec![format!("selectchar {id}")];
+                }
+                if trimmed == "fail name_taken" {
+                    self.status = "Tên nhân vật đã có người dùng — hãy chọn tên khác.".into();
+                    self.creating = true;
+                    self.creating_inflight = false;
+                    return Vec::new();
+                }
+                if trimmed.starts_with("fail createchar") {
+                    self.creating_inflight = false;
+                }
+                if let Some(text) = auth_error_text(trimmed) {
+                    self.status = text;
+                }
+                Vec::new()
+            }
+            Phase::Selecting => {
+                if trimmed == "fail no_character" {
+                    self.status =
+                        "Nhân vật không còn tồn tại — danh sách đã được làm mới.".into();
+                    self.phase = Phase::CharSelect;
+                    self.pending_chars.clear();
+                    self.creating = false;
+                    self.entered = None;
+                    return vec!["listchars".to_string()];
+                }
+                if trimmed == "fail selectchar_first" {
+                    self.status = "Hãy chọn một nhân vật để vào game.".into();
+                    self.phase = Phase::CharSelect;
+                    self.pending_chars.clear();
+                    self.entered = None;
+                    return vec!["listchars".to_string()];
+                }
+                let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+                if tokens.len() >= 5 && tokens[0] == "ok" {
+                    let parsed = (|| {
+                        Some((
+                            tokens[1].to_string(),
+                            tokens[2].parse::<i32>().ok()?,
+                            tokens[3].parse::<i32>().ok()?,
+                            tokens[4].parse::<i32>().ok()?,
+                        ))
+                    })();
+                    match parsed {
+                        Some(entered) => self.entered = Some(entered),
+                        None => self.status = "Phản hồi không hợp lệ từ server.".into(),
+                    }
+                }
+                Vec::new()
+            }
+        }
+    }
+}
+
+pub fn parse_char_line(msg: &str) -> Option<CharEntry> {
+    let tokens: Vec<&str> = msg.split_whitespace().collect();
+    if tokens.len() != 7 || tokens[0] != "char" {
+        return None;
+    }
+    Some(CharEntry {
+        id: tokens[1].parse().ok()?,
+        name: tokens[2].to_string(),
+        level: tokens[3].parse().ok()?,
+        world: tokens[4].parse().ok()?,
+        x: tokens[5].parse().ok()?,
+        y: tokens[6].parse().ok()?,
+    })
+}
+
+pub fn auth_error_text(msg: &str) -> Option<String> {
+    let rest = msg.trim().strip_prefix("fail ")?;
+    if rest.starts_with("login first") {
+        Some("Phiên đăng nhập đã hết — hãy đăng nhập lại.".into())
+    } else if rest.starts_with("no_account") {
+        Some("Tài khoản chưa tồn tại — hãy đăng ký trước.".into())
+    } else if rest.starts_with("password") {
+        Some("Sai mật khẩu.".into())
+    } else if rest.starts_with("exists") {
+        Some("Tài khoản đã tồn tại — hãy đăng nhập.".into())
+    } else if rest.starts_with("name_taken") {
+        Some("Tên nhân vật đã có người dùng — hãy chọn tên khác.".into())
+    } else if rest.starts_with("no_character") {
+        Some("Nhân vật không còn tồn tại — danh sách đã được làm mới.".into())
+    } else if rest.starts_with("selectchar_first") {
+        Some("Hãy chọn một nhân vật để vào game.".into())
+    } else if rest.starts_with("createchar") {
+        Some("Tên nhân vật không hợp lệ.".into())
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+    AuthHandled(Vec<String>),
+    EnterGame(String, i32, i32, i32),
+    Raw,
+}
+
+fn auth_fingerprint(
+    auth: &AuthFlow,
+) -> (
+    Phase,
+    bool,
+    bool,
+    bool,
+    usize,
+    usize,
+    bool,
+    bool,
+    bool,
+    String,
+) {
+    (
+        auth.phase,
+        auth.register_mode,
+        auth.creating,
+        auth.auto_direct,
+        auth.chars.len(),
+        auth.pending_chars.len(),
+        auth.entered.is_some(),
+        auth.logged_out,
+        auth.creating_inflight,
+        auth.status.clone(),
+    )
+}
+
+pub fn apply_auth_reply(auth: &mut AuthFlow, msg: &str) -> Route {
+    let phase_before = auth.phase;
+    let handled_msg = auth_error_text(msg).is_some()
+        || msg.split_whitespace().next() == Some("ok")
+        || (phase_before == Phase::CharSelect && parse_char_line(msg).is_some());
+    let before = auth_fingerprint(auth);
+    let cmds = auth.on_reply(msg);
+    if let Some((name, world, x, y)) = auth.entered.take() {
+        return Route::EnterGame(name, world, x, y);
+    }
+    if handled_msg || !cmds.is_empty() || before != auth_fingerprint(auth) {
+        Route::AuthHandled(cmds)
+    } else {
+        Route::Raw
+    }
 }
 
 #[derive(Resource, Default)]
@@ -55,6 +377,7 @@ struct Form {
     shot_at: Option<u32>,
     shot_taken: bool,
     frame: u32,
+    auth: AuthFlow,
 }
 
 #[derive(Resource)]
@@ -65,6 +388,7 @@ enum Label {
     Account,
     Password,
     Status,
+    ModeToggle,
 }
 
 #[derive(Clone, Debug)]
@@ -447,7 +771,11 @@ fn setup(
             .map(|s| s.rect())
             .unwrap_or(Rect4 { x: 350.0, y: if n == "Account" { 238.0 } else { 278.0 }, w: 156.0, h: 14.0 })
     };
-    let layout = Layout { account: rect_of("Account"), password: rect_of("Password") };
+    let layout = Layout {
+        account: rect_of("Account"),
+        password: rect_of("Password"),
+        mode_toggle: Rect4 { x: 261.0, y: 390.0, w: 280.0, h: 20.0 },
+    };
 
     let text = |s: &str, c: Color, r: Rect4, label: Label, z: f32| {
         let mut pos = r.top_left();
@@ -469,6 +797,13 @@ fn setup(
     commands.spawn(text("", dark, layout.password, Label::Password, 5.0));
     let st = Rect4 { x: 261.0, y: 365.0, w: 280.0, h: 20.0 };
     commands.spawn(text("", Color::srgb(1.0, 0.4, 0.4), st, Label::Status, 5.0));
+    commands.spawn(text(
+        "Chưa có tài khoản? Đăng ký",
+        dark,
+        layout.mode_toggle,
+        Label::ModeToggle,
+        5.0,
+    ));
     commands.insert_resource(layout);
 }
 
@@ -477,18 +812,45 @@ fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Ne
         if !e.state.is_pressed() || f.in_game {
             continue;
         }
+        let creating = f.auth.phase == Phase::CharSelect && f.auth.creating;
         match &e.logical_key {
-            Key::Tab => f.focus_pass = !f.focus_pass,
-            Key::Backspace => {
-                if f.focus_pass { f.password.pop(); } else { f.account.pop(); }
+            Key::Tab => {
+                if f.auth.phase == Phase::Login {
+                    f.focus_pass = !f.focus_pass;
+                }
             }
-            Key::Enter => submit(&mut f, &net),
+            Key::Backspace => {
+                if creating {
+                    f.auth.new_char_name.pop();
+                } else if f.auth.phase == Phase::Login {
+                    if f.focus_pass { f.password.pop(); } else { f.account.pop(); }
+                }
+            }
+            Key::Enter => {
+                if creating {
+                    submit_create(&mut f, &net);
+                } else if f.auth.phase == Phase::Login {
+                    f.auth.auto_direct = false;
+                    submit(&mut f, &net);
+                } else {
+                    let cmd = f.auth.retry_listchars();
+                    f.status = "connecting...".into();
+                    let _ = net.tx.send(cmd);
+                }
+            }
             _ => {
                 if let Some(t) = &e.text {
-                    for ch in t.chars().filter(|c| !c.is_control()) {
-                        let s = if f.focus_pass { &mut f.password } else { &mut f.account };
-                        if s.len() < 80 {
-                            s.push(ch);
+                    for ch in t.chars().filter(|c| !c.is_control() && !c.is_whitespace()) {
+                        if creating {
+                            if f.auth.new_char_name.len() < 80 {
+                                f.auth.new_char_name.push(ch);
+                            }
+                        } else if f.auth.phase == Phase::Login {
+                            let s =
+                                if f.focus_pass { &mut f.password } else { &mut f.account };
+                            if s.len() < 80 {
+                                s.push(ch);
+                            }
                         }
                     }
                 }
@@ -498,12 +860,39 @@ fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Ne
 }
 
 fn submit(f: &mut Form, net: &Net) {
+    if f.auth.phase != Phase::Login {
+        return;
+    }
     if f.account.is_empty() || f.password.is_empty() {
         f.status = "enter account and password".into();
         return;
     }
+    f.auth.status.clear();
     f.status = "connecting...".into();
-    let _ = net.tx.send(format!("login {} {}", f.account, f.password));
+    let verb = if f.auth.register_mode { "register" } else { "login" };
+    let _ = net.tx.send(format!("{verb} {} {}", f.account, f.password));
+}
+
+fn submit_create(f: &mut Form, net: &Net) {
+    match f.auth.on_submit_create() {
+        Some(cmd) => {
+            f.status = "connecting...".into();
+            let _ = net.tx.send(cmd);
+        }
+        None => {
+            if !f.auth.status.is_empty() {
+                f.status = f.auth.status.clone();
+            }
+        }
+    }
+}
+
+fn reset_after_logout(f: &mut Form) {
+    f.in_game = false;
+    f.started = false;
+    f.role.clear();
+    f.password.clear();
+    f.status = f.auth.status.clone();
 }
 
 fn handle_clicks(
@@ -522,10 +911,17 @@ fn handle_clicks(
         if let Some(p) = win.iter().next().and_then(ui::ui_cursor) {
             if l.account.contains(p) { f.focus_pass = false }
             if l.password.contains(p) { f.focus_pass = true }
+            if l.mode_toggle.contains(p) && f.auth.phase == Phase::Login {
+                f.auth.register_mode = !f.auth.register_mode;
+                f.status.clear();
+            }
         }
     }
     match clicked.0.take().as_deref() {
-        Some("Login") => submit(&mut f, &net),
+        Some("Login") => {
+            f.auth.auto_direct = false;
+            submit(&mut f, &net)
+        }
         Some("Cancel") => {
             f.account.clear();
             f.password.clear();
@@ -568,7 +964,8 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                 }
                 Ok(_) => {
                     let l = line.trim();
-                    let forward = l.starts_with("npc ")
+                    let forward = l.starts_with("char ")
+                        || l.starts_with("npc ")
                         || l.starts_with("drop ")
                         || l == "drops_end"
                         || l.starts_with("eq ")
@@ -746,6 +1143,41 @@ fn network(
             }
             continue;
         }
+        let auth_msg = !f.in_game
+            || msg.trim() == "ok logout"
+            || msg.trim().starts_with("fail login first");
+        if auth_msg {
+            match apply_auth_reply(&mut f.auth, &msg) {
+                Route::EnterGame(name, world, x, y) => {
+                    f.role = name;
+                    f.spawn = Some((world, x, y));
+                    f.in_game = true;
+                    let _ = net.tx.send("stats".into());
+                    let _ = net.tx.send("skills".into());
+                    let _ = net.tx.send("inv".into());
+                    continue;
+                }
+                Route::AuthHandled(cmds) => {
+                    let was_in_game = f.in_game;
+                    for cmd in cmds {
+                        let _ = net.tx.send(cmd);
+                    }
+                    let logged_out = f.auth.logged_out;
+                    if logged_out {
+                        f.auth.logged_out = false;
+                    }
+                    if was_in_game || logged_out {
+                        reset_after_logout(&mut f);
+                    } else {
+                        f.status = f.auth.status.clone();
+                    }
+                    continue;
+                }
+                Route::Raw => {
+                    f.auth.creating_inflight = false;
+                }
+            }
+        }
         if !msg.starts_with("ok move ")
             && !msg.starts_with("ok jump ")
             && !msg.starts_with("npc ")
@@ -809,22 +1241,6 @@ fn network(
                 parts[3].parse().unwrap_or(0.0),
             ));
             sync.snap = None;
-        } else if parts.first() == Some(&"ok") && parts.len() <= 2 && !f.in_game {
-            // login ok -> enter with role name = capitalised account
-            let mut role = f.account.clone();
-            if let Some(c) = role.get_mut(0..1) {
-                c.make_ascii_uppercase();
-            }
-            f.status = format!("login {msg}, entering as {role}...");
-            let _ = net.tx.send(format!("enter {role}"));
-        } else if parts.first() == Some(&"ok") && parts.len() >= 5 {
-            let n = |i: usize| parts[i].parse::<i32>().unwrap_or(0);
-            f.role = parts[1].to_string();
-            f.spawn = Some((n(2), n(3), n(4)));
-            f.in_game = true;
-            let _ = net.tx.send("stats".into());
-            let _ = net.tx.send("skills".into());
-            let _ = net.tx.send("inv".into());
         } else if f.in_game {
             let hint = match msg.as_str() {
                 "fail cannot_upgrade_basic" => "Đánh thường không thể cộng điểm nâng cấp!",
@@ -855,6 +1271,13 @@ fn refresh(f: Res<Form>, mut q: Query<(&Label, &mut Text2d)>) {
             Label::Account => f.account.clone(),
             Label::Password => "*".repeat(f.password.chars().count()),
             Label::Status => f.status.clone(),
+            Label::ModeToggle => {
+                if f.auth.register_mode {
+                    "Đã có tài khoản? Đăng nhập".into()
+                } else {
+                    "Chưa có tài khoản? Đăng ký".into()
+                }
+            }
         };
     }
 }
@@ -2608,6 +3031,7 @@ fn autologin(mut f: ResMut<Form>, net: Res<Net>) {
         if let Some((a, p)) = f.auto.take() {
             f.account = a;
             f.password = p;
+            f.auth.auto_direct = true;
             submit(&mut f, &net);
         }
     }
@@ -2639,5 +3063,394 @@ fn shot(
     }
     if f.frame > 1500 {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flow_in_char_select() -> AuthFlow {
+        let mut flow = AuthFlow::new();
+        assert_eq!(flow.on_reply("ok"), vec!["listchars".to_string()]);
+        flow
+    }
+
+    #[test]
+    fn register_ok_clears_mode() {
+        let mut flow = AuthFlow::new();
+        flow.register_mode = true;
+        assert!(flow.on_reply("ok register").is_empty());
+        assert!(!flow.register_mode);
+        assert_eq!(flow.phase, Phase::Login);
+    }
+
+    #[test]
+    fn register_fail_exists_status() {
+        let mut flow = AuthFlow::new();
+        flow.register_mode = true;
+        assert!(flow.on_reply("fail exists").is_empty());
+        assert!(flow.status.contains("đã tồn tại"), "{}", flow.status);
+        assert!(flow.register_mode);
+        assert_eq!(flow.phase, Phase::Login);
+    }
+
+    #[test]
+    fn login_ok_requests_listchars() {
+        let mut flow = AuthFlow::new();
+        assert_eq!(flow.on_reply("ok"), vec!["listchars".to_string()]);
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(flow.pending_chars.is_empty());
+        assert!(!flow.creating);
+        assert!(flow.status.is_empty());
+    }
+
+    #[test]
+    fn login_fail_password_and_no_account_status() {
+        let mut flow = AuthFlow::new();
+        flow.auto_direct = true;
+        assert!(flow.on_reply("fail password").is_empty());
+        assert_eq!(flow.status, "Sai mật khẩu.");
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(flow.auto_direct);
+        assert!(flow.on_reply("fail no_account").is_empty());
+        assert_eq!(flow.status, "Tài khoản chưa tồn tại — hãy đăng ký trước.");
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(flow.auto_direct);
+    }
+
+    #[test]
+    fn listchars_loads_two_chars_and_parse_char_line() {
+        let mut flow = flow_in_char_select();
+        assert!(flow.on_reply("char 3 Hero 7 53 50432 100864").is_empty());
+        assert!(flow.on_reply("char 9 Second 2 52 111 222").is_empty());
+        assert!(flow.on_reply("ok listchars 2").is_empty());
+        assert_eq!(flow.chars.len(), 2);
+        assert_eq!(flow.chars[0].id, 3);
+        assert_eq!(flow.chars[0].name, "Hero");
+        assert_eq!(flow.chars[1].id, 9);
+        assert_eq!(flow.chars[1].name, "Second");
+        assert!(!flow.creating);
+
+        assert_eq!(
+            parse_char_line("char 3 Hero 7 53 50432 100864"),
+            Some(CharEntry {
+                id: 3,
+                name: "Hero".to_string(),
+                level: 7,
+                world: 53,
+                x: 50432,
+                y: 100864,
+            })
+        );
+        assert_eq!(parse_char_line("char 3 Hero 7 53 50432"), None);
+        assert_eq!(parse_char_line("char 3 Hero 7 53 50432 100864 extra"), None);
+        assert_eq!(parse_char_line("ok Hero 7 53 50432 100864"), None);
+        assert_eq!(parse_char_line("char x Hero 7 53 50432 100864"), None);
+    }
+
+    #[test]
+    fn listchars_empty_sets_creating() {
+        let mut flow = flow_in_char_select();
+        assert!(flow.on_reply("ok listchars 0").is_empty());
+        assert!(flow.chars.is_empty());
+        assert!(flow.creating);
+    }
+
+    #[test]
+    fn createchar_ok_selects_and_name_taken_keeps_creating() {
+        let mut flow = flow_in_char_select();
+        assert!(flow.on_reply("ok listchars 0").is_empty());
+        assert!(flow.creating);
+        assert!(flow.on_reply("fail name_taken").is_empty());
+        assert!(flow.creating);
+        assert_eq!(flow.status, "Tên nhân vật đã có người dùng — hãy chọn tên khác.");
+        assert!(flow.on_reply("char 7 Hero 1 53 50432 100864").is_empty());
+        assert_eq!(
+            flow.on_reply("ok createchar 7"),
+            vec!["selectchar 7".to_string()]
+        );
+        assert!(flow.chars.iter().any(|c| c.id == 7));
+        assert_eq!(flow.phase, Phase::Selecting);
+    }
+
+    #[test]
+    fn selectchar_ok_sets_entered() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        assert!(flow.on_reply("ok Hero 53 50432 100864").is_empty());
+        assert_eq!(
+            flow.entered,
+            Some(("Hero".to_string(), 53, 50432, 100864))
+        );
+    }
+
+    #[test]
+    fn selecting_fail_no_character_requests_listchars() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        assert_eq!(flow.on_reply("fail no_character"), vec!["listchars".to_string()]);
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(flow.pending_chars.is_empty());
+        assert!(!flow.creating);
+        assert!(flow.status.contains("không còn tồn tại"), "{}", flow.status);
+    }
+
+    #[test]
+    fn autologin_direct_selects_first_char() {
+        let mut flow = AuthFlow::new();
+        flow.auto_direct = true;
+        assert_eq!(flow.on_reply("ok"), vec!["listchars".to_string()]);
+        assert!(flow.on_reply("char 5 First 1 53 10 20").is_empty());
+        assert!(flow.on_reply("char 6 Second 1 53 30 40").is_empty());
+        assert_eq!(
+            flow.on_reply("ok listchars 2"),
+            vec!["selectchar 5".to_string()]
+        );
+        assert_eq!(flow.phase, Phase::Selecting);
+    }
+
+    #[test]
+    fn ok_logout_returns_to_login() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.new_char_name = "NewHero".to_string();
+        assert!(flow.on_reply("ok logout").is_empty());
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(flow.chars.is_empty());
+        assert!(flow.pending_chars.is_empty());
+        assert!(flow.new_char_name.is_empty());
+        assert!(!flow.creating);
+        assert!(!flow.register_mode);
+        assert!(flow.status.is_empty());
+        assert!(flow.logged_out);
+    }
+
+    #[test]
+    fn logout_race_selecting_then_stale_ok_does_not_enter() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        assert!(flow.on_reply("ok logout").is_empty());
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(flow.entered.is_none());
+        assert!(flow.logged_out);
+        assert!(flow.on_reply("ok Hero 53 50432 100864").is_empty());
+        assert!(flow.entered.is_none());
+        assert_eq!(flow.phase, Phase::Login);
+    }
+
+    #[test]
+    fn fail_login_first_resets_to_login() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        flow.entered = Some(("Hero".to_string(), 53, 50432, 100864));
+        assert!(flow.on_reply("fail login first").is_empty());
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(flow.chars.is_empty());
+        assert!(flow.pending_chars.is_empty());
+        assert!(!flow.creating);
+        assert!(flow.entered.is_none());
+        assert_eq!(flow.status, "Phiên đăng nhập đã hết — hãy đăng nhập lại.");
+    }
+
+    #[test]
+    fn route_stale_ok_at_login_does_not_enter_game() {
+        let mut flow = AuthFlow::new();
+        let route = apply_auth_reply(&mut flow, "ok Hero 53 50432 100864");
+        assert_eq!(route, Route::AuthHandled(Vec::new()));
+        assert!(flow.entered.is_none());
+        assert_eq!(flow.phase, Phase::Login);
+    }
+
+    #[test]
+    fn route_selecting_ok_enters_game() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        let route = apply_auth_reply(&mut flow, "ok Hero 53 50432 100864");
+        assert_eq!(
+            route,
+            Route::EnterGame("Hero".to_string(), 53, 50432, 100864)
+        );
+        assert!(flow.entered.is_none());
+    }
+
+    #[test]
+    fn route_synthetic_fails_auth_handled_with_raw_status() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        flow.pending_chars.push(CharEntry {
+            id: 99,
+            name: "Partial".to_string(),
+            level: 1,
+            world: 53,
+            x: 1,
+            y: 2,
+        });
+        flow.creating_inflight = true;
+        assert_eq!(
+            apply_auth_reply(&mut flow, "fail connect Connection refused"),
+            Route::AuthHandled(Vec::new())
+        );
+        assert_eq!(flow.status, "fail connect Connection refused");
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(flow.pending_chars.is_empty());
+        assert!(!flow.creating_inflight);
+        assert_eq!(
+            apply_auth_reply(&mut flow, "fail no reply"),
+            Route::AuthHandled(Vec::new())
+        );
+        assert_eq!(flow.status, "fail no reply");
+        assert_eq!(
+            apply_auth_reply(&mut flow, "fail connection lost"),
+            Route::AuthHandled(Vec::new())
+        );
+        assert_eq!(flow.status, "fail connection lost");
+    }
+
+    #[test]
+    fn route_login_ok_requests_listchars() {
+        let mut flow = AuthFlow::new();
+        let route = apply_auth_reply(&mut flow, "ok");
+        assert_eq!(route, Route::AuthHandled(vec!["listchars".to_string()]));
+        assert_eq!(flow.phase, Phase::CharSelect);
+    }
+
+    #[test]
+    fn submit_create_inflight_blocks_duplicate() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("ok listchars 0");
+        assert!(flow.creating);
+        flow.new_char_name = "Hero".to_string();
+        assert_eq!(
+            flow.on_submit_create(),
+            Some("createchar Hero".to_string())
+        );
+        assert!(flow.creating_inflight);
+        assert_eq!(flow.on_submit_create(), None);
+        assert!(flow.on_reply("char 7 Hero 1 53 50432 100864").is_empty());
+        assert_eq!(
+            flow.on_reply("ok createchar 7"),
+            vec!["selectchar 7".to_string()]
+        );
+        assert!(!flow.creating_inflight);
+
+        let mut flow2 = flow_in_char_select();
+        flow2.on_reply("ok listchars 0");
+        flow2.new_char_name = "Hero".to_string();
+        assert!(flow2.on_submit_create().is_some());
+        assert!(flow2.on_reply("fail name_taken").is_empty());
+        assert!(!flow2.creating_inflight);
+        assert!(flow2.creating);
+    }
+
+    #[test]
+    fn submit_blocked_outside_login_phase() {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let net = Net {
+            tx,
+            rx: Mutex::new(rx),
+        };
+        let mut form = Form::default();
+        form.account = "acct".to_string();
+        form.password = "pw".to_string();
+        form.auth.phase = Phase::CharSelect;
+        submit(&mut form, &net);
+        assert!(net.rx.lock().unwrap().try_recv().is_err());
+        assert!(form.status.is_empty());
+        form.auth.phase = Phase::Login;
+        submit(&mut form, &net);
+        assert_eq!(
+            net.rx.lock().unwrap().try_recv().ok(),
+            Some("login acct pw".to_string())
+        );
+    }
+
+    #[test]
+    fn synthetic_fail_clears_creating_inflight_in_char_select() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("ok listchars 0");
+        flow.new_char_name = "Hero".to_string();
+        assert!(flow.on_submit_create().is_some());
+        assert!(flow.creating_inflight);
+        assert!(flow.on_reply("fail no reply").is_empty());
+        assert!(!flow.creating_inflight);
+        assert_eq!(flow.status, "fail no reply");
+    }
+
+    #[test]
+    fn synthetic_fail_in_selecting_returns_to_char_select() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        flow.pending_chars.push(CharEntry {
+            id: 99,
+            name: "Partial".to_string(),
+            level: 1,
+            world: 53,
+            x: 1,
+            y: 2,
+        });
+        flow.creating_inflight = true;
+        assert!(flow.on_reply("fail connection lost").is_empty());
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(flow.pending_chars.is_empty());
+        assert!(!flow.creating_inflight);
+        assert_eq!(flow.status, "fail connection lost");
+    }
+
+    #[test]
+    fn retry_listchars_resets_pending_and_phase() {
+        let mut flow = flow_in_char_select();
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        flow.phase = Phase::Selecting;
+        flow.pending_chars.push(CharEntry {
+            id: 99,
+            name: "Partial".to_string(),
+            level: 1,
+            world: 53,
+            x: 1,
+            y: 2,
+        });
+        flow.creating_inflight = true;
+        assert_eq!(flow.retry_listchars(), "listchars");
+        assert!(flow.pending_chars.is_empty());
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(!flow.creating_inflight);
+        assert!(!flow.creating);
+    }
+
+    #[test]
+    fn reset_after_logout_clears_in_game_form_state() {
+        let mut form = Form::default();
+        form.in_game = true;
+        form.started = true;
+        form.role = "Hero".to_string();
+        form.password = "pw".to_string();
+        form.auth.phase = Phase::Selecting;
+        form.auth.entered = Some(("Hero".to_string(), 53, 50432, 100864));
+        let route = apply_auth_reply(&mut form.auth, "ok logout");
+        assert_eq!(route, Route::AuthHandled(Vec::new()));
+        reset_after_logout(&mut form);
+        assert!(!form.in_game);
+        assert!(!form.started);
+        assert!(form.role.is_empty());
+        assert!(form.password.is_empty());
+        assert_eq!(form.auth.phase, Phase::Login);
+        assert!(form.auth.entered.is_none());
     }
 }
