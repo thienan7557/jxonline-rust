@@ -325,6 +325,7 @@ pub fn update_dialog_ui(
     f: Res<Form>,
     audio: Res<Audio>,
     mut dialog: ResMut<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
     mut ui_state: ResMut<InGameUiState>,
     close_q: Query<(&ComputedNode, &UiGlobalTransform), With<DialogCloseBtn>>,
     opt_q: Query<(&DialogOptBtn, &ComputedNode, &UiGlobalTransform), Without<DialogCloseBtn>>,
@@ -335,7 +336,7 @@ pub fn update_dialog_ui(
     }
     dialog.messages.retain(|(_, ttl)| *ttl > 0.0);
 
-    if !f.in_game || !dialog.open {
+    if !f.in_game || !dialog.open || chat.input_open {
         dialog.hovered = None;
         dialog.close_hovered = false;
         return;

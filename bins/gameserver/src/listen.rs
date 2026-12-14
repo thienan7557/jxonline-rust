@@ -2243,6 +2243,48 @@ fn command(line: &str, session: &mut Session, world: &World) -> String {
             role.active_sale = Some(sale_id);
             format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id))
         }
+        "chat" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let raw = line.splitn(2, ' ').nth(1).unwrap_or("");
+            let text: String = raw
+                .replace('\r', "")
+                .replace('\n', " ")
+                .trim()
+                .chars()
+                .take(200)
+                .collect();
+            if text.is_empty() {
+                return "fail empty_chat\n".to_string();
+            }
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(sender) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
+                return "fail enter first\n".to_string();
+            };
+            let sender_world = sender.world;
+            let sender_name = sender.name.clone();
+            for (acct, acc) in accounts.iter_mut() {
+                if acct == &name {
+                    continue;
+                }
+                if let Some(role) = acc.role.as_mut() {
+                    if role.world == sender_world {
+                        role.pending_events.push(format!("chat {sender_name} {text}"));
+                        let excess = role.pending_events.len().saturating_sub(120);
+                        if excess > 0 {
+                            role.pending_events.drain(0..excess);
+                        }
+                    }
+                }
+            }
+            let mut out = String::new();
+            if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
+                flush_pending(role, &world.player_tables, &mut out);
+            }
+            out.push_str("ok chat\n");
+            out
+        }
         "quit" => {
             if !close_session(world, session, false) {
                 return SAVE_FAILED.into();
@@ -2835,5 +2877,56 @@ mod tests {
             .expect("character persisted");
         assert!(persisted.bag.iter().all(|i| i.uid != bag_uid));
         assert_eq!(persisted.cash, cash_after + (price / 2).max(1));
+    }
+
+    #[test]
+    fn chat_broadcasts_to_same_world_peers_and_rejects_empty() {
+        let Some(world) = test_world() else { return };
+        let enter = |sess: &mut Session, acct: &str, pass: &str, char: &str| {
+            assert_eq!(
+                command(&format!("register {acct} {pass}"), sess, &world),
+                "ok register\n"
+            );
+            assert_eq!(command(&format!("login {acct} {pass}"), sess, &world), "ok\n");
+            let created = command(&format!("createchar {char}"), sess, &world);
+            assert!(created.contains("ok createchar"), "{created}");
+            let out = command(&format!("selectchar {char}"), sess, &world);
+            assert!(out.starts_with("ok "), "{out}");
+        };
+        let mut sa = Session::default();
+        enter(&mut sa, "chata", "pw", "ChatA");
+        let mut sb = Session::default();
+        enter(&mut sb, "chatb", "pw", "ChatB");
+
+        assert_eq!(command("chat ", &mut sa, &world), "fail empty_chat\n");
+        let out = command("chat hello world", &mut sa, &world);
+        assert!(out.ends_with("ok chat\n"), "{out}");
+
+        let bpos = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("chatb")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            (role.x, role.y)
+        };
+        let out = command(&format!("move {} {} stand", bpos.0, bpos.1), &mut sb, &world);
+        assert!(out.contains("chat ChatA hello world\n"), "{out}");
+
+        let mut sc = Session::default();
+        enter(&mut sc, "chatc", "pw", "ChatC");
+        let out = command("chat second message", &mut sa, &world);
+        assert!(out.ends_with("ok chat\n"), "{out}");
+        let cpos = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("chatc")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            (role.x, role.y)
+        };
+        let out = command(&format!("move {} {} stand", cpos.0, cpos.1), &mut sc, &world);
+        assert!(!out.contains("chat ChatA hello world"), "late joiner must not receive earlier chat: {out}");
+        assert!(out.contains("chat ChatA second message\n"), "{out}");
     }
 }

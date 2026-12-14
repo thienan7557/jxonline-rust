@@ -1624,6 +1624,7 @@ pub fn update_ui_input(
     f: Res<Form>,
     mut stats: ResMut<PlayerStats>,
     dialog: Res<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
     mut ui_state: ResMut<InGameUiState>,
     mut actions: ResMut<HudActions>,
     audio: Res<Audio>,
@@ -1638,7 +1639,7 @@ pub fn update_ui_input(
         return;
     }
 
-    if dialog.open {
+    if dialog.open || chat.input_open {
         ui_state.pointer_over_ui = true;
         for (mut b, _, _, _, _) in &mut btns {
             b.was_hot = false;

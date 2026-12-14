@@ -358,6 +358,7 @@ pub fn update_shop_ui(
     f: Res<Form>,
     audio: Res<Audio>,
     dialog: Res<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
     net: Res<crate::Net>,
     mut shop: ResMut<ShopState>,
     inv: Res<InventoryState>,
@@ -375,7 +376,7 @@ pub fn update_shop_ui(
             let _ = net.tx.send(format!("openshop {id}"));
         }
     }
-    if !f.in_game || !shop.open || dialog.open {
+    if !f.in_game || !shop.open || dialog.open || chat.input_open {
         shop.hovered_good = None;
         shop.hovered_bag = None;
         return;

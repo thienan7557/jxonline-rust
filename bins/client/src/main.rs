@@ -4,6 +4,7 @@
 
 mod audio;
 mod charsel_ui;
+mod chat_ui;
 mod dialog_ui;
 mod files;
 mod hud_ui;
@@ -853,6 +854,7 @@ fn main() {
         .insert_resource(pathfind::PathGrid::default())
         .insert_resource(inv_ui::InventoryState::default())
         .insert_resource(shop_ui::ShopState::default())
+        .insert_resource(chat_ui::ChatState::default())
         .insert_resource(ObjCatalog::default())
         .insert_resource(GroundLoot::default())
         .insert_resource(dialog_ui::DialogState::default())
@@ -911,6 +913,10 @@ fn main() {
                 world::stream,
                 (autologin, panel_driver, shot).chain(),
             ),
+        )
+        .add_systems(
+            Update,
+            (chat_ui::update_chat_ui, chat_ui::sync_chat_ui),
         )
         .run();
 }
@@ -1020,8 +1026,8 @@ pub fn ime_should_enable(phase: Phase, creating: bool, in_game: bool) -> bool {
     !in_game && (phase == Phase::Login || (phase == Phase::CharSelect && creating))
 }
 
-fn sync_ime_enabled(f: Res<Form>, mut win_q: Query<&mut Window>) {
-    let target = ime_should_enable(f.auth.phase, f.auth.creating, f.in_game);
+fn sync_ime_enabled(f: Res<Form>, chat: Res<chat_ui::ChatState>, mut win_q: Query<&mut Window>) {
+    let target = ime_should_enable(f.auth.phase, f.auth.creating, f.in_game) || chat.input_open;
     for mut w in &mut win_q {
         if w.ime_enabled != target {
             w.ime_enabled = target;
@@ -1157,6 +1163,7 @@ fn restore_login(
     commands.insert_resource(pathfind::PathGrid::default());
     commands.insert_resource(inv_ui::InventoryState::default());
     commands.insert_resource(shop_ui::ShopState::default());
+    commands.insert_resource(chat_ui::ChatState::default());
     commands.insert_resource(GroundLoot::default());
     commands.insert_resource(dialog_ui::DialogState::default());
     spawn_login(&mut commands, &files, &mut images, font.0.clone());
@@ -1282,6 +1289,7 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                         || l == "dlg_end"
                         || l == "dlg_close"
                         || l.starts_with("shop ")
+                        || l.starts_with("chat ")
                         || l.starts_with("goods ")
                         || l == "shop_end"
                         || l.starts_with("warp ");
@@ -1310,6 +1318,7 @@ fn network(
     mut stats: ResMut<hud_ui::PlayerStats>,
     mut inv: ResMut<inv_ui::InventoryState>,
     mut shop: ResMut<shop_ui::ShopState>,
+    mut chat: ResMut<chat_ui::ChatState>,
     mut loot: ResMut<GroundLoot>,
     mut dialog: ResMut<dialog_ui::DialogState>,
     audio: Res<audio::Audio>,
@@ -1323,6 +1332,7 @@ fn network(
             || msg == "ok logout"
         {
             shop.reset();
+            chat.reset();
             // Rotate both channels so the next character cannot consume stale replies.
             commands.insert_resource(Net::new(net.addr.clone()));
             f.auth.status = if msg == "ok logout" {
@@ -1380,6 +1390,12 @@ fn network(
         }
         if msg == "shop_end" {
             shop.finish_shop();
+            continue;
+        }
+        if parts.first() == Some(&"chat") {
+            if let Some(line) = chat_ui::parse_chat_line(&msg) {
+                chat.push_message(line);
+            }
             continue;
         }
         if parts.first() == Some(&"drop") && parts.len() >= 9 {
@@ -1559,6 +1575,7 @@ fn network(
                     | ["ok", "dropitem"]
                     | ["ok", "buy"]
                     | ["ok", "sell"]
+                    | ["ok", "chat"]
                     | ["ok", "openshop"]
             )
         {
@@ -1591,6 +1608,7 @@ fn network(
                 "fail no_goods" => "Cửa hàng không bán vật phẩm này!",
                 "fail not_enough_cash" => "Không đủ ngân lượng!",
                 "fail no_item" => "Vật phẩm không còn trong hành trang!",
+                "fail empty_chat" => "Tin nhắn trống!",
                 "fail save_failed" => "Không lưu được nhân vật. Vui lòng thử lại.",
                 "fail reward_pending" => "Máy chủ đang thử lưu lại phần thưởng.",
                 "fail no_drop" => "Vật phẩm trên đất không còn tồn tại!",
@@ -1696,6 +1714,7 @@ fn enter_game(
     shop_ui::spawn_shop_panel(&mut commands, font.0.clone(), &files, &mut images);
     minimap::spawn_minimap_ui(&mut commands, font.0.clone(), &files, &mut images, minimap_state);
     dialog_ui::spawn_dialog_ui(&mut commands, font.0.clone());
+    chat_ui::spawn_chat_ui(&mut commands, &font.0);
     commands
         .spawn((
             Transform::from_xyz(x as f32, -(y as f32) / 2.0, world::depth(y as f32 / 2.0) + 0.0001),
@@ -1852,6 +1871,7 @@ fn send_actions(
     mut actions: ResMut<hud_ui::HudActions>,
     mut inv: ResMut<inv_ui::InventoryState>,
     mut shop: ResMut<shop_ui::ShopState>,
+    mut chat: ResMut<chat_ui::ChatState>,
     mut dialog: ResMut<dialog_ui::DialogState>,
     net: Res<Net>,
 ) {
@@ -1885,6 +1905,9 @@ fn send_actions(
     if let Some(uid) = shop.pending_sell.take() {
         let _ = net.tx.send(format!("sell {uid}"));
     }
+    if let Some(text) = chat.pending_send.take() {
+        let _ = net.tx.send(format!("chat {text}"));
+    }
 }
 
 fn send_charsel_actions(
@@ -1913,10 +1936,11 @@ fn send_charsel_actions(
 fn audio_hotkeys(
     f: Res<Form>,
     keys: Res<ButtonInput<KeyCode>>,
+    chat: Res<chat_ui::ChatState>,
     mut actions: ResMut<hud_ui::HudActions>,
     mut audio: ResMut<audio::Audio>,
 ) {
-    if !f.in_game {
+    if !f.in_game || chat.input_open {
         return;
     }
     if keys.just_pressed(KeyCode::KeyM) || std::mem::take(&mut actions.toggle_mute) {
@@ -2009,12 +2033,14 @@ fn walk(
     mut ui_state: ResMut<hud_ui::InGameUiState>,
     mut actions: ResMut<hud_ui::HudActions>,
     mut nav: NavParams,
+    chat: Res<chat_ui::ChatState>,
     npcs_q: Query<&NpcMark, (Without<Player>, Without<Camera2d>, Without<GroundTargetMarker>)>,
     net: Res<Net>,
 ) {
     if !f.in_game {
         return;
     }
+    let kb_locked = nav.dialog.open || chat.input_open;
     if ui_state.pointer_over_ui && mouse.just_pressed(MouseButton::Left) {
         f.mouse_armed = false;
     } else if !f.mouse_armed && !mouse.pressed(MouseButton::Left) {
@@ -2026,7 +2052,7 @@ fn walk(
     p.hold_replan_cd = (p.hold_replan_cd - dt).max(0.0);
     p.jump_cd = (p.jump_cd - dt).max(0.0);
 
-    if keys.just_pressed(KeyCode::KeyR) || std::mem::take(&mut actions.toggle_run) {
+    if !kb_locked && (keys.just_pressed(KeyCode::KeyR) || std::mem::take(&mut actions.toggle_run)) {
         if p.running {
             p.running = false;
         } else if stats.fight_state == 0 || (stats.sp > 0 && stats.sp_smooth >= 1.0) {
@@ -2037,7 +2063,7 @@ fn walk(
         p.running = false;
     }
 
-    if !nav.dialog.open
+    if !kb_locked
         && p.jump.is_none()
         && (keys.just_pressed(KeyCode::KeyV) || std::mem::take(&mut actions.toggle_sit))
     {
@@ -2058,7 +2084,7 @@ fn walk(
         }
     }
 
-    if !nav.dialog.open {
+    if !kb_locked {
         if keys.just_pressed(KeyCode::Digit1) {
             stats.active_skill = 53;
         }
@@ -2176,7 +2202,7 @@ fn walk(
         })
     };
 
-    if !nav.dialog.open && p.jump.is_none() {
+    if !kb_locked && p.jump.is_none() {
         let right_click_jump = !ui_state.pointer_over_ui && mouse.just_pressed(MouseButton::Right);
         let hotkey_jump = keys.just_pressed(KeyCode::Space)
             || keys.just_pressed(KeyCode::Digit3)
@@ -2237,7 +2263,7 @@ fn walk(
         }
     }
 
-    if !ui_state.pointer_over_ui && f.mouse_armed && !nav.dialog.open && p.jump.is_none() {
+    if !ui_state.pointer_over_ui && f.mouse_armed && !kb_locked && p.jump.is_none() {
         if mouse.just_pressed(MouseButton::Left) {
             let mut picked_npc = false;
             if let Some(nid) = p.hovered_npc {
@@ -2352,7 +2378,7 @@ fn walk(
     }
 
     let mut d = Vec2::ZERO;
-    if !nav.dialog.open {
+    if !kb_locked {
         if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) { d.y -= 1.0 }
         if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) { d.y += 1.0 }
         if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) { d.x -= 1.0 }
@@ -4001,6 +4027,7 @@ mod tests {
             .init_resource::<GroundLoot>()
             .init_resource::<dialog_ui::DialogState>()
             .init_resource::<shop_ui::ShopState>()
+            .init_resource::<chat_ui::ChatState>()
             .add_systems(Update, (network, enter_game).chain())
             .add_systems(Last, restore_login);
         let replies = connection(&mut app);

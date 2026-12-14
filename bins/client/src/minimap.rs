@@ -506,6 +506,7 @@ pub fn update_minimap_input(
     win: Query<&Window>,
     f: Res<Form>,
     dialog: Res<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
     audio: Res<Audio>,
     mut state: ResMut<MinimapState>,
     mut toggle_q: Query<
@@ -514,7 +515,7 @@ pub fn update_minimap_input(
     >,
     vp_q: Query<(&ComputedNode, &UiGlobalTransform), (With<MinimapViewport>, Without<MinimapToggleBtn>)>,
 ) {
-    if !f.in_game || dialog.open {
+    if !f.in_game || dialog.open || chat.input_open {
         state.hover_coords = None;
         return;
     }

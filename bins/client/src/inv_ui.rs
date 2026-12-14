@@ -693,6 +693,7 @@ pub fn update_inventory_ui(
     f: Res<Form>,
     audio: Res<Audio>,
     dialog: Res<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
     mut ui_state: ResMut<InGameUiState>,
     mut inv: ResMut<InventoryState>,
     close_q: Query<(&ComputedNode, &UiGlobalTransform), (With<InvCloseBtn>, Without<InvEquipSlotBtn>, Without<InvBagSlotBtn>, Without<InvDropBtn>)>,
@@ -701,7 +702,7 @@ pub fn update_inventory_ui(
     bag_q: Query<(&InvBagSlotBtn, &ComputedNode, &UiGlobalTransform), (Without<InvCloseBtn>, Without<InvEquipSlotBtn>, Without<InvDropBtn>)>,
     status_q: Query<(&ComputedNode, &UiGlobalTransform), (With<InvStatusBtn>, Without<InvCloseBtn>, Without<InvBagSlotBtn>, Without<InvDropBtn>, Without<InvEquipSlotBtn>)>,
 ) {
-    if !f.in_game || !ui_state.inventory_open || dialog.open {
+    if !f.in_game || !ui_state.inventory_open || dialog.open || chat.input_open {
         inv.hovered = None;
         return;
     }
