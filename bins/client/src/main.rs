@@ -3,6 +3,7 @@
 //! Env: JX_AUTOLOGIN=acct:pass, JX_SHOT=file.png (screenshot then exit).
 
 mod audio;
+mod charsel_ui;
 mod dialog_ui;
 mod files;
 mod hud_ui;
@@ -728,6 +729,12 @@ fn main() {
                     dialog_ui::sync_dialog_ui,
                 )
                     .chain(),
+                (
+                    charsel_ui::update_charsel_ui,
+                    send_charsel_actions,
+                    charsel_ui::sync_charsel_ui,
+                )
+                    .chain(),
                 animate_player,
                 sync_player_hp_bar,
                 report,
@@ -755,13 +762,14 @@ fn setup(
     audio.play_title_music();
     audio.play_ui(audio::UiSound::PopupOutgameWnd);
     commands.insert_resource(audio);
-    match files.read("fonts/NotoSansSC-Regular.otf").map(Font::from_bytes) {
-        Some(f) => commands.insert_resource(CjkFont(fonts.add(f))),
+    let font_handle = match files.read("fonts/NotoSansSC-Regular.otf").map(Font::from_bytes) {
+        Some(f) => fonts.add(f),
         None => {
             warn!("no CJK font in data/client/fonts; Chinese text will not render");
-            commands.insert_resource(CjkFont(Handle::default()));
+            Handle::default()
         }
-    }
+    };
+    commands.insert_resource(CjkFont(font_handle.clone()));
 
     let sections = ui::spawn_ui(&mut commands, &files, &mut images, "Ui/ui3/登陆.ini");
     let rect_of = |n: &str| {
@@ -805,6 +813,7 @@ fn setup(
         5.0,
     ));
     commands.insert_resource(layout);
+    charsel_ui::spawn_charsel_ui(&mut commands, font_handle);
 }
 
 fn typing(mut ev: MessageReader<KeyboardInput>, mut f: ResMut<Form>, net: Res<Net>) {
@@ -1527,6 +1536,29 @@ fn send_actions(
     }
     if let Some(idx) = dialog.pending_choose.take() {
         let _ = net.tx.send(format!("choose {idx}"));
+    }
+}
+
+fn send_charsel_actions(
+    mut f: ResMut<Form>,
+    mut state: ResMut<charsel_ui::CharSelectState>,
+    net: Res<Net>,
+) {
+    if let Some(id) = state.pending_select.take() {
+        if net.tx.send(format!("selectchar {id}")).is_ok() {
+            f.auth.phase = Phase::Selecting;
+        } else {
+            f.auth.status = "Không gửi được lệnh chọn nhân vật.".to_string();
+            f.status = f.auth.status.clone();
+        }
+    }
+    if state.pending_create {
+        state.pending_create = false;
+        submit_create(&mut f, &net);
+    }
+    if state.pending_logout {
+        state.pending_logout = false;
+        let _ = net.tx.send("logout".to_string());
     }
 }
 
