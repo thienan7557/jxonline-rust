@@ -174,14 +174,18 @@ pub struct Clicked(pub Option<String>);
 pub fn buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     win: Query<&Window>,
-    mut q: Query<(&mut Widget, &mut Sprite)>,
+    mut q: Query<(&mut Widget, &mut Sprite, &Visibility)>,
     mut clicked: ResMut<Clicked>,
     audio: Res<crate::audio::Audio>,
 ) {
     let cursor = win.iter().next().and_then(ui_cursor);
     let pressed = mouse.pressed(MouseButton::Left);
     let released = mouse.just_released(MouseButton::Left);
-    for (mut w, mut sprite) in &mut q {
+    for (mut w, mut sprite, vis) in &mut q {
+        if *vis == Visibility::Hidden {
+            w.was_hot = false;
+            continue;
+        }
         let hot = cursor.is_some_and(|p| w.rect.contains(p));
         if hot && !w.was_hot {
             audio.play_ui(crate::audio::UiSound::OverOutgameBtn);

@@ -924,6 +924,7 @@ fn main() {
             Update,
             (settings_ui::update_settings_ui, settings_ui::sync_settings_ui),
         )
+        .add_systems(Update, sync_login_visibility)
         .run();
 }
 
@@ -981,7 +982,7 @@ fn spawn_login(
         pos.z = z;
         (
             Text2d::new(s),
-            TextFont { font_size: FontSize::Px(14.0), ..default() },
+            TextFont { font: font_handle.clone().into(), font_size: FontSize::Px(14.0), ..default() },
             TextColor(c),
             bevy::sprite::Anchor::CENTER_LEFT,
             Transform::from_translation(pos),
@@ -1024,6 +1025,22 @@ fn insert_into_focused(f: &mut Form, text: &str) {
             insert_text(&mut f.password, text);
         } else {
             insert_text(&mut f.account, text);
+        }
+    }
+}
+
+fn sync_login_visibility(
+    f: Res<Form>,
+    mut q: Query<&mut Visibility, (With<LoginUi>, Without<charsel_ui::CharSelectOverlay>)>,
+) {
+    let want = if f.auth.phase == Phase::Login && !f.in_game {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut q {
+        if *v != want {
+            *v = want;
         }
     }
 }
@@ -1705,6 +1722,7 @@ fn enter_game(
         &f.role,
         open_panels,
         &mut ui_state,
+        stats.sex,
         &files,
         &mut images,
     );
@@ -4067,6 +4085,30 @@ mod tests {
         assert_ne!(players.single(app.world()).unwrap(), old);
         assert_eq!(app.world().resource::<Form>().role, "Other");
         assert_eq!(labels.iter(app.world()).count(), 0);
+    }
+
+    #[test]
+    fn login_visibility_follows_phase_and_spares_overlay() {
+        let mut app = App::new();
+        app.insert_resource(Form::default())
+            .add_systems(Update, sync_login_visibility);
+        let plain = app
+            .world_mut()
+            .spawn((LoginUi, Visibility::Inherited))
+            .id();
+        let overlay = app
+            .world_mut()
+            .spawn((LoginUi, charsel_ui::CharSelectOverlay, Visibility::Inherited))
+            .id();
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(*world.get::<Visibility>(plain).unwrap(), Visibility::Inherited);
+        assert_eq!(*world.get::<Visibility>(overlay).unwrap(), Visibility::Inherited);
+        world.resource_mut::<Form>().auth.phase = Phase::CharSelect;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(*world.get::<Visibility>(plain).unwrap(), Visibility::Hidden);
+        assert_eq!(*world.get::<Visibility>(overlay).unwrap(), Visibility::Inherited);
     }
 
     #[test]

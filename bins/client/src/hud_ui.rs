@@ -14,7 +14,6 @@ pub const GAME_FPS: f32 = 18.0;
 
 pub const BG_PANEL: Color = Color::srgba(0.075, 0.068, 0.060, 0.94);
 pub const BG_CARD: Color = Color::srgba(0.125, 0.110, 0.092, 0.96);
-pub const BG_HEADER: Color = Color::srgb_u8(34, 28, 22);
 const BG_TRACK: Color = Color::srgb_u8(20, 17, 14);
 pub const BG_BTN: Color = Color::srgb_u8(48, 40, 31);
 pub const BG_BTN_HOVER: Color = Color::srgb_u8(76, 62, 45);
@@ -596,38 +595,13 @@ fn spawn_bar_row(
         });
 }
 
-fn spawn_close_btn(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, panel: PanelKind, action: HudBtnAction) {
-    parent
-        .spawn((
-            Node {
-                width: Val::Px(34.0),
-                height: Val::Px(30.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(7.0)),
-                ..default()
-            },
-            BackgroundColor(BG_CLOSE),
-            BorderColor::all(BORDER_GOLD),
-            HudBtn::new(panel, action),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("×"),
-                txt_nowrap(),
-                TextFont { font: font.clone().into(), font_size: FontSize::Px(18.0), ..default() },
-                TextColor(TEXT_MAIN),
-            ));
-        });
-}
-
 pub fn spawn_in_game_ui(
     commands: &mut Commands,
     font: Handle<Font>,
     role_name: &str,
     open_panels: bool,
     ui_state: &mut InGameUiState,
+    sex: i32,
     files: &Files,
     images: &mut Assets<Image>,
 ) {
@@ -991,7 +965,7 @@ pub fn spawn_in_game_ui(
 
 
     // 5. Status Window (F3)
-    spawn_status_panel(commands, &font, role_name, open_panels);
+    spawn_status_panel(commands, &font, role_name, open_panels, sex, files, images);
 
     // 6. Skills Window (F5)
     spawn_skills_panel(commands, &font, open_panels, files, images);
@@ -1000,219 +974,284 @@ pub fn spawn_in_game_ui(
     spawn_quest_panel(commands, &font, open_panels, files, images);
 }
 
-fn spawn_status_panel(commands: &mut Commands, font: &Handle<Font>, role_name: &str, open: bool) {
+fn spawn_status_panel(
+    commands: &mut Commands,
+    font: &Handle<Font>,
+    role_name: &str,
+    open: bool,
+    sex: i32,
+    files: &Files,
+    images: &mut Assets<Image>,
+) {
+    let frame_path = if sex == 1 {
+        "\\Spr\\Ui3\\状态与装备\\装备和属性－女.spr"
+    } else {
+        "\\Spr\\Ui3\\状态与装备\\装备和属性-男.spr"
+    };
     commands
         .spawn((
             crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(10.0),
-                top: Val::Px(148.0),
-                width: Val::Px(370.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(11.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(12.0)),
+                left: Val::Px(25.0),
+                top: Val::Px(40.0),
+                width: Val::Px(428.0),
+                height: Val::Px(430.0),
                 display: if open { Display::Flex } else { Display::None },
                 ..default()
             },
-            BackgroundColor(BG_PANEL),
-            BorderColor::all(BORDER_GOLD),
+            BackgroundColor(Color::NONE),
             GlobalZIndex(20),
             UiBlocker,
             StatusPanel,
         ))
         .with_children(|panel| {
-            // Header
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        border_radius: BorderRadius::all(Val::Px(7.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_HEADER),
-                ))
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("Thuộc tính nhân vật"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(16.0), ..default() },
-                        TextColor(TEXT_GOLD),
-                    ));
-                    spawn_close_btn(hdr, font, PanelKind::Status, HudBtnAction::CloseStatus);
-                });
+            spawn_ui_sprite_full(panel, files, images, frame_path, 0.0, 0.0, 428.0, 430.0);
 
-            // Identity summary card
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
-                        padding: UiRect::all(Val::Px(9.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_CARD),
-                    BorderColor::all(BORDER_DIM),
-                ))
-                .with_children(|sum| {
-                    sum.spawn((
-                        Text::new(format!("{role_name} · Tân thủ hệ Mộc · 0 lượng")),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(13.5), ..default() },
-                        TextColor(TEXT_JADE),
-                        StatusTextTag(StatusField::SummaryTop),
-                    ));
-                    sum.spawn((
-                        Text::new("Ngũ hành: Mộc · Lv.1 · KN 0/100"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_MUTED),
-                        StatusTextTag(StatusField::SummaryBot),
-                    ));
-                });
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(16.0),
+                    top: Val::Px(58.0),
+                    width: Val::Px(396.0),
+                    height: Val::Px(172.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.78)),
+                BorderColor::all(BORDER_DIM),
+            ));
 
-            // Potential points + 4 attribute rows (2x2 grid)
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(7.0),
-                        padding: UiRect::all(Val::Px(9.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BG_CARD),
-                    BorderColor::all(BORDER_DIM),
-                ))
-                .with_children(|attr_card| {
-                    attr_card
-                        .spawn(Node {
-                            width: Val::Percent(100.0),
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(58.0),
+                    top: Val::Px(64.0),
+                    width: Val::Px(380.0),
+                    height: Val::Px(16.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new(format!("{role_name} · Tân thủ hệ Mộc · 0 lượng")),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(13.5), ..default() },
+                TextColor(TEXT_JADE),
+                StatusTextTag(StatusField::SummaryTop),
+            ));
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(58.0),
+                    top: Val::Px(82.0),
+                    width: Val::Px(380.0),
+                    height: Val::Px(15.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("Ngũ hành: Mộc · Lv.1 · KN 0/100"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
+                TextColor(TEXT_MUTED),
+                StatusTextTag(StatusField::SummaryBot),
+            ));
+
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(58.0),
+                    top: Val::Px(104.0),
+                    width: Val::Px(150.0),
+                    height: Val::Px(15.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("Tiềm năng cơ bản"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                TextColor(TEXT_GOLD),
+            ));
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(300.0),
+                    top: Val::Px(104.0),
+                    width: Val::Px(104.0),
+                    height: Val::Px(15.0),
+                    justify_content: JustifyContent::FlexEnd,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("Điểm tiềm năng: 0"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                TextColor(TEXT_MUTED),
+                StatusTextTag(StatusField::AttrPts),
+            ));
+
+            for (idx, (lbl, val, stat_key, field)) in [
+                ("Sức mạnh", "20", "str", StatusField::Strength),
+                ("Thân pháp", "35", "dex", StatusField::Dexterity),
+                ("Sinh khí", "20", "vit", StatusField::Vitality),
+                ("Nội công", "25", "eng", StatusField::Energy),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let left = 24.0 + (idx % 2) as f32 * 196.0;
+                let top = 126.0 + (idx / 2) as f32 * 36.0;
+                panel
+                    .spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(left),
+                            top: Val::Px(top),
+                            width: Val::Px(184.0),
+                            height: Val::Px(30.0),
                             justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Center,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
                             ..default()
-                        })
-                        .with_children(|top| {
-                            top.spawn((
-                                Text::new("Tiềm năng cơ bản"),
+                        },
+                        BackgroundColor(BG_PANEL),
+                        BorderColor::all(BORDER_DIM),
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn((
+                            Text::new(format!("{lbl} {val}")),
+                            txt_nowrap(),
+                            TextFont { font: font.clone().into(), font_size: FontSize::Px(13.5), ..default() },
+                            TextColor(TEXT_MAIN),
+                            StatusTextTag(*field),
+                        ));
+                        cell.spawn((
+                            Node {
+                                width: Val::Px(34.0),
+                                height: Val::Px(24.0),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(Val::Px(1.5)),
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                ..default()
+                            },
+                            BackgroundColor(BG_BTN_DIS),
+                            BorderColor::all(BORDER_DIM),
+                            HudBtn::new(PanelKind::Status, HudBtnAction::AddStat(stat_key)),
+                        ))
+                        .with_children(|plus| {
+                            plus.spawn((
+                                Text::new("+"),
                                 txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                                TextFont { font: font.clone().into(), font_size: FontSize::Px(17.0), ..default() },
                                 TextColor(TEXT_GOLD),
                             ));
-                            top.spawn((
-                                Text::new("Điểm tiềm năng: 0"),
-                                txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                                TextColor(TEXT_MUTED),
-                                StatusTextTag(StatusField::AttrPts),
-                            ));
                         });
+                    });
+            }
 
-                    for pair in [
-                        [("Sức mạnh", "20", "str", StatusField::Strength), ("Thân pháp", "35", "dex", StatusField::Dexterity)],
-                        [("Sinh khí", "20", "vit", StatusField::Vitality), ("Nội công", "25", "eng", StatusField::Energy)],
-                    ] {
-                        attr_card
-                            .spawn(Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            })
-                            .with_children(|row| {
-                                for (lbl, val, stat_key, field) in pair {
-                                    row.spawn((
-                                        Node {
-                                            flex_grow: 1.0,
-                                            justify_content: JustifyContent::SpaceBetween,
-                                            align_items: AlignItems::Center,
-                                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            border_radius: BorderRadius::all(Val::Px(6.0)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(BG_PANEL),
-                                        BorderColor::all(BORDER_DIM),
-                                    ))
-                                    .with_children(|cell| {
-                                        cell.spawn((
-                                            Text::new(format!("{lbl} {val}")),
-                                            txt_nowrap(),
-                                            TextFont { font: font.clone().into(), font_size: FontSize::Px(13.5), ..default() },
-                                            TextColor(TEXT_MAIN),
-                                            StatusTextTag(field),
-                                        ));
-                                        cell.spawn((
-                                            Node {
-                                                width: Val::Px(34.0),
-                                                height: Val::Px(28.0),
-                                                justify_content: JustifyContent::Center,
-                                                align_items: AlignItems::Center,
-                                                border: UiRect::all(Val::Px(1.5)),
-                                                border_radius: BorderRadius::all(Val::Px(6.0)),
-                                                ..default()
-                                            },
-                                            BackgroundColor(BG_BTN_DIS),
-                                            BorderColor::all(BORDER_DIM),
-                                            HudBtn::new(PanelKind::Status, HudBtnAction::AddStat(stat_key)),
-                                        ))
-                                        .with_children(|plus| {
-                                            plus.spawn((
-                                                Text::new("+"),
-                                                txt_nowrap(),
-                                                TextFont { font: font.clone().into(), font_size: FontSize::Px(17.0), ..default() },
-                                                TextColor(TEXT_GOLD),
-                                            ));
-                                        });
-                                    });
-                                }
-                            });
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(58.0),
+                    top: Val::Px(206.0),
+                    width: Val::Px(380.0),
+                    height: Val::Px(15.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("Công 5-5 · Chính xác 112 · Né 8 · Tốc độ 10"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
+                TextColor(TEXT_MAIN),
+                StatusTextTag(StatusField::CombatLine),
+            ));
+            panel.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(58.0),
+                    top: Val::Px(224.0),
+                    width: Val::Px(380.0),
+                    height: Val::Px(15.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Text::new("PT -15% · Băng 0% · Lôi 25% · Hỏa 0% · Độc 0%"),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
+                TextColor(TEXT_GOLD),
+                StatusTextTag(StatusField::ResistLine),
+            ));
+
+            panel
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(7.0),
+                        top: Val::Px(369.0),
+                        width: Val::Px(207.0),
+                        height: Val::Px(29.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Status, HudBtnAction::ToggleInventory),
+                ))
+                .with_children(|b| {
+                    if let Some(spr) = files.spr("\\spr\\Ui3\\状态与装备\\装备和属性－物品.spr") {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(204.0),
+                                    height: Val::Px(26.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
                     }
                 });
 
-            // Combat & Resists card
             panel
                 .spawn((
                     Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
-                        padding: UiRect::all(Val::Px(9.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(214.0),
+                        top: Val::Px(369.0),
+                        width: Val::Px(140.0),
+                        height: Val::Px(22.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
                         ..default()
                     },
-                    BackgroundColor(BG_CARD),
+                    BackgroundColor(Color::NONE),
                     BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Status, HudBtnAction::CloseStatus),
                 ))
-                .with_children(|c| {
-                    c.spawn((
-                        Text::new("Công 5-5 · Chính xác 112 · Né 8 · Tốc độ 10"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_MAIN),
-                        StatusTextTag(StatusField::CombatLine),
-                    ));
-                    c.spawn((
-                        Text::new("PT -15% · Băng 0% · Lôi 25% · Hỏa 0% · Độc 0%"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_GOLD),
-                        StatusTextTag(StatusField::ResistLine),
-                    ));
+                .with_children(|b| {
+                    if let Some(spr) = files.spr("\\spr\\Ui3\\技能\\技能－关闭.spr") {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(137.0),
+                                    height: Val::Px(19.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
+                    }
                 });
         });
 }
+
 
 fn spawn_skills_panel(
     commands: &mut Commands,
