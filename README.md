@@ -1,5 +1,7 @@
 # jxonline-rust
 
+[![CI](https://github.com/thienan7557/jxonline-rewrite/actions/workflows/ci.yml/badge.svg)](https://github.com/thienan7557/jxonline-rewrite/actions/workflows/ci.yml)
+
 A Rust reimplementation of **JX Online (Sword Heroes Fate / Võ Lâm Truyền Kỳ)** — including archive/asset decoders, a TCP game server with embedded Lua scripting, and a Bevy-based client.
 
 ## Workspace Layout

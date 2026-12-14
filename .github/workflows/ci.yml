@@ -1,0 +1,50 @@
+name: CI
+
+on: [push, pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-linux:
+    name: Test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends liblua5.4-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+      - name: Cargo test (workspace)
+        run: cargo test --workspace
+
+  test-macos:
+    name: Test + bundle (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Lua 5.4 (keg-only)
+        run: |
+          brew install lua@5.4
+          echo "JX_LUA_LIB=$(brew --prefix lua@5.4)/lib/liblua.5.4.dylib" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+      - name: Cargo test (workspace)
+        run: cargo test --workspace
+      - name: Build debug client for bundle
+        run: cargo build -p client
+      - name: Build app bundle (linked data)
+        run: SKIP_BUILD=1 LINK_DATA=1 packaging/macos/build_app.sh
+      - name: Verify bundle
+        run: |
+          plutil -lint dist/JXOnline.app/Contents/Info.plist
+          codesign --verify --deep dist/JXOnline.app
