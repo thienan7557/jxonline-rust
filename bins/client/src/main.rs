@@ -1,6 +1,6 @@
 //! JX client (Bevy). Login screen is built from data/client/Ui/ui3/登陆.ini.
 //! Usage: client [data/client] [host:port]
-//! Env: JX_AUTOLOGIN=acct:pass, JX_SHOT=file.png (screenshot then exit).
+//! Env: JX_AUTOLOGIN=acct:pass, JX_AUTOPANEL=acct:pass, JX_PANEL_ACTION=select:<id|name>|create:<name>|logout (requires JX_AUTOPANEL), JX_SHOT=file.png (screenshot then exit).
 
 mod audio;
 mod charsel_ui;
@@ -66,6 +66,7 @@ pub struct AuthFlow {
     pub chars: Vec<CharEntry>,
     pub pending_chars: Vec<CharEntry>,
     pub creating: bool,
+    pub list_loaded: bool,
     pub new_char_name: String,
     pub auto_direct: bool,
     pub status: String,
@@ -88,6 +89,7 @@ impl AuthFlow {
             chars: Vec::new(),
             pending_chars: Vec::new(),
             creating: false,
+            list_loaded: false,
             new_char_name: String::new(),
             auto_direct: false,
             status: String::new(),
@@ -114,6 +116,7 @@ impl AuthFlow {
     pub fn retry_listchars(&mut self) -> String {
         self.pending_chars.clear();
         self.creating_inflight = false;
+        self.list_loaded = false;
         if self.phase == Phase::Selecting {
             self.phase = Phase::CharSelect;
         }
@@ -129,6 +132,7 @@ impl AuthFlow {
             self.chars.clear();
             self.pending_chars.clear();
             self.creating = false;
+            self.list_loaded = false;
             self.creating_inflight = false;
             self.entered = None;
             return Vec::new();
@@ -159,6 +163,7 @@ impl AuthFlow {
             self.status.clear();
             self.entered = None;
             self.logged_out = true;
+            self.list_loaded = false;
             self.creating_inflight = false;
             return Vec::new();
         }
@@ -168,6 +173,7 @@ impl AuthFlow {
                     self.phase = Phase::CharSelect;
                     self.pending_chars.clear();
                     self.creating = false;
+                    self.list_loaded = false;
                     self.status.clear();
                     return vec!["listchars".to_string()];
                 }
@@ -189,6 +195,7 @@ impl AuthFlow {
                 if trimmed.starts_with("ok listchars") {
                     self.chars = std::mem::take(&mut self.pending_chars);
                     self.creating = self.chars.is_empty();
+                    self.list_loaded = true;
                     self.status.clear();
                     if self.auto_direct {
                         if !self.chars.is_empty() {
@@ -249,6 +256,7 @@ impl AuthFlow {
                     self.status =
                         "Nhân vật không còn tồn tại — danh sách đã được làm mới.".into();
                     self.phase = Phase::CharSelect;
+                    self.list_loaded = false;
                     self.pending_chars.clear();
                     self.creating = false;
                     self.entered = None;
@@ -257,6 +265,7 @@ impl AuthFlow {
                 if trimmed == "fail selectchar_first" {
                     self.status = "Hãy chọn một nhân vật để vào game.".into();
                     self.phase = Phase::CharSelect;
+                    self.list_loaded = false;
                     self.pending_chars.clear();
                     self.entered = None;
                     return vec!["listchars".to_string()];
@@ -327,6 +336,35 @@ pub fn auth_error_text(msg: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum PanelAction {
+    Select(String),
+    Create(String),
+    Logout,
+}
+
+pub fn parse_panel_action(s: &str) -> Option<PanelAction> {
+    let trimmed = s.trim();
+    if trimmed == "logout" {
+        return Some(PanelAction::Logout);
+    }
+    if let Some(token) = trimmed.strip_prefix("select:") {
+        let token = token.trim();
+        if token.is_empty() {
+            return None;
+        }
+        return Some(PanelAction::Select(token.to_string()));
+    }
+    if let Some(name) = trimmed.strip_prefix("create:") {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        return Some(PanelAction::Create(name.to_string()));
+    }
+    None
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Route {
     AuthHandled(Vec<String>),
     EnterGame(String, i32, i32, i32),
@@ -394,6 +432,7 @@ struct Form {
     shot_at: Option<u32>,
     shot_taken: bool,
     frame: u32,
+    panel_driver_done: bool,
     auth: AuthFlow,
 }
 
@@ -754,7 +793,7 @@ fn main() {
                 (show_npcs, interpolate_npcs, animate_npcs, sync_ground_drops).chain(),
                 animate_floating_text,
                 world::stream,
-                (autologin, shot).chain(),
+                (autologin, panel_driver, shot).chain(),
             ),
         )
         .run();
@@ -971,6 +1010,7 @@ fn restore_login(
 }
 
 fn reset_after_logout(f: &mut Form) {
+    f.panel_driver_done = false;
     f.restore_login = true;
     f.spawn = None;
     f.mouse_armed = false;
@@ -3162,6 +3202,75 @@ fn animate_floating_text(
     }
 }
 
+fn panel_driver(
+    mut f: ResMut<Form>,
+    net: Res<Net>,
+    mut cached: Local<Option<Option<PanelAction>>>,
+) {
+    if cached.is_none() {
+        let raw = std::env::var("JX_PANEL_ACTION").ok();
+        let parsed = raw.as_deref().and_then(parse_panel_action);
+        if raw.is_some() && parsed.is_none() {
+            warn!("JX_PANEL_ACTION is set but could not be parsed; panel driver disabled");
+        } else if parsed.is_some()
+            && std::env::var("JX_AUTOPANEL").is_err()
+            && std::env::var("JX_AUTOLOGIN").is_err()
+        {
+            warn!("JX_PANEL_ACTION requires JX_AUTOPANEL to log in");
+        }
+        *cached = Some(parsed);
+    }
+    let Some(action) = cached.as_ref().unwrap().clone() else {
+        return;
+    };
+    if f.panel_driver_done
+        || f.in_game
+        || f.auth.phase != Phase::CharSelect
+        || !f.auth.list_loaded
+    {
+        return;
+    }
+    match action {
+        PanelAction::Select(token) => {
+            let found = token
+                .parse::<i64>()
+                .ok()
+                .and_then(|id| f.auth.chars.iter().any(|c| c.id == id).then_some(id))
+                .or_else(|| {
+                    f.auth
+                        .chars
+                        .iter()
+                        .find(|c| c.name == token)
+                        .map(|c| c.id)
+                });
+            match found {
+                Some(id) => {
+                    if net.tx.send(format!("selectchar {id}")).is_ok() {
+                        f.auth.phase = Phase::Selecting;
+                    }
+                }
+                None => {
+                    f.status = auth_error_text("fail no_character").unwrap_or_default();
+                }
+            }
+            f.panel_driver_done = true;
+        }
+        PanelAction::Create(name) => {
+            f.auth.creating = true;
+            f.auth.new_char_name = name;
+            submit_create(&mut f, &net);
+            if !f.auth.creating_inflight {
+                warn!("JX_PANEL_ACTION create was not sent: {}", f.auth.status);
+            }
+            f.panel_driver_done = true;
+        }
+        PanelAction::Logout => {
+            let _ = net.tx.send("logout".to_string());
+            f.panel_driver_done = true;
+        }
+    }
+}
+
 fn autologin(mut f: ResMut<Form>, net: Res<Net>) {
     f.frame += 1;
     if f.frame == 30 {
@@ -3170,6 +3279,13 @@ fn autologin(mut f: ResMut<Form>, net: Res<Net>) {
             f.password = p;
             f.auth.auto_direct = true;
             submit(&mut f, &net);
+        } else if let Ok(v) = std::env::var("JX_AUTOPANEL") {
+            if let Some((a, p)) = v.split_once(':') {
+                f.account = a.to_string();
+                f.password = p.to_string();
+                f.auth.auto_direct = false;
+                submit(&mut f, &net);
+            }
         }
     }
 }
@@ -3183,8 +3299,23 @@ fn shot(
     mut exit: MessageWriter<AppExit>,
 ) {
     let Ok(path) = std::env::var("JX_SHOT") else { return };
+    let in_game_ready = f.in_game
+        && view.loaded.len() >= 9
+        && !registry.active.is_empty()
+        && stats.synced
+        && !stats.skills.is_empty();
     let ready = if std::env::var("JX_AUTOLOGIN").is_ok() {
-        f.in_game && view.loaded.len() >= 9 && !registry.active.is_empty() && stats.synced && !stats.skills.is_empty()
+        in_game_ready
+    } else if let Some(action) = std::env::var("JX_PANEL_ACTION")
+        .ok()
+        .and_then(|v| parse_panel_action(&v))
+    {
+        match action {
+            PanelAction::Select(_) | PanelAction::Create(_) => in_game_ready,
+            PanelAction::Logout => f.panel_driver_done && f.auth.phase == Phase::Login,
+        }
+    } else if std::env::var("JX_AUTOPANEL").is_ok() {
+        f.auth.phase == Phase::CharSelect && f.auth.list_loaded
     } else {
         f.frame > 60
     };
@@ -3332,6 +3463,7 @@ mod tests {
         flow.phase = Phase::Selecting;
         assert_eq!(flow.on_reply("fail no_character"), vec!["listchars".to_string()]);
         assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(!flow.list_loaded);
         assert!(flow.pending_chars.is_empty());
         assert!(!flow.creating);
         assert!(flow.status.contains("không còn tồn tại"), "{}", flow.status);
@@ -3568,6 +3700,7 @@ mod tests {
         assert_eq!(flow.retry_listchars(), "listchars");
         assert!(flow.pending_chars.is_empty());
         assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(!flow.list_loaded);
         assert!(!flow.creating_inflight);
         assert!(!flow.creating);
     }
@@ -3649,5 +3782,51 @@ mod tests {
         assert_ne!(players.single(app.world()).unwrap(), old);
         assert_eq!(app.world().resource::<Form>().role, "Other");
         assert_eq!(labels.iter(app.world()).count(), 0);
+    }
+
+    #[test]
+    fn parse_panel_action_cases() {
+        assert_eq!(parse_panel_action("select:7"), Some(PanelAction::Select("7".to_string())));
+        assert_eq!(
+            parse_panel_action("select:Hero"),
+            Some(PanelAction::Select("Hero".to_string()))
+        );
+        assert_eq!(
+            parse_panel_action("create:  Hero  "),
+            Some(PanelAction::Create("Hero".to_string()))
+        );
+        assert_eq!(parse_panel_action("logout"), Some(PanelAction::Logout));
+        assert_eq!(parse_panel_action("  logout  "), Some(PanelAction::Logout));
+        assert_eq!(parse_panel_action("frobnicate"), None);
+        assert_eq!(parse_panel_action("select:"), None);
+        assert_eq!(parse_panel_action("create:"), None);
+        assert_eq!(parse_panel_action("select:   "), None);
+        assert_eq!(parse_panel_action("create:   "), None);
+    }
+
+    #[test]
+    fn list_loaded_transitions() {
+        let mut flow = AuthFlow::new();
+        assert!(!flow.list_loaded);
+        flow.on_reply("ok");
+        assert_eq!(flow.phase, Phase::CharSelect);
+        assert!(!flow.list_loaded);
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        assert!(flow.list_loaded);
+        flow.retry_listchars();
+        assert!(!flow.list_loaded);
+        flow.on_reply("ok listchars 1");
+        assert!(flow.list_loaded);
+        flow.on_reply("ok logout");
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(!flow.list_loaded);
+        flow.on_reply("ok");
+        flow.on_reply("char 3 Hero 7 53 50432 100864");
+        flow.on_reply("ok listchars 1");
+        assert!(flow.list_loaded);
+        flow.on_reply("fail login first");
+        assert_eq!(flow.phase, Phase::Login);
+        assert!(!flow.list_loaded);
     }
 }
