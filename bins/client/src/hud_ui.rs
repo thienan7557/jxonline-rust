@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -317,6 +318,7 @@ pub struct InGameUiState {
     pub inventory_open: bool,
     pub quest_open: bool,
     pub quest_tab: usize,
+    pub quest_scroll: usize,
     pub pointer_over_ui: bool,
     pub target: Option<TargetInfo>,
     pub map_name: String,
@@ -1653,7 +1655,7 @@ fn spawn_quest_panel(
 pub fn sync_quest_panel(
     f: Res<Form>,
     stats: Res<PlayerStats>,
-    ui_state: Res<InGameUiState>,
+    mut ui_state: ResMut<InGameUiState>,
     chat: Res<crate::chat_ui::ChatState>,
     mut panel_q: Query<&mut Node, With<QuestPanel>>,
     mut lines_q: Query<(&QuestLine, &mut Text, &mut Node), (Without<QuestPanel>, Without<QuestEditLabel>, Without<QuestEditorText>)>,
@@ -1694,7 +1696,7 @@ pub fn sync_quest_panel(
         };
         if editing {
             let draft = chat.notes_draft.as_deref().unwrap_or("");
-            t.0 = format!("{draft}{}|", chat.preedit);
+            t.0 = quest_editor_visible(draft, &chat.preedit);
         }
     }
     let edit_label = if editing {
@@ -1707,9 +1709,18 @@ pub fn sync_quest_panel(
             t.0 = edit_label.to_string();
         }
     }
+    if tab == 1 {
+        let total = quest_personal_wrapped(&chat.notes).len();
+        let shown = QUEST_LINE_SLOTS.min(total);
+        let max_back = total - shown;
+        if ui_state.quest_scroll > max_back {
+            ui_state.quest_scroll = max_back;
+        }
+    }
     let lines = quest_tab_lines(
         tab,
         &chat.notes,
+        ui_state.quest_scroll,
         stats.task33,
         stats.task28,
         stats.task29,
@@ -1908,6 +1919,7 @@ pub fn update_ui_input(
         ui_state.quest_open = !ui_state.quest_open;
         if ui_state.quest_open {
             ui_state.quest_tab = 0;
+            ui_state.quest_scroll = 0;
             chat.pending_getnotes = true;
             ui_state.skills_open = false;
             ui_state.inventory_open = false;
@@ -2000,6 +2012,7 @@ pub fn update_ui_input(
                     if ui_state.quest_open {
                         if chat.notes_draft.is_none() {
                             ui_state.quest_tab = 0;
+                            ui_state.quest_scroll = 0;
                             chat.pending_getnotes = true;
                         }
                         ui_state.skills_open = false;
@@ -2009,6 +2022,7 @@ pub fn update_ui_input(
                 HudBtnAction::QuestTab(tab) => {
                     ui_state.quest_tab = tab.min(1);
                     if ui_state.quest_tab == 1 {
+                        ui_state.quest_scroll = 0;
                         chat.pending_getnotes = true;
                     }
                 }
@@ -2262,22 +2276,89 @@ pub fn sync_status_panel(
 
 pub const QUEST_LINE_SLOTS: usize = 14;
 
-pub fn quest_tab_lines(tab: usize, notes: &str, task33: i32, t28: i32, t29: i32, t30: i32) -> Vec<String> {
+pub fn quest_personal_wrapped(notes: &str) -> Vec<String> {
+    notes
+        .lines()
+        .flat_map(|l| crate::chat_ui::wrap_one_line(l, 375.0, 12.0))
+        .collect()
+}
+
+pub fn quest_window(lines: &[String], scroll_from_bottom: usize) -> Vec<String> {
+    let total = lines.len();
+    let shown = QUEST_LINE_SLOTS.min(total);
+    let back = scroll_from_bottom.min(total - shown);
+    let end = total - back;
+    lines[end - shown..end].to_vec()
+}
+
+pub const QUEST_EDITOR_LINES: usize = 13;
+
+pub fn quest_editor_visible(draft: &str, preedit: &str) -> String {
+    let full = format!("{draft}{preedit}|");
+    let wrapped: Vec<String> = full
+        .lines()
+        .flat_map(|l| crate::chat_ui::wrap_one_line(l, 375.0, 12.0))
+        .collect();
+    let start = wrapped.len().saturating_sub(QUEST_EDITOR_LINES);
+    wrapped[start..].join("\n")
+}
+
+pub fn quest_tab_lines(
+    tab: usize,
+    notes: &str,
+    scroll_from_bottom: usize,
+    task33: i32,
+    t28: i32,
+    t29: i32,
+    t30: i32,
+) -> Vec<String> {
     if tab == 1 {
         if notes.trim().is_empty() {
             vec!["Chưa có ghi chép cá nhân.".to_string()]
         } else {
-            let mut wrapped: Vec<String> = notes
-                .lines()
-                .flat_map(|l| crate::chat_ui::wrap_one_line(l, 375.0, 12.0))
-                .collect();
-            if wrapped.len() > QUEST_LINE_SLOTS {
-                wrapped = wrapped[wrapped.len() - QUEST_LINE_SLOTS..].to_vec();
-            }
-            wrapped
+            quest_window(&quest_personal_wrapped(notes), scroll_from_bottom)
         }
     } else {
         quest_lines(task33, t28, t29, t30)
+    }
+}
+
+pub fn update_quest_scroll(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<MouseWheel>,
+    f: Res<Form>,
+    chat: Res<crate::chat_ui::ChatState>,
+    mut ui_state: ResMut<InGameUiState>,
+    mut env_applied: Local<bool>,
+) {
+    if !f.in_game || !ui_state.quest_open || chat.notes_draft.is_some() {
+        return;
+    }
+    if !*env_applied
+        && !chat.notes.is_empty()
+        && std::env::var_os("JX_OPEN_QUEST_SCROLL").is_some()
+    {
+        *env_applied = true;
+        ui_state.quest_scroll = usize::MAX / 2;
+    }
+    for e in wheel.read() {
+        if e.y > 0.0 {
+            ui_state.quest_scroll = ui_state.quest_scroll.saturating_add(3);
+        } else if e.y < 0.0 {
+            ui_state.quest_scroll = ui_state.quest_scroll.saturating_sub(3);
+        }
+    }
+    if keys.just_pressed(KeyCode::PageUp) {
+        ui_state.quest_scroll = ui_state.quest_scroll.saturating_add(QUEST_LINE_SLOTS);
+    }
+    if keys.just_pressed(KeyCode::PageDown) {
+        ui_state.quest_scroll = ui_state.quest_scroll.saturating_sub(QUEST_LINE_SLOTS);
+    }
+    if keys.just_pressed(KeyCode::Home) {
+        ui_state.quest_scroll = usize::MAX / 2;
+    }
+    if keys.just_pressed(KeyCode::End) {
+        ui_state.quest_scroll = 0;
     }
 }
 
@@ -2395,19 +2476,38 @@ mod tests {
 
     #[test]
     fn quest_tab_lines_switches_views() {
-        let system = quest_tab_lines(0, "", 2, 10, 0, 0);
+        let system = quest_tab_lines(0, "", 0, 2, 10, 0, 0);
         assert!(system[0].contains("Giai đoạn 1"), "{}", system[0]);
         assert_eq!(system[1], "Mộc Cọc: 10/50");
-        let personal_empty = quest_tab_lines(1, "", 2, 10, 0, 0);
+        let personal_empty = quest_tab_lines(1, "", 0, 2, 10, 0, 0);
         assert_eq!(personal_empty, vec!["Chưa có ghi chép cá nhân.".to_string()]);
-        let personal = quest_tab_lines(1, "Đánh Mộc Cọc\nquay lại Võ Sư", 2, 10, 0, 0);
+        let personal = quest_tab_lines(1, "Đánh Mộc Cọc\nquay lại Võ Sư", 0, 2, 10, 0, 0);
         assert_eq!(personal, vec!["Đánh Mộc Cọc".to_string(), "quay lại Võ Sư".to_string()]);
         let long_notes: Vec<String> = (0..20).map(|i| format!("dòng {i}")).collect();
-        let shown = quest_tab_lines(1, &long_notes.join("\n"), 0, 0, 0, 0);
+        let joined = long_notes.join("\n");
+        let shown = quest_tab_lines(1, &joined, 0, 0, 0, 0, 0);
         assert_eq!(shown.len(), QUEST_LINE_SLOTS);
         assert_eq!(shown[0], "dòng 6");
         assert_eq!(shown[QUEST_LINE_SLOTS - 1], "dòng 19");
-        assert_eq!(quest_tab_lines(9, "", 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
+        let scrolled = quest_tab_lines(1, &joined, 3, 0, 0, 0, 0);
+        assert_eq!(scrolled[0], "dòng 3");
+        assert_eq!(scrolled[QUEST_LINE_SLOTS - 1], "dòng 16");
+        let clamped = quest_tab_lines(1, &joined, 999, 0, 0, 0, 0);
+        assert_eq!(clamped[0], "dòng 0");
+        assert_eq!(clamped[QUEST_LINE_SLOTS - 1], "dòng 13");
+        assert_eq!(quest_tab_lines(9, "", 0, 0, 0, 0, 0), quest_lines(0, 0, 0, 0));
+    }
+
+    #[test]
+    fn quest_editor_visible_tail_window() {
+        let draft: Vec<String> = (0..20).map(|i| format!("dòng {i}")).collect();
+        let visible = quest_editor_visible(&draft.join("\n"), "");
+        let lines: Vec<&str> = visible.lines().collect();
+        assert_eq!(lines.len(), QUEST_EDITOR_LINES);
+        assert_eq!(lines[0], "dòng 7");
+        assert!(lines[QUEST_EDITOR_LINES - 1].ends_with("dòng 19|"));
+        assert_eq!(quest_editor_visible("", ""), "|");
+        assert_eq!(quest_editor_visible("ngắn", "x"), "ngắnx|");
     }
 
     #[test]

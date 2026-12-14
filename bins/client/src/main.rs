@@ -956,7 +956,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (chat_ui::update_chat_ui, chat_ui::sync_chat_ui),
+            (chat_ui::update_chat_ui, chat_ui::sync_chat_ui, hud_ui::update_quest_scroll),
         )
         .add_systems(
             Update,
@@ -1807,6 +1807,9 @@ fn enter_game(
     if std::env::var_os("JX_OPEN_QUEST_TAB1").is_some() {
         ui_state.quest_tab = 1;
         chat.pending_getnotes = true;
+    }
+    if std::env::var_os("JX_OPEN_QUEST_SCROLL").is_some() {
+        ui_state.quest_scroll = usize::MAX / 2;
     }
     inv_ui::spawn_inventory_panel(&mut commands, font.0.clone(), open_inv || show_tip, &files, &mut images);
     shop_ui::spawn_shop_panel(&mut commands, font.0.clone(), &files, &mut images);
