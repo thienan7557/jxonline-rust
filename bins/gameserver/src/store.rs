@@ -1309,6 +1309,215 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_migration_v3_to_v4_preserves_data() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-migrate-v3-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "V3Hero");
+        expected.series = 2;
+        expected.level = 42;
+        expected.exp = 123456;
+        expected.life = 800;
+        expected.life_max = 900;
+        expected.mana = 300;
+        expected.mana_max = 350;
+        expected.stamina = 90;
+        expected.stamina_max = 100;
+        expected.strength = 60;
+        expected.dexterity = 55;
+        expected.vitality = 70;
+        expected.energy = 45;
+        expected.attr_points = 7;
+        expected.skill_points = 3;
+        expected.cash = 98765;
+        expected.world = 25;
+        expected.x = 40000;
+        expected.y = 80000;
+        expected.created_at = 1_700_000_000;
+        expected.updated_at = 1_700_001_234;
+        expected.skills = vec![
+            PlayerSkill { id: 53, level: 5 },
+            PlayerSkill { id: 54, level: 12 },
+        ];
+        expected.bag = vec![
+            sample_item(1001, "Bag Sword", Vec::new()),
+            sample_item(1002, "Bag Ring", Vec::new()),
+        ];
+        expected.equipped[0] = Some(sample_item(2001, "Worn Helm", Vec::new()));
+        expected.equipped[3] = Some(sample_item(2002, "Worn Armor", Vec::new()));
+        expected.tasks = HashMap::from([(7, 42), (11, 1)]);
+        expected.event_items = HashMap::from([("lantern".to_string(), 3)]);
+        expected.faction = "唐门".to_string();
+        expected.camp = 3;
+        expected.cur_camp = 2;
+        expected.rank = 25;
+        expected.sex = 1;
+        expected.rev_world = 25;
+        expected.rev_index = 6;
+
+        let (account_id, character_id) = {
+            let conn = Connection::open(&path).expect("open raw connection");
+            conn.execute_batch(SCHEMA_V2).expect("create v2 base schema");
+            for (name, def) in [
+                ("faction", "TEXT NOT NULL DEFAULT ''"),
+                ("camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("cur_camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("rank", "INTEGER NOT NULL DEFAULT 0"),
+                ("sex", "INTEGER NOT NULL DEFAULT 0"),
+                ("rev_world", "INTEGER NOT NULL DEFAULT 53"),
+                ("rev_index", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                conn.execute(
+                    &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                    [],
+                )
+                .expect("add v3 column");
+            }
+            conn.execute_batch("PRAGMA user_version = 3;")
+                .expect("set user_version 3");
+            let hash = hash_password("pw").expect("hash password");
+            conn.execute(
+                "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+                params!["v3tester", hash, 1_700_000_000i64],
+            )
+            .expect("insert account");
+            let account_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
+                 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
+                 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+                 skills, bag, equipped, tasks, event_items, \
+                 faction, camp, cur_camp, rank, sex, rev_world, rev_index) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
+                 ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
+                params![
+                    account_id,
+                    expected.name,
+                    expected.series,
+                    expected.level,
+                    expected.exp,
+                    expected.life,
+                    expected.life_max,
+                    expected.mana,
+                    expected.mana_max,
+                    expected.stamina,
+                    expected.stamina_max,
+                    expected.strength,
+                    expected.dexterity,
+                    expected.vitality,
+                    expected.energy,
+                    expected.attr_points,
+                    expected.skill_points,
+                    expected.cash,
+                    expected.world,
+                    expected.x,
+                    expected.y,
+                    expected.created_at,
+                    expected.updated_at,
+                    to_json(&expected.skills).expect("skills json"),
+                    to_json(&expected.bag).expect("bag json"),
+                    to_json(&expected.equipped).expect("equipped json"),
+                    to_json(&expected.tasks).expect("tasks json"),
+                    to_json(&expected.event_items).expect("event_items json"),
+                    expected.faction,
+                    expected.camp,
+                    expected.cur_camp,
+                    expected.rank,
+                    expected.sex,
+                    expected.rev_world,
+                    expected.rev_index,
+                ],
+            )
+            .expect("insert character");
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version");
+            assert_eq!(version, 3);
+            let notes_table: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='personal_notes'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("probe personal_notes");
+            assert_eq!(notes_table, 0);
+            (account_id, conn.last_insert_rowid())
+        };
+        expected.id = character_id;
+        expected.account_id = account_id;
+
+        let assert_migrated = |store: &SqliteStore| {
+            let version: i64 = {
+                let conn = store.conn.lock().expect("lock conn");
+                conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                    .expect("read user_version")
+            };
+            assert_eq!(version, 4);
+            let (notes_table, notes_rows): (i64, i64) = {
+                let conn = store.conn.lock().expect("lock conn");
+                let table = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='personal_notes'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .expect("probe personal_notes");
+                let rows = conn
+                    .query_row("SELECT COUNT(*) FROM personal_notes", [], |row| row.get(0))
+                    .expect("count personal_notes");
+                (table, rows)
+            };
+            assert_eq!(notes_table, 1);
+            assert_eq!(notes_rows, 0);
+            assert_eq!(
+                store.authenticate("v3tester", "pw").expect("auth"),
+                Some(account_id)
+            );
+            let loaded = store
+                .load_character(character_id)
+                .expect("load migrated")
+                .expect("character exists");
+            assert_eq!(loaded, expected);
+            assert_eq!(store.get_personal_notes(character_id).expect("notes"), "");
+        };
+
+        let store = SqliteStore::open(&path).expect("open migrates v3 to v4");
+        assert_migrated(&store);
+        store
+            .set_personal_notes(character_id, "ghi chú sau migrate")
+            .expect("write notes");
+        drop(store);
+
+        let store = SqliteStore::open(&path).expect("second open is idempotent");
+        let loaded = store
+            .load_character(character_id)
+            .expect("reload")
+            .expect("character still exists");
+        assert_eq!(loaded, expected);
+        assert_eq!(
+            store.get_personal_notes(character_id).expect("notes"),
+            "ghi chú sau migrate"
+        );
+        let version: i64 = {
+            let conn = store.conn.lock().expect("lock conn");
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version")
+        };
+        assert_eq!(version, 4);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
     fn personal_notes_roundtrip_and_delete_cascade() {
         let store = SqliteStore::open_in_memory().unwrap();
         let account = store.create_account("notes", "pw").unwrap();
