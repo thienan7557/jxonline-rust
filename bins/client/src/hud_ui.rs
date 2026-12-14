@@ -351,7 +351,6 @@ pub enum HudBtnAction {
     ToggleSkills,
     CloseStatus,
     CloseSkills,
-    AddExp,
     AddStat(&'static str),
     SkillRowAction(usize),
 }
@@ -402,11 +401,6 @@ pub enum HudTextKind {
     ExpText,
     TargetTitle,
     TargetHp,
-    RunTitle,
-    SitTitle,
-    StatusBadge,
-    InventoryBadge,
-    SkillsBadge,
     Slot2Fallback,
     Slot3Fallback,
 }
@@ -733,154 +727,224 @@ pub fn spawn_in_game_ui(
             });
         });
 
-    // 4. Bottom Center BIG Action Bar
+    // 4. Bottom frame + toolbar + edge slots (original UI3 layout)
     commands
         .spawn((
             crate::GameUi,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
-                bottom: Val::Px(8.0),
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::End,
+                top: Val::Px(0.0),
+                width: Val::Px(800.0),
+                height: Val::Px(600.0),
+                ..default()
+            },
+            GlobalZIndex(1),
+        ))
+        .with_children(|frame| {
+            spawn_ui_sprite(
+                frame,
+                files,
+                images,
+                "\\Spr\\Ui3\\主界面\\主界面新版.spr",
+                0.0,
+                0.0,
+                800.0,
+                600.0,
+            );
+        });
+
+    commands
+        .spawn((
+            crate::GameUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Px(800.0),
+                height: Val::Px(600.0),
                 ..default()
             },
             GlobalZIndex(15),
         ))
         .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(7.0),
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(12.0)),
-                    ..default()
-                },
-                BackgroundColor(BG_PANEL),
-                BorderColor::all(BORDER_GOLD),
-                UiBlocker,
-            ))
-            .with_children(|bar| {
-                // Skill slots [1], [2], [3] (Khinh Công)
-                for slot_idx in 0..3 {
-                    bar.spawn((
-                        Node {
-                            width: Val::Px(48.0),
-                            height: Val::Px(48.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(2.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        },
-                        BackgroundColor(BG_CARD),
-                        BorderColor::all(if slot_idx == 0 { BORDER_GOLD_HI } else { BORDER_DIM }),
-                        HudBtn::new(PanelKind::Always, HudBtnAction::SelectSkillSlot(slot_idx)),
-                    ))
-                    .with_children(|slot| {
-                        slot.spawn((
-                            ImageNode::default(),
-                            Node {
-                                width: Val::Px(40.0),
-                                height: Val::Px(40.0),
-                                ..default()
-                            },
-                            Visibility::Hidden,
-                            HotbarSlotIcon(slot_idx),
-                        ));
-                        if slot_idx == 1 || slot_idx == 2 {
-                            let (txt, tag) = if slot_idx == 1 {
-                                ("Lv10", HudTextKind::Slot2Fallback)
-                            } else {
-                                ("Khinh", HudTextKind::Slot3Fallback)
-                            };
-                            slot.spawn((
-                                Text::new(txt),
-                                txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                                TextColor(TEXT_MUTED),
-                                HudTextTag(tag),
-                            ));
-                        }
-                        slot.spawn((
-                            Text::new(match slot_idx {
-                                0 => "1",
-                                1 => "2",
-                                _ => "3",
-                            }),
-                            txt_nowrap(),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                            TextColor(TEXT_GOLD),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(3.0),
-                                top: Val::Px(1.0),
-                                ..default()
-                            },
-                        ));
-                    });
-                }
-
-                // Divider
-                bar.spawn((
+            spawn_ui_sprite(
+                wrap,
+                files,
+                images,
+                "\\Spr\\Ui3\\主界面\\主界面按钮条.spr",
+                220.0,
+                542.0,
+                298.0,
+                28.0,
+            );
+            for (left, vpath, action) in [
+                (255.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\人物.spr", HudBtnAction::ToggleStatus),
+                (278.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\物品.spr", HudBtnAction::ToggleInventory),
+                (324.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\武功.spr", HudBtnAction::ToggleSkills),
+                (370.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\跑步.spr", HudBtnAction::ToggleRun),
+                (429.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\打坐.spr", HudBtnAction::ToggleSit),
+            ] {
+                wrap.spawn((
                     Node {
-                        width: Val::Px(2.0),
-                        height: Val::Px(38.0),
-                        margin: UiRect::axes(Val::Px(2.0), Val::Px(0.0)),
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(534.0),
+                        width: Val::Px(20.0),
+                        height: Val::Px(20.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
                         ..default()
                     },
-                    BackgroundColor(BORDER_DIM),
-                ));
-
-                // BIG action buttons: Run/Walk, Sit(V), Status(F3), Inventory(F4), Skills(F5), +EXP(F9)
-                for (w, title, sub, action, title_tag) in [
-                    (78.0, "Chạy ON", "[R]", HudBtnAction::ToggleRun, Some(HudTextKind::RunTitle)),
-                    (62.0, "Thiền", "[V]", HudBtnAction::ToggleSit, Some(HudTextKind::SitTitle)),
-                    (82.0, "Nhân vật", "[F3]", HudBtnAction::ToggleStatus, Some(HudTextKind::StatusBadge)),
-                    (84.0, "Hành trang", "[F4]", HudBtnAction::ToggleInventory, Some(HudTextKind::InventoryBadge)),
-                    (76.0, "Võ công", "[F5]", HudBtnAction::ToggleSkills, Some(HudTextKind::SkillsBadge)),
-                    (56.0, "+EXP", "[F9]", HudBtnAction::AddExp, None),
-                ] {
-                    bar.spawn((
+                    BackgroundColor(Color::NONE),
+                    BorderColor::all(BORDER_DIM),
+                    HudBtn::new(PanelKind::Always, action),
+                ))
+                .with_children(|b| {
+                    if let Some(spr) = files.spr(vpath) {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(17.0),
+                                    height: Val::Px(17.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
+                    }
+                });
+            }
+            for (left, top, w, h, vpath) in [
+                (232.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\聊天室按钮.spr"),
+                (301.0, 534.0, 28.0, 28.0, "\\spr\\Ui3\\按钮条按钮\\子母袋按钮.spr"),
+                (347.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\组队.spr"),
+                (406.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\帮派.spr"),
+                (451.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\骑马.spr"),
+                (474.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\交易.spr"),
+                (497.0, 534.0, 20.0, 20.0, "\\spr\\Ui3\\按钮条按钮\\任务按钮.spr"),
+                (520.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\pk.spr"),
+                (543.0, 534.0, 20.0, 20.0, "\\Spr\\Ui3\\主界面\\按钮条按钮\\录像按钮.spr"),
+            ] {
+                wrap.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(top),
+                        width: Val::Px(w),
+                        height: Val::Px(h),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    UiBlocker,
+                ))
+                .with_children(|b| {
+                    if let Some(spr) = files.spr(vpath) {
+                        if let Some(img) = frame_image(&spr, 0) {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(w - 3.0),
+                                    height: Val::Px(h - 3.0),
+                                    ..default()
+                                },
+                                ImageNode::new(images.add(img)),
+                            ));
+                        }
+                    }
+                });
+            }
+            for (slot_idx, left, top, size) in [
+                (0usize, 714.0, 547.0, 36.0),
+                (1usize, 750.0, 547.0, 36.0),
+                (2usize, 21.0, 551.0, 30.0),
+            ] {
+                wrap.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(top),
+                        width: Val::Px(size),
+                        height: Val::Px(size),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(BG_CARD),
+                    BorderColor::all(if slot_idx == 0 { BORDER_GOLD_HI } else { BORDER_DIM }),
+                    HudBtn::new(PanelKind::Always, HudBtnAction::SelectSkillSlot(slot_idx)),
+                ))
+                .with_children(|slot| {
+                    slot.spawn((
+                        ImageNode::default(),
                         Node {
-                            width: Val::Px(w),
-                            height: Val::Px(48.0),
-                            flex_direction: FlexDirection::Column,
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(2.0),
-                            border: UiRect::all(Val::Px(1.5)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            width: Val::Px(size - 8.0),
+                            height: Val::Px(size - 8.0),
                             ..default()
                         },
-                        BackgroundColor(BG_BTN),
-                        BorderColor::all(BORDER_DIM),
-                        HudBtn::new(PanelKind::Always, action),
-                    ))
-                    .with_children(|b| {
-                        let mut t = b.spawn((
-                            Text::new(title),
+                        Visibility::Hidden,
+                        HotbarSlotIcon(slot_idx),
+                    ));
+                    if slot_idx == 1 || slot_idx == 2 {
+                        let (txt, tag) = if slot_idx == 1 {
+                            ("Lv10", HudTextKind::Slot2Fallback)
+                        } else {
+                            ("Khinh", HudTextKind::Slot3Fallback)
+                        };
+                        slot.spawn((
+                            Text::new(txt),
                             txt_nowrap(),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(TEXT_MAIN),
-                        ));
-                        if let Some(tag) = title_tag {
-                            t.insert(HudTextTag(tag));
-                        }
-                        b.spawn((
-                            Text::new(sub),
-                            txt_nowrap(),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                            TextFont {
+                                font: font.clone().into(),
+                                font_size: FontSize::Px(if size >= 36.0 { 11.0 } else { 9.0 }),
+                                ..default()
+                            },
                             TextColor(TEXT_MUTED),
+                            HudTextTag(tag),
                         ));
-                    });
-                }
-            });
+                    }
+                    slot.spawn((
+                        Text::new(match slot_idx {
+                            0 => "1",
+                            1 => "2",
+                            _ => "3",
+                        }),
+                        txt_nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(TEXT_GOLD),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(3.0),
+                            top: Val::Px(1.0),
+                            ..default()
+                        },
+                    ));
+                });
+            }
+            for left in [55.0, 89.0] {
+                wrap.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(551.0),
+                        width: Val::Px(30.0),
+                        height: Val::Px(30.0),
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_CARD),
+                    BorderColor::all(BORDER_DIM),
+                    UiBlocker,
+                ));
+            }
         });
+
 
     // 5. Status Window (F3)
     spawn_status_panel(commands, &font, role_name, open_panels);
@@ -1394,7 +1458,7 @@ pub fn update_ui_input(
     mut ui_state: ResMut<InGameUiState>,
     mut actions: ResMut<HudActions>,
     audio: Res<Audio>,
-    blockers: Query<(&ComputedNode, &UiGlobalTransform), (With<UiBlocker>, Without<HudBtn>)>,
+    blockers: Query<(&ComputedNode, &UiGlobalTransform), Or<(With<UiBlocker>, With<HudBtn>)>>,
     mut btns: Query<
         (&mut HudBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor, &mut BorderColor),
         Without<UiBlocker>,
@@ -1505,7 +1569,7 @@ pub fn update_ui_input(
                 }
                 HudBtnAction::CloseStatus => ui_state.status_open = false,
                 HudBtnAction::CloseSkills => ui_state.skills_open = false,
-                HudBtnAction::AddExp => actions.add_exp = Some(((stats.next_exp + 1) / 2).max(50)),
+
 
                 HudBtnAction::AddStat(stat) => actions.add_stat = Some(stat),
                 HudBtnAction::SkillRowAction(idx) => {
@@ -1625,10 +1689,10 @@ pub fn sync_top_and_bars(
         };
     }
 
-    let (is_running, is_sitting) = player.single().map(|p| (p.running, p.sitting)).unwrap_or((true, false));
+    let (_is_running, _is_sitting) = player.single().map(|p| (p.running, p.sitting)).unwrap_or((true, false));
     let faction_skill = stats.skills.iter().find(|s| !matches!(s.id, 1 | 2 | 53 | 210));
     let jump_skill = stats.skills.iter().find(|s| s.id == 210 && s.level >= 1);
-    for (tag, mut t, mut color) in &mut texts {
+    for (tag, mut t, _color) in &mut texts {
         match tag.0 {
             HudTextKind::Level => t.0 = stats.level.to_string(),
             HudTextKind::HpText => t.0 = format!("{}/{}", stats.hp, stats.hp_max),
@@ -1644,34 +1708,6 @@ pub fn sync_top_and_bars(
                 if let Some(ref tg) = ui_state.target {
                     t.0 = format!("{}/{}", tg.hp.max(0), tg.hp_max);
                 }
-            }
-            HudTextKind::RunTitle => {
-                t.0 = if is_running { "Chạy ON" } else { "Đi bộ OFF" }.to_string();
-                color.0 = if is_running { TEXT_JADE } else { TEXT_MAIN };
-            }
-            HudTextKind::SitTitle => {
-                t.0 = if is_sitting { "Đang thiền" } else { "Thiền" }.to_string();
-                color.0 = if is_sitting { TEXT_JADE } else { TEXT_MAIN };
-            }
-            HudTextKind::StatusBadge => {
-                t.0 = if stats.attr_pts > 0 {
-                    format!("Nhân vật +{}", stats.attr_pts)
-                } else {
-                    "Nhân vật".to_string()
-                };
-                color.0 = if stats.attr_pts > 0 { TEXT_GOLD } else { TEXT_MAIN };
-            }
-            HudTextKind::InventoryBadge => {
-                t.0 = "Hành trang".to_string();
-                color.0 = if ui_state.inventory_open { TEXT_GOLD } else { TEXT_MAIN };
-            }
-            HudTextKind::SkillsBadge => {
-                t.0 = if stats.skill_pts > 0 {
-                    format!("Võ công +{}", stats.skill_pts)
-                } else {
-                    "Võ công".to_string()
-                };
-                color.0 = if stats.skill_pts > 0 { TEXT_GOLD } else { TEXT_MAIN };
             }
             HudTextKind::Slot2Fallback => {
                 t.0 = if faction_skill.is_some() { String::new() } else { "Lv10".to_string() };
