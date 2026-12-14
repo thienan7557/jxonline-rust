@@ -1,4 +1,4 @@
-//! JX client (Bevy). Login screen is built from data/client/Ui/ui3/登陆.ini.
+//! JX client (Bevy). Login screen is built from data/client/Ui/ctc/uinewlogin/登陆.ini.
 //! Usage: client [data/client] [host:port]
 //! Env: JX_AUTOLOGIN=acct:pass, JX_AUTOPANEL=acct:pass, JX_PANEL_ACTION=select:<id|name>|create:<name>|logout (requires JX_AUTOPANEL), JX_SHOT=file.png (screenshot then exit).
 
@@ -433,6 +433,7 @@ struct Form {
     shot_taken: bool,
     frame: u32,
     panel_driver_done: bool,
+    panel_logout_sent: bool,
     auth: AuthFlow,
 }
 
@@ -877,18 +878,18 @@ fn spawn_login(
     images: &mut Assets<Image>,
     font_handle: Handle<Font>,
 ) {
-    let sections = ui::spawn_ui(commands, files, images, "Ui/ui3/登陆.ini");
+    let sections = ui::spawn_ui(commands, files, images, "Ui/ctc/uinewlogin/登陆.ini", true);
     let rect_of = |n: &str| {
         sections
             .iter()
             .find(|s| s.name.eq_ignore_ascii_case(n))
             .map(|s| s.rect())
-            .unwrap_or(Rect4 { x: 350.0, y: if n == "Account" { 238.0 } else { 278.0 }, w: 156.0, h: 14.0 })
+            .unwrap_or(Rect4 { x: 416.0, y: if n == "Account" { 253.0 } else { 286.0 }, w: 210.0, h: 20.0 })
     };
     let layout = Layout {
         account: rect_of("Account"),
         password: rect_of("Password"),
-        mode_toggle: Rect4 { x: 261.0, y: 390.0, w: 280.0, h: 20.0 },
+        mode_toggle: Rect4 { x: 260.0, y: 428.0, w: 280.0, h: 20.0 },
     };
 
     let text = |s: &str, c: Color, r: Rect4, label: Label, z: f32| {
@@ -906,14 +907,14 @@ fn spawn_login(
             LoginUi,
         )
     };
-    let dark = Color::srgb_u8(22, 15, 9);
-    commands.spawn(text("", dark, layout.account, Label::Account, 5.0));
-    commands.spawn(text("", dark, layout.password, Label::Password, 5.0));
-    let st = Rect4 { x: 261.0, y: 365.0, w: 280.0, h: 20.0 };
+    let field_text = Color::srgb_u8(238, 222, 170);
+    commands.spawn(text("", field_text, layout.account, Label::Account, 5.0));
+    commands.spawn(text("", field_text, layout.password, Label::Password, 5.0));
+    let st = Rect4 { x: 260.0, y: 405.0, w: 280.0, h: 20.0 };
     commands.spawn(text("", Color::srgb(1.0, 0.4, 0.4), st, Label::Status, 5.0));
     commands.spawn(text(
         "Chưa có tài khoản? Đăng ký",
-        dark,
+        field_text,
         layout.mode_toggle,
         Label::ModeToggle,
         5.0,
@@ -3347,7 +3348,10 @@ fn panel_driver(
             f.panel_driver_done = true;
         }
         PanelAction::Logout => {
-            let _ = net.tx.send("logout".to_string());
+            match net.tx.send("logout".to_string()) {
+                Ok(()) => f.panel_logout_sent = true,
+                Err(e) => warn!("JX_PANEL_ACTION logout send failed: {e}"),
+            }
             f.panel_driver_done = true;
         }
     }
@@ -3394,7 +3398,7 @@ fn shot(
     {
         match action {
             PanelAction::Select(_) | PanelAction::Create(_) => in_game_ready,
-            PanelAction::Logout => f.panel_driver_done && f.auth.phase == Phase::Login,
+            PanelAction::Logout => f.panel_logout_sent && f.auth.phase == Phase::Login,
         }
     } else if std::env::var("JX_AUTOPANEL").is_ok() {
         f.auth.phase == Phase::CharSelect && f.auth.list_loaded
@@ -3910,6 +3914,24 @@ mod tests {
         flow.on_reply("fail login first");
         assert_eq!(flow.phase, Phase::Login);
         assert!(!flow.list_loaded);
+    }
+
+    #[test]
+    fn ctc_login_ini_and_sprites_present() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan(&root);
+        let text = files
+            .text("Ui/ctc/uinewlogin/登陆.ini")
+            .expect("ctc login ini copied into repo data");
+        let sections = ui::parse_ini(&text);
+        for name in ["Main", "Account", "Password", "Login"] {
+            assert!(
+                sections.iter().any(|s| s.name.eq_ignore_ascii_case(name)),
+                "missing section {name}"
+            );
+        }
+        assert!(files.spr("\\spr\\ui3\\login\\frame_user_pass.spr").is_some());
+        assert!(files.spr("\\spr\\ui3\\login\\button_xac_dinh.spr").is_some());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Generic loader for the original UI `.ini` files (`Ui/ui3/*.ini`).
+//! Generic loader for the original UI `.ini` files (`Ui/<theme>/*.ini`).
 //! Each section is an element: Left/Top/Width/Height, Image=*.spr, and for
 //! buttons Up/Down/Over frame numbers (CheckBox=1 toggles).
 
@@ -56,6 +56,30 @@ impl Section {
     }
 }
 
+/// Rebase non-[Main] sections from window-relative to absolute 800x600
+/// coordinates (the ctc login box stores child rects relative to its [Main]).
+pub fn absolute_sections(sections: &mut [Section]) {
+    let Some(main) = sections.iter().find(|s| s.name.eq_ignore_ascii_case("main")) else {
+        return;
+    };
+    let origin = main.rect();
+    if origin.x == 0.0 && origin.y == 0.0 {
+        return;
+    }
+    for s in sections.iter_mut() {
+        if s.name.eq_ignore_ascii_case("main") {
+            continue;
+        }
+        for (key, delta) in [("left", origin.x), ("top", origin.y)] {
+            if let Some(v) = s.keys.get_mut(key) {
+                if let Ok(n) = v.parse::<f32>() {
+                    *v = format!("{}", n + delta);
+                }
+            }
+        }
+    }
+}
+
 pub fn parse_ini(text: &str) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::new();
     for line in text.lines() {
@@ -93,13 +117,20 @@ pub fn spawn_ui(
     files: &Files,
     images: &mut Assets<Image>,
     ini_path: &str,
+    rebase_relative: bool,
 ) -> Vec<Section> {
     let Some(text) = files.text(ini_path) else {
         warn!("missing UI ini {ini_path}");
         return Vec::new();
     };
-    let sections = parse_ini(&text);
+    let mut sections = parse_ini(&text);
+    if rebase_relative {
+        absolute_sections(&mut sections);
+    }
     for (i, s) in sections.iter().enumerate() {
+        if s.name.eq_ignore_ascii_case("invisible") {
+            continue;
+        }
         let Some(img) = s.str("image") else { continue };
         let Some(spr) = files.spr(img) else { continue };
         let rect = s.rect();
@@ -177,5 +208,32 @@ pub fn buttons(
                 sprite.image = h.clone();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolute_sections_rebases_child_rects_to_main_origin() {
+        let text = "[Main]\nLeft=246\nTop=201\nWidth=308\nHeight=197\n[Account]\nLeft=170\nTop=52\nWidth=210\nHeight=20\n[Login]\nLeft=86\nTop=167\n";
+        let mut sections = parse_ini(text);
+        absolute_sections(&mut sections);
+        let account = sections.iter().find(|s| s.name == "Account").unwrap();
+        assert_eq!((account.rect().x, account.rect().y), (416.0, 253.0));
+        let login = sections.iter().find(|s| s.name == "Login").unwrap();
+        assert_eq!((login.rect().x, login.rect().y), (332.0, 368.0));
+        let main = sections.iter().find(|s| s.name == "Main").unwrap();
+        assert_eq!((main.rect().x, main.rect().y), (246.0, 201.0));
+    }
+
+    #[test]
+    fn absolute_sections_origin_zero_is_noop() {
+        let text = "[Main]\nLeft=0\nTop=0\nWidth=800\nHeight=600\n[Account]\nLeft=350\nTop=238\n";
+        let mut sections = parse_ini(text);
+        absolute_sections(&mut sections);
+        let account = sections.iter().find(|s| s.name == "Account").unwrap();
+        assert_eq!((account.rect().x, account.rect().y), (350.0, 238.0));
     }
 }
