@@ -7,6 +7,7 @@ use crate::ucl::nrv2b_decompress;
 const SIGNATURE: &[u8; 4] = b"PACK";
 const TYPE_NONE: u32 = 0x0000_0000;
 const TYPE_UCL: u32 = 0x0100_0000;
+const TYPE_UCL_NEW: u32 = 0x2000_0000;
 const TYPE_FILTER: u32 = 0xff00_0000;
 const TYPE_FRAME: u32 = 0x1000_0000;
 const TYPE_METHOD: u32 = 0x0f00_0000;
@@ -81,7 +82,7 @@ impl PakFile {
             .read_exact(&mut compressed)
             .map_err(|e| format!("read data {}: {e}", self.path.display()))?;
         if method & TYPE_FRAME != 0 {
-            return unpack_frames(&compressed, method & TYPE_METHOD)
+            return unpack_frames(&compressed, method & (TYPE_METHOD | TYPE_UCL_NEW))
                 .map(Some)
                 .map_err(|e| format!("{e} in {}", self.path.display()));
         }
@@ -95,7 +96,7 @@ impl PakFile {
                 }
                 Ok(Some(compressed))
             }
-            TYPE_UCL => nrv2b_decompress(&compressed, raw_size).map(Some),
+            TYPE_UCL | TYPE_UCL_NEW => nrv2b_decompress(&compressed, raw_size).map(Some),
             other => Err(format!(
                 "unsupported compression {other:#x} in {}",
                 self.path.display()
@@ -252,7 +253,7 @@ fn unpack_frames(src: &[u8], method: u32) -> Result<Vec<u8>, String> {
         pos += csize;
         let data = if size < 0 {
             chunk.to_vec()
-        } else if method == TYPE_UCL {
+        } else if method == TYPE_UCL || method == TYPE_UCL_NEW {
             nrv2b_decompress(chunk, size as usize)?
         } else if method == TYPE_NONE {
             chunk.to_vec()
@@ -266,4 +267,52 @@ fn unpack_frames(src: &[u8], method: u32) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&table);
     out.extend_from_slice(&body);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode_hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex fixture"))
+            .collect()
+    }
+
+    fn synthetic_pak(id: u32, size: i32, flag: u32, data: &[u8]) -> Vec<u8> {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(b"PACK");
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(&32u32.to_le_bytes());
+        blob.resize(32, 0);
+        blob.extend_from_slice(&id.to_le_bytes());
+        blob.extend_from_slice(&48u32.to_le_bytes());
+        blob.extend_from_slice(&size.to_le_bytes());
+        blob.extend_from_slice(&flag.to_le_bytes());
+        blob.extend_from_slice(data);
+        blob
+    }
+
+    #[test]
+    fn read_id_supports_ucl_new_flag() {
+        let comp = decode_hex(
+            "ff5b4d61696e5d0d0afd4c6566743d30bd07546f70ff065769647468ee3d33320afb48656967681b1f436f6c6cfd617073653d31bf0b457870616eff6444697265637469f66f6e3d321280000000000240ff",
+        );
+        let plain = decode_hex(
+            "5b4d61696e5d0d0a4c6566743d300d0a546f703d300d0a57696474683d3332300d0a4865696768743d300d0a436f6c6c617073653d310d0a457870616e64446972656374696f6e3d320d0a",
+        );
+        let pak = synthetic_pak(
+            0x1ec1_447a,
+            plain.len() as i32,
+            TYPE_UCL_NEW | comp.len() as u32,
+            &comp,
+        );
+        let path = std::env::temp_dir().join(format!("jx-pak-uclnew-{}.pak", std::process::id()));
+        std::fs::write(&path, &pak).expect("write synthetic pak");
+        let mut pak_file = PakFile::open(&path).expect("open synthetic pak");
+        let got = pak_file.read_id(0x1ec1_447a).expect("read entry");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got, Some(plain));
+    }
 }

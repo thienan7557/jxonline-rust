@@ -1885,7 +1885,7 @@ mod tests {
         pak.extend_from_slice(&id.to_le_bytes());
         pak.extend_from_slice(&48u32.to_le_bytes());
         pak.extend_from_slice(&10i32.to_le_bytes());
-        pak.extend_from_slice(&0x2000_0005u32.to_le_bytes());
+        pak.extend_from_slice(&0x4000_0005u32.to_le_bytes());
         pak.extend_from_slice(&[1, 2, 3, 4, 5]);
         std::fs::write(root.join("data/test.pak"), &pak).expect("write synthetic pak");
         std::fs::write(
@@ -1960,7 +1960,7 @@ mod tests {
     fn catalog_read_falls_back_after_unsupported_entry() {
         let vpath = "\\settings\\x.txt";
         let id = file_name_to_id(&encode_virtual_path(vpath).expect("encode virtual path"));
-        let pak1 = synthetic_pak(&[(id, 10, 0x2000_0005, &[1, 2, 3, 4, 5])]);
+        let pak1 = synthetic_pak(&[(id, 10, 0x4000_0005, &[1, 2, 3, 4, 5])]);
         let pak2 = synthetic_pak(&[(id, 5, 5, b"hello")]);
         let root = make_catalog_root("fallback", &[("p1.pak", pak1), ("p2.pak", pak2)]);
         let mut catalog = Catalog::open(&root).expect("open catalog");
