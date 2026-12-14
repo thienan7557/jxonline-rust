@@ -398,7 +398,12 @@ fn faction_survives_logout_and_restart() -> Result<(), String> {
         assert_eq!(client.command("choose 0")?, ["fail save_failed"]);
         assert!(client.command("stats")?[0].contains("faction=none"));
         conn.execute_batch("DROP TRIGGER refuse").unwrap();
-        assert_eq!(client.command("choose 0")?.last().unwrap(), "ok choose");
+        let go = client.command("choose 0")?;
+        assert_eq!(go.last().unwrap(), "ok choose");
+        assert!(
+            go.iter().any(|line| line == "warp 25 127424 167520"),
+            "no warp to world 25: {go:?}"
+        );
         assert!(client.command("stats")?[0].contains("faction=唐门"));
         assert_eq!(client.command("logout")?, ["ok logout"]);
         assert_eq!(client.command("listchars")?, ["fail login first"]);
@@ -406,7 +411,10 @@ fn faction_survives_logout_and_restart() -> Result<(), String> {
     let (mut server, port) = start_server(&root, db.path())?;
     let mut client = Client::connect(port, &mut server)?;
     assert_eq!(client.command("login school pw")?, ["ok"]);
-    client.command("selectchar Hero")?;
+    assert_eq!(
+        client.command("selectchar Hero")?,
+        ["ok Hero 25 127424 167520"]
+    );
     assert!(client.command("stats")?[0].contains("faction=唐门"));
     assert_eq!(
         client

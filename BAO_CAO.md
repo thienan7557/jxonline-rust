@@ -39,3 +39,37 @@
 - Test Sale đường thật: `baling_smith_sale_via_real_npc_talk_without_jx_dev` (JX_DEV tắt): NPC `铁匠` Ba Lăng (`巴陵县_铁匠对话.lua`, `Sale(37)`): chưa talk → buy/sell `fail no_shop`; talk + choose 0 mở shop 37; buy trừ tiền thật, sell cộng lại; talk NPC không bán → shop đóng, buy lại `fail no_shop`. Test unit cũ đổi tên `buy_sell_not_gated_by_jx_dev_flag` (chỉ chứng minh buy/sell không bị gate).
 - `active_sale` bị xóa khi đổi world/dịch chuyển: trap warp trong `move`, hội thoại `talk`/`choose` (gồm `NewWorld`/`SetPos`), `pending_warp` (hồi sinh khi chết). Test `warp_clears_active_sale` (đã kiểm: fail khi bỏ fix).
 - Giới hạn còn lại: đi xa trong cùng world bằng `move` thường (không warp) vẫn giữ `active_sale` nên mua được ở xa NPC; `buy`/`sell` không kiểm khoảng cách. Chưa xử lý để giữ thay đổi tối thiểu.
+
+## M2.1 — nạp world 25 (唐门 / Đường Môn)
+
+- Vấn đề: `NewWorld(25, 3982, 5235)` của NPC 唐门侍卫 ở Ba Lăng (`巴陵县_唐门弟子对话.lua`) bị từ chối vì world 25 không có trong `WorldSet.ini` và không có dữ liệu map; nhân vật đứng lại Ba Lăng.
+- Thêm world 25 = `西南北区\唐门\唐门` (MapList.ini đã có sẵn `25=`): `data/server/maps/WorldSet.ini` thêm `World45=25`, `Count=46`.
+- Phòng phụ 30/31/33 (火器房/武功房/会客大厅) và các map 唐门 khác (竹丝洞, 暗器房, …) **không nạp**: world 25 tự boot và đi lại được mà không cần chúng, `go()` chỉ gọi `NewWorld(25, …)`. Nạp thêm khi có script dùng tới.
+
+### Kê khai nguồn (chỉ đọc, trích bằng `target/debug/pak-unpack` và `pak-export ground` của repo)
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server clone/server1/pak/maps.pak` (`\maps\西南北区\唐门\唐门.wor`) | `data/server/maps/西南北区/唐门/唐门.wor` | 1 | 294 B |
+| Server Region_S | `server1/pak/maps.pak`, duyệt toàn bộ lưới `.wor` rect 219,142..273,183 (2310 ô), pak có 845 ô | `data/server/maps/西南北区/唐门/唐门/v_<y>/<x>_Region_S.dat` | 845 | 1.830.187 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` (`\maps\西南北区\唐门\唐门.wor`, rect 218,142..273,183) | `data/client/maps/西南北区/唐门/唐门.wor` | 1 | 305 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, cùng cách duyệt lưới, pak có 929 ô | `data/client/maps/西南北区/唐门/唐门/v_<y>/<x>_Region_C.dat` | 929 | 7.030.447 B |
+| Client sprite địa hình/vật thể | pak của `Client_VLTK` (`pak-export ground`, đọc tên sprite từ Ground/BuildinObj của 929 Region_C: 181 tên, 180 có trong pak; thiếu `\system\spr\RegionTileDefault.spr` — không pak nào có) | `data/client/游戏资源/...` | 52 file **mới** (128 đã có trong repo, giữ nguyên) | 6.562.787 B |
+| **Tổng** | | | **1828 file** | **15.424.020 B (≈ 15,4 MB)** |
+
+- Quyết định về trần ~1500 file: mỗi phía riêng đều dưới trần (server 846, client 982); tổng 1828 file / 15,4 MB vì client cần Region_C riêng cho 929 ô. Dữ liệu nhỏ, chỉ riêng world 25 (không chép 866 file của 4 map phụ), không có cách rút gọn tập client mà vẫn nhìn thấy terrain. Nêu rõ để người duyệt cân nhắc.
+- 128 sprite đã có trong repo mà nội dung khác bản trích từ pak (pak-export lấy pak đầu danh sách, bản repo trích lúc trước): **không ghi đè**, giữ bản repo (đã chạy đúng ở các map khác).
+- Ảnh minimap `唐门24.jpg` đã có sẵn trong repo, không thêm.
+
+### Boot / test
+
+- Boot server (DB tạm): `worlds 46 listed, 42 loaded`; dòng `ok  world  25  slot 45  2310 regions  indoor=false  西南北区\唐门\唐门`; map nạp `world  25  845 cells  899 npcs`. Còn 4 world thiếu `.wor` như cũ (63, 64, 88, 89).
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 46 slot, 42 loaded, thêm khẳng định world 25 ở trạng thái `Loaded`.
+- Test tầng lua_vm `tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10`: nhân vật lv10 sau `go` có `warped == Some((25, 3982*32, 5235*32))` và `world/x/y` = `(25, 127424, 167520)`; giữ nguyên các khẳng định cũ (chặn dưới lv10, vào phái, chiêu 45).
+- Test giao thức `faction_survives_logout_and_restart` (`tests/protocol_persistence.rs`): lần `choose 0` cuối phát `warp 25 127424 167520`; sau restart server `selectchar Hero` trả `ok Hero 25 127424 167520` (vị trí world 25 được lưu).
+- Chạy thật (DB tạm `JX_DB_PATH`, cổng 0): tạo nhân vật, đặt level 10 trong DB tạm, talk 唐门侍卫 (Ba Lăng) → `choose 0` ×4 → `warp 25 127424 167520`.
+
+### Ảnh client
+
+- `out/shots/m2-tangmen.png` (local, `out/` đã gitignore): client vào game thấy terrain Đường Môn (tre, cầu tranh, nhãn minimap 唐门), nhân vật cấp 10.
+- Cách làm: server `JX_DB_PATH=<file tạm> ./target/debug/gameserver data/server 0`; nhân vật tới Đường Môn **qua giao thức thật** như trên (không sửa trực tiếp vị trí trong DB; chỉ đặt `level=10` trong DB tạm để đủ điều kiện nhập môn); sau đó `JX_WINDOW=800x600 JX_SHOT=out/shots/m2-tangmen.png JX_AUTOLOGIN=<acct>:<pass> ./target/debug/client data/client 127.0.0.1:<cổng>`. Log client không có `missing sprite`.

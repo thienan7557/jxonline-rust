@@ -989,6 +989,7 @@ mod tests {
         let tables = PlayerTables::load(&root);
         let mut loaded_worlds = HashMap::new();
         loaded_worlds.insert(53, (50432, 100864));
+        loaded_worlds.insert(25, (127424, 167520));
         let script = r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua";
 
         // 1. Lv 5 Wood novice -> Talk -> select -> yes -> rejected ("十级"), no skill 45
@@ -1036,6 +1037,8 @@ mod tests {
 
         let out_go = run_script(&root, &tables, &loaded_worlds, script, "go", &mut pv10).unwrap();
         assert_eq!(pv10.stats.faction, "唐门");
+        assert_eq!(out_go.warped, Some((25, 3982 * 32, 5235 * 32)));
+        assert_eq!((pv10.world, pv10.x, pv10.y), (25, 3982 * 32, 5235 * 32));
         assert!(out_go.skills_changed);
         assert_eq!(pv10.stats.have_magic(45), 0);
         assert!(out_go.messages.iter().any(|m| m.contains("唐门") || m.contains("霹雳弹")));
