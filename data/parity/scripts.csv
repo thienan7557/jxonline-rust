@@ -666,7 +666,7 @@ config.lua,T6,only-server1,,,mixed,,a53ce006888ff58f,absent,port-server1,server1
 config/cfg_features.lua,T2,only-server1,,,ascii,,2092855b077bba5d,absent,port-server1,server1-only,,,,,include-closure
 cuiyan.lua,T6,only-server1,,,tcvn3,,c5b8244636c2aa5e,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:(root)
 dailogsys/composeoption.lua,T6,only-server1,,,gb,,5da2e06888fc3946,absent,port-server1,server1-only,,,zh,,system/unanchored:dailogsys
-dailogsys/dailog.lua,T1,only-server1,,,tcvn3,,34562dd75d3bfd35,absent,adapt,cut-hook-event-tier1-side,tier1-side,GetLocalDate,tcvn3,,include-closure
+dailogsys/dailog.lua,T1,only-server1,,,tcvn3,,34562dd75d3bfd35,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,GetLocalDate,tcvn3,,include-closure
 dailogsys/dailogsay.lua,T1,only-server1,,,gb,,2121a59ea63719fa,absent,port-server1,server1-only,,AskClientForNumber;AskClientForString;Describe;GiveItemUI,zh,,include-closure
 dailogsys/dialogoption.lua,T6,only-server1,,,mixed,,7235b764c6b13388,absent,port-server1,server1-only,,,mixed,,system/unanchored:dailogsys
 dailogsys/g_dialog.lua,T1,only-server1,,,gb,,cf5d3be79db728b6,absent,port-server1,server1-only,,GetLocalDate,zh,,include-closure
@@ -1188,7 +1188,7 @@ global/lottery_gold.lua,T6,only-server1,,,tcvn3,,43df9316687252f2,absent,port-se
 global/lottery_payfor.lua,T6,only-server1,,,tcvn3,,700227a8bf12840c,absent,port-server1,server1-only,,AddGlobalCountNews;AddGlobalNews;CheckTicket;FindSpecItemParam2;GetByte;GetChoose;GetGlbValue;GetPayTicket;GetPayTicketCount;GetQAnswer;GetQuestion;GetQuestionTip;RemoveItemByIndex;SetByte;SetGlbValue;SetSpecItemParam;SubWorldID2Idx;SyncItem;UpdateSDBRecord;WriteLog,tcvn3,,system/unanchored:global
 global/luyendan/luyendan_cfg.lua,T6,only-server1,,,tcvn3,,15119e62a7d779e2,absent,port-server1,server1-only,,NPCINFO_GetLevel,tcvn3,,system/unanchored:global
 global/luyendan/luyendansu.lua,T6,only-server1,,,tcvn3,,afa83e5e96af475c,absent,port-server1,server1-only,,CalcEquiproomItemCount;CalcFreeItemCellCount;ConsumeEquiproomItem;DynamicExecuteByPlayer;GetGiveItemUnit;GetItemProp;GetItemStackCount;GiveItemUI;RemoveItemByIndex;SetItemStackCount;WriteLog,tcvn3,,system/unanchored:global
-global/map_helper.lua,T1,only-server1,,,tcvn3,,127293c43a5ab534,absent,adapt,cut-hook-event-tier1-side,tier1-side,DisabledUseTownP;GetGlbValue;GetLastDiagNpc;GetLastFactionNumber;GetNpcName;LeaveTeam;NpcName2Replace;SubWorldIdx2ID,tcvn3,,include-closure
+global/map_helper.lua,T1,only-server1,,,tcvn3,,127293c43a5ab534,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,DisabledUseTownP;GetGlbValue;GetLastDiagNpc;GetLastFactionNumber;GetNpcName;LeaveTeam;NpcName2Replace;SubWorldIdx2ID,tcvn3,,include-closure
 global/mask_ani.lua,T2,only-server1,,,tcvn3,,3f96fb2f7c6618cb,absent,port-server1,server1-only,,GetGiveItemUnit;GetItemMagicAttrib;GetItemProp;GiveItemUI;RemoveItemByIndex,tcvn3,,include-closure
 global/mel/configactivity.lua,T6,only-server1,,,tcvn3,,2b86204bca1e73a8,absent,port-server1,server1-only,,AddOwnExp;CalcFreeItemCellCount;IncludeLib,tcvn3,,system/unanchored:global
 global/mel/configserver.lua,T6,only-server1,,,tcvn3,,45533e3adff0bfb4,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:global
@@ -4293,7 +4293,7 @@ task/150skilltask/emei/binglian.lua,T6,only-server1,,,ascii,,5a34995589b51d01,ab
 task/150skilltask/emei/emei.lua,T6,only-server1,,,tcvn3,,52b685a9c21ed69c,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:task
 task/150skilltask/emei/extend.lua,T6,only-server1,,,tcvn3,,928987ee6f8cd342,absent,port-server1,server1-only,,GetLastDiagNpc;GetLastFactionNumber;GetNpcId;HideNpc;IsNpcHide,tcvn3,,system/unanchored:task
 task/150skilltask/emei/register.lua,T6,only-server1,,,tcvn3,,10c15a6b882dbbe6,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:task
-task/150skilltask/g_task.lua,T1,only-server1,,,ascii,,5eb7eb3950467d53,absent,adapt,cut-hook-event-tier1-side,tier1-side,,,,include-closure
+task/150skilltask/g_task.lua,T1,only-server1,,,ascii,,5eb7eb3950467d53,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,,,,include-closure
 task/150skilltask/gaibang/extend.lua,T6,only-server1,,,tcvn3,,894bd94be37bcf1d,absent,port-server1,server1-only,,GetLastDiagNpc;GetLastFactionNumber;GetNpcId,tcvn3,,system/unanchored:task
 task/150skilltask/gaibang/gaibang.lua,T6,only-server1,,,tcvn3,,b833d6dd0d0f3c39,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:task
 task/150skilltask/gaibang/mengxing.lua,T6,only-server1,,,tcvn3,,630f6c28d1d19566,absent,port-server1,server1-only,,GetLastDiagNpc;GetLocalDate;GetNpcName;NpcName2Replace,tcvn3,,system/unanchored:task
@@ -4395,7 +4395,7 @@ task/newtask/education_setnpcpos.lua,T1,only-server1,,,gb,,6e0e7abbdeae6644,abse
 task/newtask/lib_setmembertask.lua,T2,only-server1,,,gb,,dd463b33c5f7e3cc,absent,port-server1,server1-only,,GetTeamMember;GetTeamSize;fnCallback,zh,,include-closure
 task/newtask/map_index.lua,T6,only-server1,,,tcvn3,,af53d8b1e4ff17f1,absent,port-server1,server1-only,,,tcvn3,,system/unanchored:task
 task/newtask/master/clearskillpoint.lua,T1,only-server1,,,gb,,0a9826f75a21d637,absent,port-server1,server1-only,,GetMagicPoint;RollbackSkill,zh,,include-closure
-task/newtask/master/extent_prize.lua,T1,only-server1,,,gb,,0583ae5c82500e36,absent,adapt,cut-hook-event-tier1-side,tier1-side,,zh,,include-closure
+task/newtask/master/extent_prize.lua,T1,only-server1,,,gb,,0583ae5c82500e36,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,,zh,,include-closure
 task/newtask/master/lib_setmembertask.lua,T2,only-server1,,,gb,,dd463b33c5f7e3cc,absent,port-server1,server1-only,,GetTeamMember;GetTeamSize;fnCallback,zh,,include-closure
 task/newtask/master/master_head.lua,T2,only-server1,,,mixed,,215e03c72dc10829,absent,port-server1,server1-only,,,mixed,,include-closure
 task/newtask/master/newtaskprize.lua,T1,only-server1,,,mixed,,675634fc31edb232,absent,port-server1,server1-only,,WriteLog,mixed,,include-closure
@@ -4495,7 +4495,7 @@ task/partner/reward/partner_reward3.lua,T6,only-server1,,,tcvn3,,ea7ccc3768a2a15
 task/partner/rewind/partner_reward_main_01.lua,T1,only-server1,,,tcvn3,,4d4716c2ffbcf36a,absent,port-server1,server1-only,,AddOwnExp;GetGameTime;IncludeLib,tcvn3,,include-closure
 task/partner/rewind/partner_reward_main_03.lua,T1,only-server1,,,tcvn3,,24e4a741a570314d,absent,port-server1,server1-only,,AddNpc;AddOwnExp;GetGlbValue;IncludeLib;SetGlbValue;SetNpcScript;SubWorldID2Idx,tcvn3,,include-closure
 task/partner/rewind/partner_reward_main_04.lua,T1,only-server1,,,tcvn3,,c44b3b34d8cc7a97,absent,port-server1,server1-only,,IncludeLib;PARTNER_GetCurPartner;PARTNER_GetLevel,tcvn3,,include-closure
-task/partner/task_award.lua,T1,only-server1,,,gb,,4a1ae2ed5aa56892,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddOwnExp;GetBit;IncludeLib;PARTNER_AddExp;PARTNER_Count;PARTNER_GetCurPartner;PARTNER_GetTaskValue;PARTNER_SetTaskValue;SetBit,zh,,include-closure
+task/partner/task_award.lua,T1,only-server1,,,gb,,4a1ae2ed5aa56892,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddOwnExp;GetBit;IncludeLib;PARTNER_AddExp;PARTNER_Count;PARTNER_GetCurPartner;PARTNER_GetTaskValue;PARTNER_SetTaskValue;SetBit,zh,,include-closure
 task/partner/task_gmscript.lua,T6,only-server1,,,tcvn3,,42a47eda63de4853,absent,port-server1,server1-only,,IncludeLib,tcvn3,,system/unanchored:task
 task/partner/task_head.lua,T1,only-server1,,,gb,,6bd02256dce97258,absent,port-server1,server1-only,,GetTeamMember;GetTeamSize;IncludeLib;PARTNER_Count;PARTNER_GetCurPartner;PARTNER_GetTaskValue;PARTNER_SetTaskValue;funProcess,zh,,include-closure
 task/partner/train/partner_addtrainnpc.lua,T1,only-server1,,,tcvn3,,6a86f580a70fa83c,absent,port-server1,server1-only,,AddMapTrap;AddNpc;IniFile_GetData;IniFile_Load;SetNpcScript;SubWorldID2Idx;TabFile_GetCell;TabFile_GetRowCount;TabFile_Load,tcvn3,,include-closure
@@ -4901,7 +4901,7 @@ vng_feature/top10/vngglobalvar.lua,T6,only-server1,,,tcvn3,,142c1e8133d1d523,abs
 vng_feature/top10/vngtop10.lua,T6,only-server1,,,tcvn3,,993cc9cf272d99e6,absent,port-server1,server1-only,,GetExpPercent;GetLocalDate;ST_GetTransLifeCount;SubWorldID2Idx,tcvn3,,system/unanchored:vng_feature
 vng_feature/trungluyen/globalvar.lua,T2,only-server1,,,tcvn3,,c21b5b41ec6e2ab9,absent,port-server1,server1-only,,,tcvn3,,include-closure
 vng_feature/trungluyen/refine_equip.lua,T2,only-server1,,,tcvn3,,398f117e9ebf1c8e,absent,port-server1,server1-only,,Describe;GetGiveItemUnit;GetGlodEqIndex;GetItemBindState;GetItemProp;GetItemQuality;GiveItemUI;IsMyItem;RemoveItemByIndex,tcvn3,,include-closure
-vng_lib/bittask_lib.lua,T1,only-server1,,,ascii,,3eebbeeef8141232,absent,adapt,cut-hook-event-tier1-side,tier1-side,GetBitTask;SetBitTask,,,include-closure
+vng_lib/bittask_lib.lua,T1,only-server1,,,ascii,,3eebbeeef8141232,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,GetBitTask;SetBitTask,,,include-closure
 vng_lib/extpoint.lua,T6,only-server1,,,tcvn3,,6ec37f4c71fd286b,absent,port-server1,server1-only,,AddExtPoint;GetBit;GetExtPoint;PayExtPoint;SetBit,tcvn3,,system/unanchored:vng_lib
 vng_lib/extpoint_lib.lua,T6,only-server1,,,ascii,,38595e00c41edf4b,absent,port-server1,server1-only,,AddExtPoint;GetBit;GetExtPoint;SetBit,,,system/unanchored:vng_lib
 vng_lib/files_lib.lua,T1,only-server1,,,tcvn3,,920a18ba5f3523fc,absent,port-server1,server1-only,,GetLocalDate,tcvn3,,include-closure
@@ -6674,7 +6674,7 @@ vonghoa/item/yanhua.lua,T6,only-server1,,,tcvn3,,f31494fd7eaf3158,absent,port-se
 西南北区/剑阁西南/obj/西南北区-剑阁西南-路标14.lua,T2,only-server1,,,mixed,,8070e17864e99dc1,absent,port-server1,server1-only,chengdu-jiange-t2,,mixed,,西南北区/剑阁西南
 西南北区/剑阁西南/trap/剑阁西南to成都.lua,T2,same-path-different,similar,gb,gb,08d1cf6ae6079356,dd310297ba0b1172,untested,repo-broken-use-server1-standard,repo-untested:similar,chengdu-jiange-t2,,zh,0.889,西南北区/剑阁西南
 西南北区/剑阁西南/trap/剑阁西南to经皇洞.lua,T2,same-path-different,similar,gb,gb,ff669f9f9b5ef907,646de26e26d9eba1,untested,repo-broken-use-server1-standard,repo-untested:similar,chengdu-jiange-t2,,zh,0.909,西南北区/剑阁西南
-西南北区/唐门/会客大厅/npc/tmnpc07/tmnpc07.lua,T1,only-server1,,,mixed,,ede8a0e2e3c49b3d,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddNote;AddRepute;Describe;GetBit;GetLastFactionNumber;GetRepute;GetTong;Msg2SubWorld;SetBit,mixed,,西南北区/唐门/会客大厅
+西南北区/唐门/会客大厅/npc/tmnpc07/tmnpc07.lua,T1,only-server1,,,mixed,,ede8a0e2e3c49b3d,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddNote;AddRepute;Describe;GetBit;GetLastFactionNumber;GetRepute;GetTong;Msg2SubWorld;SetBit,mixed,,西南北区/唐门/会客大厅
 西南北区/唐门/会客大厅/trap/会客大厅to唐门.lua,T1,identical,,gb,gb,8306e44bb8ae7e0a,8306e44bb8ae7e0a,untested,keep-repo,identical-to-server1,,,zh,,西南北区/唐门/会客大厅
 西南北区/唐门/医药房/npc/tmnpc10/tmnpc10.lua,T1,only-server1,,,tcvn3,,5bebcd3f5874a4df,absent,port-server1,server1-only,,AddNote,tcvn3,,西南北区/唐门/医药房
 西南北区/唐门/医药房/trap/医药房to唐门.lua,T1,identical,,gb,gb,dc226e52244faf37,dc226e52244faf37,untested,keep-repo,identical-to-server1,,,zh,,西南北区/唐门/医药房
@@ -6686,10 +6686,10 @@ vonghoa/item/yanhua.lua,T6,only-server1,,,tcvn3,,f31494fd7eaf3158,absent,port-se
 西南北区/唐门/唐门/npc/tmenemy04_3/tmenemy04_3.lua,T1,only-server1,,,mixed,,dd4a1a44beb19b44,absent,port-server1,server1-only,,AddNote,mixed,,西南北区/唐门/唐门
 西南北区/唐门/唐门/npc/tmenemy04_4/tmenemy04_4.lua,T1,only-server1,,,mixed,,428756639af4e4c8,absent,port-server1,server1-only,,AddNote,mixed,,西南北区/唐门/唐门
 西南北区/唐门/唐门/npc/tmenemy05/tmenemy05.lua,T1,only-server1,,,mixed,,4f33d5840d1db088,absent,port-server1,server1-only,,AddNote,mixed,,西南北区/唐门/唐门
-西南北区/唐门/唐门/npc/tmnpc01/tmnpc01.lua,T1,only-server1,,,mixed,,09a873114363d8ce,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddNote;GetByte;SetByte,mixed,,西南北区/唐门/唐门
-西南北区/唐门/唐门/npc/tmnpc02/tmnpc02.lua,T1,only-server1,,,tcvn3,,38809726c1484ce4,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddNote;GetByte;SetByte,tcvn3,,西南北区/唐门/唐门
-西南北区/唐门/唐门/npc/tmnpc03/tmnpc03.lua,T1,only-server1,,,tcvn3,,304b395a28d3cce6,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddNote;GetByte;SetByte,tcvn3,,西南北区/唐门/唐门
-西南北区/唐门/唐门/npc/tmnpc04/tmnpc04.lua,T1,only-server1,,,mixed,,65810ddd43326740,absent,adapt,cut-hook-event-tier1-side,tier1-side,AddNote;AddRepute;GetByte;SetByte,mixed,,西南北区/唐门/唐门
+西南北区/唐门/唐门/npc/tmnpc01/tmnpc01.lua,T1,only-server1,,,mixed,,09a873114363d8ce,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddNote;GetByte;SetByte,mixed,,西南北区/唐门/唐门
+西南北区/唐门/唐门/npc/tmnpc02/tmnpc02.lua,T1,only-server1,,,tcvn3,,38809726c1484ce4,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddNote;GetByte;SetByte,tcvn3,,西南北区/唐门/唐门
+西南北区/唐门/唐门/npc/tmnpc03/tmnpc03.lua,T1,only-server1,,,tcvn3,,304b395a28d3cce6,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddNote;GetByte;SetByte,tcvn3,,西南北区/唐门/唐门
+西南北区/唐门/唐门/npc/tmnpc04/tmnpc04.lua,T1,only-server1,,,mixed,,65810ddd43326740,absent,adapt,cut-hook-event-tier1-side,tier1-event-hook,AddNote;AddRepute;GetByte;SetByte,mixed,,西南北区/唐门/唐门
 西南北区/唐门/唐门/npc/唐门_卖兵器的对话.lua,T1,only-server1,,,mixed,,d1f63f00c3942b3b,absent,port-server1,server1-only,,GetByte,mixed,,西南北区/唐门/唐门
 西南北区/唐门/唐门/npc/唐门_卖药的对话.lua,T1,only-server1,,,mixed,,24d8349080cb4f5e,absent,port-server1,server1-only,,GetByte,mixed,,西南北区/唐门/唐门
 西南北区/唐门/唐门/npc/唐门_卖装备的对话.lua,T1,only-server1,,,mixed,,9fb7c8372f7ecc65,absent,port-server1,server1-only,,GetByte,mixed,,西南北区/唐门/唐门

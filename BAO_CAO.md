@@ -97,6 +97,23 @@
 - Sửa: thêm cờ `ScriptOutcome.bag_changed` (`lua_vm.rs`), đặt `true` ngay sau `stats.bag.push(item)` trong `cb_add_item`; `emit_script_outcome` gửi `role.stats.inv_lines()` (gồm `bag …` + `inv_end`) khi cờ bật. `DelItem`/`AddEventItem`/`HaveItem` chỉ đụng `event_items` (không phải `stats.bag`) nên không cần cờ; `cb_add_item` là điểm duy nhất trong `lua_vm.rs` sửa `stats.bag`.
 - Test mới (tầng `command`, chạy `talk`/`choose` qua `run_role_script`): `newbie_task_46_reward_over_protocol_resends_bag_to_client` — chuỗi 小渔 → `choose 0` → 天王帮众 → 小渔, nam nhận 草鞋 (5,0,1) và nữ nhận 绣鞋 (5,2,1); khẳng định phản hồi bước nhận thưởng chứa `bag 0 <uid> 5 <particular> …` trước `inv_end`, và lần nói chuyện sau không gửi lại `inv_end`. Đã kiểm: tắt bước gửi `inv_lines` thì test fail.
 
+## M2.2 — đường về Ba Lăng từ Đường Môn: BLOCKED (điều tra) + vá guard `bag_changed`
+
+### Điều tra đường về (không cài hàm nào, vì không có đường nào tồn tại trong script)
+
+- `ReturnFromPortal`: chỉ xuất hiện ở `data/server/script/Global/Station.lua:140` (`TownPortalFun`), được gọi từ mục menu “返回的地点/TownPortalFun” của NPC 驿站车夫 (ví dụ `西南北区--江津村-驿站车夫对话.lua`). Không script nào trong thư mục Đường Môn hay Ba Lăng gọi nó; đó là ngữ nghĩa “về điểm đã đi qua bằng xe” của hệ Station (M4), không phải cửa ra của Đường Môn. `SetLogoutRV` chỉ có ở `missions/宋金战场pk战`. Không cài hàm thừa.
+- Thư mục script Đường Môn (`西南北区/唐门/**`) có đúng 27 file, **toàn trap, không có NPC**. Trap duy nhất đi ra ngoài môn phái là `唐门to成都.lua` → `NewWorld(11, 3224, 5433)` (Thành Đô). World 11 không có trong `WorldSet.ini` (không nạp), nên `cb_new_world` trả 0 với “Bản đồ 11 chưa được tải”; nhân vật không rời world 25. Các trap còn lại là cửa trong/ngoài (`SetPos` + `SetFightState`) hoặc vào phòng phụ 26/29–36 (không nạp). Không trap nào dẫn tới world 53.
+- Ba Lăng → Đường Môn chỉ có chiều đi (`巴陵县_唐门弟子对话.lua` `go()`, 驿站车夫 Giang Tân thôn `tag()`); cả hai chỉ `NewWorld(25, 3982, 5235)`.
+- Điểm lưu: `SetRevPos(25,15)` (trong `go()`) đặt `stats.rev_pos = (25,15)`, khớp `RevivePos.ini` [25] điểm 15 = (128896,165856); không có chỗ nào trong gameserver dùng `rev_pos` để dịch chuyển (chưa có luồng chết/hồi sinh), nên `rev_pos` ở Tangmen chỉ trỏ lại Tangmen — không phải điểm đáng tin cậy để “về”.
+- Kết luận: để nhân vật Đường Môn về Ba Lăng cần một trong: (a) nạp world 11 Thành Đô + chuỗi đường tới Ba Lăng (dữ liệu map mới, bị cấm trong lát này); (b) hệ Station/xe ngựa (M4); (c) một đường engine chưa có script (không có bằng chứng script gốc). Chưa chọn — chờ quyết định.
+
+### Guard `bag_changed` (MINOR từ M2.3-fix)
+
+- `listen.rs` nhánh trap trong `move`: nếu `outcome.bag_changed` thì gửi `role.stats.inv_lines()` (sau các `msg`, trước `warp`), đúng mẫu `emit_script_outcome`.
+- `listen.rs` nhánh `OnDeath` trong `attack`: bắt `outcome.bag_changed` thành `death_bag_changed`, gửi `inv_lines()` sau `skills_end`, trước `ok attack`.
+- Test đường trap: `trap_script_bag_grant_resends_bag_to_client` (listen.rs) — dựng World mẫu với root script tạm (`\script\bag_trap.lua`: `AddItem(0,5,0,1,0,0)`) gắn vào một ô trap; `move` vào ô → phản hồi chứa `bag 0 …` trước `inv_end`; `move` lại cùng ô (không kích lại trap) không gửi `inv_end`; túi role có đúng 1 món. Đã kiểm: bỏ guard trap thì test fail.
+- Đường `OnDeath`: **chưa có test bao phủ**; đường này cần NPC có script `OnDeath` giết được qua `attack` với bộ máy combat/NPC đầy đủ, hiện test harness `test_world()` không có NPC/combat; chỉ thêm guard (cùng mẫu và cùng cờ như trap).
+
 ## M3.1 — hồi sinh sau khi chết về đúng điểm đã lưu (`rev_pos`)
 
 ### Ngữ nghĩa đã chốt
@@ -136,7 +153,7 @@ Chỉ loader + nạp ở boot + test; chưa cài hàm Lua di chuyển nào (thu�
 | `Station.txt` (trạm xe) | `ID`, `DESC`, `COUNT`, `SECT1..SECT4` (`map, x, y`) | `Landing { id, name, count, points: Vec<MapPoint{map_id,x,y}> }` | `ID` (`station(id)`) |
 | `Wharf.txt` (bến thuyền) | cùng định dạng Station (SECT có thể dùng `，` toàn chiều rộng: id 7, 8) | `Landing` | `ID` (`wharf(id)`) |
 | `WayPoint.txt` | `ID`, `DESC`, `SECT` (`map,x,y` không khoảng trắng), `FightState` | `WayPoint { id, name, point, fight_state }` | `ID` (`waypoint(id)`, `waypoints()`) |
-| `StationPrice.txt` / `WharfPrice.txt` | Không có header chữ: dòng 1 = ô góc (`10`) + tên điểm đến; mỗi dòng sau = tên điểm đi + giá tới từng cột, `-1` = không có tuyến | `PriceMatrix { corner, columns, rows: Vec<(tên, Vec<Option<i32>>)> }` | cặp (tên đi, tên đến); `station_fare(from_id,to_id)` / `wharf_fare` tra tên qua `Station`/`Wharf.DESC` (tên duy nhất) |
+| `StationPrice.txt` / `WharfPrice.txt` | Không có header chữ: dòng 1 = ô góc (`10`) + tên điểm đi (cột); mỗi dòng sau = tên điểm đến (hàng) + giá từ từng cột, `-1` = không có tuyến (xem M4.1-fix) | `PriceMatrix { corner, columns, rows: Vec<(tên, Vec<Option<i32>>)> }` | cặp (tên đi, tên đến); `station_fare(from_id,to_id)` / `wharf_fare` tra tên qua `Station`/`Wharf.DESC` (tên duy nhất) |
 | `WayPointPrice.txt` | dòng 1 = ô góc (`1`) + 12 tên trạm (khớp `Station` id 1..12); mỗi dòng sau = nhãn điểm + 12 giá | `WayPointFares { corner, stations, rows: Vec<WayPointFareRow{label, fares: Option<Vec<i32>>}> }` | KHÔNG có khóa riêng (nhãn lặp lại, có dòng trống) → chỉ định vị theo thứ tự dòng: `waypoint_fare_by_order(waypoint_id, station_id)` |
 
 Ghi chú định dạng thật (không ép dạng phẳng sai ngữ nghĩa):
@@ -174,6 +191,13 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - Không có hàm Lua nào (`AddStation`/`Station`/`Wharf`/`WayPoint`… giữ nguyên hiện trạng), không có luồng dịch chuyển, trừ tiền hay lưu trạm đã mở.
 - Chưa rõ nghĩa ô góc của ma trận giá và `FightState` ngoài giá trị lưu thô.
 
+## M4.1-fix — sửa chiều ma trận giá, placeholder WayPointPrice
+
+- Quy ước chiều theo C++ gốc (`original-jxonline-minhphung/server/LINUX/Core/KTaskFuns.cpp`): `GetInteger` của `KTabFile.cpp:324` là `GetInteger(nRow, nColumn, …)`. `g_GetPriceToStation` gọi `GetInteger(nNextStationId + 1, nStationId + 1)` → **hàng = điểm đến, cột = điểm đi**; `g_GetPriceToDock` (`nNextDockId + 1`, `nCurDockId + 1`) và `g_GetPriceToWayPoint` (`nWayPoint + 1`, `nStationId + 1`) cùng quy ước.
+- `PriceMatrix::fare(from, to)` (`travel_tables.rs`) đã đổi sang tra cột theo `from`, hàng theo `to`; doc `PriceMatrix` và `waypoint_fare_by_order` ghi rõ hàng = đích, cột = đi. `station_fare`/`wharf_fare` giữ nguyên chữ ký (truyền `from`/`to`), không còn caller production nào khác (chỉ test).
+- Cặp bất đối xứng duy nhất trong `StationPrice.txt` thật: hàng 江津村 (id 8) cột 稻香村 (id 13) = 40, hàng 稻香村 (id 13) cột 江津村 (id 8) = -1 → `station_fare(13, 8) == Some(40)`, `station_fare(8, 13) == None`. `WharfPrice.txt` đối xứng hoàn toàn; `WayPointPrice.txt` toàn ô `2000` (1740 ô có giá) nên không có cặp bất đối xứng trong dữ liệu thật — chiều được kiểm bằng test giả bất đối xứng (`A`/`B`) và đối chiếu thứ tự cột (trạm id 1..12 khớp header) / thứ tự dòng (`WayPoint.ID`). Test thật mới: `real_station_fare_uses_row_as_destination_and_column_as_origin`.
+- `parse_waypoint_fares`: dòng dữ liệu lỗi (sai số ô/giá không parse được) vẫn push placeholder `WayPointFareRow { label, fares: None }` giữ đúng vị trí tuyệt đối cho các waypoint sau, đồng thời tăng `errors` như cũ; dòng trống vẫn như trước. Dữ liệu thật 0 lỗi nên số dòng/thống kê không đổi; test giả `parser_skips_header_blank_lines_and_counts_bad_rows` cập nhật kỳ vọng `waypoint_prices` rows 3 → 4 (`Q` placeholder ở dòng 3, `R` vẫn dòng 4).
+
 ## P0-tool — công cụ quét manifest full-parity
 
 - Công cụ: `scripts/parity/scan.py` (Python stdlib, hướng dẫn và danh sách heuristic ở `scripts/parity/README.md`). CSV đã commit: `data/parity/scripts.csv`, `functions.csv`, `settings.csv`, `worlds.csv`.
@@ -200,3 +224,11 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - Tier map của công cụ khác prototype planner ở 52 map hầm/mê cung (prototype đọc sai `levels.txt` nên tụt về T2/T3; công cụ dùng đúng cấp `NormalDropRate`) và 2 map Thành Đô/剑阁 (T1 → T2 theo quyết định 6).
 - `functions.csv` 5292 tên và `engine_missing` 1121, hơn kém prototype 5 và 1 vì không mở `npcinfo.lua`, `worldrank/`.
 - Còn heuristic: độ tin cậy hàm `medium/low`, `refs` của settings (không bắt đường dẫn ghép động), `test_ref` (khớp từ khoá), `tier1-side` (theo thư mục và `Include`), `task47-obj`/`wine-timer`/`songjin-pk` (theo đường dẫn hoặc `GetTask(47)`).
+
+## P0fix — chốt chặn đọc file và tách nhãn hook T1
+
+- `scripts/parity/scan.py`: thêm `contained_real(base, rel)` — từ chối NUL/đường dẫn tuyệt đối/mọi thành phần `..`, lấy `os.path.realpath` của đích và bắt buộc nằm trong realpath của gốc; mọi đường đọc file server1 đi qua một wrapper duy nhất `Server1.read()` → `_guard()`: chỉ cho phép cây `script/`, `settings/` và các file index `maps/worldset.ini`, `pak/maps.pak.txt`, `settings/maplist.ini`; với `script/`/`settings/` kiểm tra đích thật nằm trong realpath đúng cây con; kiểm tra blocklist trên đường dẫn thật sau khi giải symlink (symlink `script/evil.lua -> ../accounts.txt` bị chặn). Đường `settings/**` trước đây `open()` trực tiếp nay dùng `s1.read()`; đường đọc `Client_VLTK/data/*.pak` kiểm tra containment bằng `contained_real`.
+- Test guard độc lập: `scripts/parity/test_scan.py` (unittest, cây giả trong thư mục tạm, tự dọn, skip rõ ràng nếu OS không tạo được symlink): đọc `script/ok.lua` được; `script/../accounts.txt` bị từ chối; symlink `script/evil.lua -> ../accounts.txt` và `settings/evil.ini -> ../accounts.txt` bị từ chối; symlink trỏ tới tên blocklist trong cùng cây (`script/alias.lua -> accounts.txt`) bị từ chối; `contained_real` chặn đường thoát gốc client. Không mở `accounts.txt` thật của server1; 6/6 test qua.
+- Tách nhãn heuristic: file tự nằm trong thư mục event/activity (`HOOK_TOPS`) vẫn `backlog_tag=tier1-side`; script T1 lõi chỉ `Include` event đổi sang `backlog_tag=tier1-event-hook`, decision giữ `adapt`. Các thẻ `task47-obj`/`wine-timer`/`songjin-pk` giữ nguyên.
+- CSV tái sinh hai lần cho md5 giống hệt từng file; `git diff data/parity/` chỉ còn 11 dòng `scripts.csv` đổi `backlog_tag` từ `tier1-side` sang `tier1-event-hook` (gồm `tmnpc01`–`04`, `tmnpc07`, `dailogsys/dailog.lua`, `global/map_helper.lua`, `task/150skilltask/g_task.lua`, `task/newtask/master/extent_prize.lua`, `task/partner/task_award.lua`, `vng_lib/bittask_lib.lua`), không đổi decision/tier.
+- `--check-blocklist`: 38425 file được theo dõi, HIT=0 ở `data/server`, WARN duy nhất `data/client/settings/ServerList.ini` như cũ.

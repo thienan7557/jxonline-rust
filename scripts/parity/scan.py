@@ -306,21 +306,54 @@ def worldset_ids(b):
     return [int(v) for k, v in d.items() if re.fullmatch(rb"world\d+", k) and v.strip().lstrip(b"-").isdigit()]
 
 
+def contained_real(base, rel):
+    raw = rel.replace("\\", "/")
+    if "\0" in raw or raw.startswith("/") or any(p == ".." for p in raw.split("/")):
+        raise RuntimeError("refusing unsafe path: " + rel)
+    real_base = os.path.realpath(base)
+    real = os.path.realpath(os.path.join(real_base, *[p for p in raw.split("/") if p not in ("", ".")]))
+    if os.path.commonpath([real_base, real]) != real_base or real == real_base:
+        raise RuntimeError("refusing path escaping its root: " + rel)
+    return real_base, real
+
+
 class Server1:
+    DIR_ALLOW = ("script", "settings")
+
     def __init__(self, root):
         self.root = root
 
     def _guard(self, rel):
+        raw = rel.replace("\\", "/")
+        if "\0" in raw or raw.startswith("/") or any(p == ".." for p in raw.split("/")):
+            raise RuntimeError("refusing unsafe path: " + rel)
         n = norm(rel)
         if n not in ROOT_INDEX_ALLOW and is_blocked(n):
             raise RuntimeError("refusing to open blocklisted path: " + rel)
-        if n.startswith(("script/", "settings/", "maps/")) or n in ROOT_INDEX_ALLOW:
-            return
-        raise RuntimeError("refusing to open unclassified server1 path: " + rel)
+        top = n.split("/")[0]
+        if n in ROOT_INDEX_ALLOW:
+            allowed_base = None
+        elif n.startswith(tuple(d + "/" for d in self.DIR_ALLOW)):
+            allowed_base = top
+        else:
+            raise RuntimeError("refusing to open unclassified server1 path: " + rel)
+        real_root, real = contained_real(self.root, rel)
+        if allowed_base is None:
+            expect = os.path.join(real_root, *[p for p in raw.split("/") if p not in ("", ".")])
+            if real != expect:
+                raise RuntimeError("refusing allowlisted file resolving elsewhere: " + rel)
+            return real
+        sub_real = os.path.realpath(os.path.join(real_root, *[p for p in raw.split("/") if p not in ("", ".")][:1]))
+        if os.path.commonpath([sub_real, real]) != sub_real or real == sub_real:
+            raise RuntimeError("refusing symlink escaping allowlisted subtree: " + rel)
+        real_rel = allowed_base + "/" + os.path.relpath(real, sub_real).replace(os.sep, "/")
+        if is_blocked(real_rel):
+            raise RuntimeError("refusing blocklisted real path: " + rel)
+        return real
 
     def read(self, rel):
-        self._guard(rel)
-        with open(os.path.join(self.root, rel), "rb") as f:
+        real = self._guard(rel)
+        with open(real, "rb") as f:
             return f.read()
 
     def walk(self, sub, exts=None):
@@ -725,16 +758,16 @@ def main():
     missing_names = {r["name"] for r in frows if r["status"] == "engine_missing"}
 
     # ------------------------------------------------- scripts decision / tags
-    def is_hook(k):
+    def hook_kind(k):
         top = k.split("/")[0] if "/" in k else ""
         if top in HOOK_TOPS:
-            return True
+            return "side"
         a = version_of(k)
         for inc in a["includes"] if a else []:
             p = norm(inc)
             if p.startswith(HOOK_INCLUDE_PREFIXES):
-                return True
-        return False
+                return "event-hook"
+        return ""
 
     def is_green_script(k):
         return k in green_scripts or k.rsplit("/", 1)[-1] in green_suffix
@@ -753,9 +786,12 @@ def main():
             tags.append("wine-timer")
         if "宋金" in k or "songjin" in k:
             tags.append("songjin-pk")
-        hook = tier[k] == "T1" and is_hook(k)
-        if hook:
+        hk = hook_kind(k) if tier[k] == "T1" else ""
+        if hk == "side":
             tags.append("tier1-side")
+        elif hk == "event-hook":
+            tags.append("tier1-event-hook")
+        hook = bool(hk)
         repo_status = "absent" if cls == "only-server1" else ("test-green" if is_green_script(k) else "untested")
         if is_blocked(k):
             decision, reason = "excluded-secret", "blocklist"
@@ -831,8 +867,7 @@ def main():
     for key, (rel, rel_root) in set_s1.items():
         if is_blocked(rel_root):
             continue
-        with open(os.path.join(s1root, rel_root), "rb") as f:
-            b = f.read()
+        b = s1.read(rel_root)
         s1_content[key] = b
         if len(b) < 5000000:
             for r in refs_in_text(b.decode("gb18030", "replace")):
@@ -932,8 +967,7 @@ def main():
     pak_wor = set()
     client_ids = set()
     if external:
-        with open(os.path.join(s1root, "pak", "maps.pak.txt"), "rb") as f:
-            lines = f.read().split(b"\n")[2:]
+        lines = s1.read("pak/maps.pak.txt").split(b"\n")[2:]
         reg_paths = collections.defaultdict(list)
         for line in lines:
             cols = line.rstrip(b"\r").split(b"\t")
@@ -951,7 +985,8 @@ def main():
         for fn in sorted(os.listdir(cdir)):
             if not fn.lower().endswith(".pak"):
                 continue
-            with open(os.path.join(cdir, fn), "rb") as f:
+            _, real_pak = contained_real(clroot, "data/" + fn)
+            with open(real_pak, "rb") as f:
                 hdr = f.read(32)
                 if hdr[:4] != b"PACK":
                     continue

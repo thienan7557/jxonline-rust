@@ -42,8 +42,10 @@ pub struct WayPoint {
     pub fight_state: i32,
 }
 
-/// Ma trận giá `StationPrice.txt` / `WharfPrice.txt`: dòng đầu là ô góc + tên điểm đến,
-/// mỗi dòng sau là tên điểm đi + giá tới từng cột; `-1` = không có tuyến (lưu `None`).
+/// Ma trận giá `StationPrice.txt` / `WharfPrice.txt`: dòng đầu là ô góc + tên điểm đi,
+/// mỗi dòng sau là tên điểm đến + giá từ từng cột; `-1` = không có tuyến (lưu `None`).
+/// Quy ước theo C++ gốc (`KTaskFuns.cpp` `GetInteger(nNextStationId + 1, nStationId + 1)`):
+/// dòng = điểm đến, cột = điểm đi.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PriceMatrix {
     pub corner: i32,
@@ -54,8 +56,8 @@ pub struct PriceMatrix {
 #[allow(dead_code)]
 impl PriceMatrix {
     pub fn fare(&self, from: &str, to: &str) -> Option<i32> {
-        let column = self.columns.iter().position(|name| name == to)?;
-        let (_, fares) = self.rows.iter().find(|(name, _)| name == from)?;
+        let column = self.columns.iter().position(|name| name == from)?;
+        let (_, fares) = self.rows.iter().find(|(name, _)| name == to)?;
         fares.get(column).copied().flatten()
     }
 }
@@ -191,7 +193,9 @@ impl TravelTables {
         self.wharf_prices.fare(&from.name, &to.name)
     }
 
-    /// Giá từ điểm waypoint tới một trạm, định vị waypoint theo thứ tự dòng (`WayPoint.ID` = số dòng).
+    /// Giá từ một trạm tới một waypoint (hàng = waypoint đích, cột = trạm đi theo
+    /// `KTaskFuns.cpp` `GetInteger(nWayPoint + 1, nStationId + 1)`), định vị waypoint
+    /// theo thứ tự dòng (`WayPoint.ID` = số dòng).
     pub fn waypoint_fare_by_order(&self, waypoint_id: i32, station_id: i32) -> Option<i32> {
         let station = self.station(station_id)?;
         let column = self
@@ -364,7 +368,13 @@ fn parse_waypoint_fares(text: &str) -> (WayPointFares, TableStats) {
                     fares: Some(fares),
                 });
             }
-            _ => stats.errors += 1,
+            _ => {
+                stats.errors += 1;
+                rows.push(WayPointFareRow {
+                    label: label.to_string(),
+                    fares: None,
+                });
+            }
         }
     }
     stats.rows = rows.len();
@@ -502,6 +512,29 @@ mod tests {
     }
 
     #[test]
+    fn real_station_fare_uses_row_as_destination_and_column_as_origin() {
+        let Some(root) = server_data() else {
+            return;
+        };
+        let tables = TravelTables::load(&root);
+        assert_eq!(tables.station(13).unwrap().name, "稻香村");
+        assert_eq!(tables.station(8).unwrap().name, "江津村");
+        let rows = |name: &str| tables.station_prices.rows.iter().find(|(row, _)| row == name).unwrap();
+        let columns = |name: &str| {
+            tables
+                .station_prices
+                .columns
+                .iter()
+                .position(|column| column == name)
+                .unwrap()
+        };
+        assert_eq!(rows("江津村").1[columns("稻香村")], Some(40));
+        assert_eq!(rows("稻香村").1[columns("江津村")], None);
+        assert_eq!(tables.station_fare(13, 8), Some(40));
+        assert_eq!(tables.station_fare(8, 13), None);
+    }
+
+    #[test]
     fn real_waypoints_and_price_rows_line_up() {
         let Some(root) = server_data() else {
             return;
@@ -598,20 +631,25 @@ mod tests {
         assert_eq!(tables.station(5).unwrap().points.len(), 0);
 
         assert_eq!(tables.stats.station_prices, TableStats { rows: 2, errors: 2 });
-        assert_eq!(tables.station_prices.fare("A", "B"), Some(20));
+        assert_eq!(tables.station_prices.fare("A", "B"), Some(30));
+        assert_eq!(tables.station_prices.fare("B", "A"), Some(20));
         assert_eq!(tables.station_prices.fare("A", "A"), None);
         assert_eq!(tables.station_prices.fare("A", "Z"), None);
-        assert_eq!(tables.station_fare(1, 2), Some(20));
-        assert_eq!(tables.station_fare(2, 1), Some(30));
+        assert_eq!(tables.station_fare(1, 2), Some(30));
+        assert_eq!(tables.station_fare(2, 1), Some(20));
 
         assert_eq!(tables.stats.waypoints, TableStats { rows: 1, errors: 2 });
         assert_eq!(tables.waypoint(1).unwrap().point.map_id, 2);
 
-        assert_eq!(tables.stats.waypoint_prices, TableStats { rows: 3, errors: 1 });
+        assert_eq!(tables.stats.waypoint_prices, TableStats { rows: 4, errors: 1 });
         assert_eq!(tables.waypoint_prices.priced_rows(), 2);
+        assert_eq!(tables.waypoint_prices.rows[2].label, "Q");
+        assert_eq!(tables.waypoint_prices.rows[2].fares, None);
         assert_eq!(tables.waypoint_fare_by_order(1, 2), Some(2000));
         assert_eq!(tables.waypoint_fare_by_order(2, 1), None);
-        assert_eq!(tables.waypoint_fare_by_order(3, 2), Some(2));
+        assert_eq!(tables.waypoint_fare_by_order(3, 2), None);
+        assert_eq!(tables.waypoint_fare_by_order(4, 1), Some(1));
+        assert_eq!(tables.waypoint_fare_by_order(4, 2), Some(2));
 
         assert_eq!(tables.stats.wharves, TableStats { rows: 1, errors: 0 });
         assert_eq!(tables.wharf_fare(1, 1), None);
