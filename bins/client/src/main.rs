@@ -722,13 +722,13 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("."));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root = resolve_data_root(args.get(1).map(String::as_str), &exe_dir, &cwd);
-    info!("data root: {}", root.display());
+    eprintln!("client: data root {}", root.display());
     let addr = args.get(2).cloned().unwrap_or("127.0.0.1:6666".into());
 
     let files = Files::scan(&root);
     if files.is_empty() {
         eprintln!(
-            "client: data root {} contains no files; refusing to start",
+            "client: data root {} contains no indexed files (missing or unreadable); refusing to start",
             root.display()
         );
         std::process::exit(1);
