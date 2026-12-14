@@ -1,6 +1,7 @@
 use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::travel_tables::TravelTables;
+use crate::vi_overlay::ViOverlay;
 use crate::world::{load_worlds, WorldSlot, WorldState};
 
 /// Files `g_InitCore` opens on the server, in that order.
@@ -77,6 +78,7 @@ pub struct BootReport {
     pub lua_files: usize,
     pub timer_scripts_missing: Vec<String>,
     pub travel: TravelTables,
+    pub vi_overlay: ViOverlay,
 }
 
 pub fn boot(root: &DataRoot) -> BootReport {
@@ -104,6 +106,7 @@ pub fn boot(root: &DataRoot) -> BootReport {
         lua_files,
         timer_scripts_missing,
         travel: TravelTables::load(root),
+        vi_overlay: ViOverlay::load(root),
     }
 }
 
@@ -198,5 +201,6 @@ pub fn print_report(root: &DataRoot, report: &BootReport) {
         stats.wharf_prices.rows,
         stats.total_errors()
     );
+    println!("vi overlay {} entries", report.vi_overlay.len());
     println!("boot finished");
 }

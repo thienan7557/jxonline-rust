@@ -7,6 +7,7 @@ mod player;
 mod region;
 mod store;
 mod travel_tables;
+mod vi_overlay;
 mod world;
 
 use std::env;
@@ -112,5 +113,6 @@ mod tests {
         assert_eq!(report.timer_scripts_missing.len(), 3);
         assert_eq!(report.travel.stats.total_errors(), 0);
         assert_eq!(report.travel.stations.len(), 15);
+        assert!(report.vi_overlay.len() > 0);
     }
 }

@@ -1,0 +1,47 @@
+# Hiển thị Việt hoá: chuỗi gốc<TAB>bản dịch (chỉ chuỗi hiển thị, không phải định danh)
+唐门侍卫：本派对本门一直颇有微词，咱们两派虽然同在蜀地，却从来没有交往。	Đường Môn thị vệ: Bản phái vẫn thường chê bai bản môn, hai phái ta tuy cùng ở đất Thục nhưng chưa từng qua lại.
+唐门侍卫：本门行事虽然不拘常规，但是也不会欺负弱质女子。	Đường Môn thị vệ: Bản môn hành sự tuy không câu nệ quy củ, nhưng cũng không bắt nạt nữ tử yếu đuối.
+唐门侍卫：掌门派你来是有什么吩咐吗？	Đường Môn thị vệ: Chưởng môn phái ngươi đến có việc gì dặn dò?
+唐门侍卫：贵帮远在洞庭，与本门好像没有什么交情吧？	Đường Môn thị vệ: Quý bang ở tận Động Đình, với bản môn hình như chẳng có giao tình gì nhỉ?
+唐门侍卫：本门从不与那些所谓的名门正派交往。	Đường Môn thị vệ: Bản môn xưa nay không giao du với đám danh môn chính phái tự xưng đó.
+唐门侍卫：有何指教？	Đường Môn thị vệ: Có điều gì chỉ giáo?
+唐门侍卫：你我既不是朋友，也不是敌人，不必套什么近乎！	Đường Môn thị vệ: Ngươi với ta chẳng phải bạn, cũng chẳng phải thù, không cần phải làm thân!
+唐门侍卫：想不到一群叫化子也能闯出一番天地，本门还是很佩服的。	Đường Môn thị vệ: Không ngờ một bọn ăn mày cũng có thể gây dựng cơ đồ, bản môn vẫn rất khâm phục.
+唐门侍卫：本门雄踞川蜀，凭借暗器和火器独步武林，饮誉江湖达数百年之久。江湖中人谈本门而色变，可见本门的厉害！	Đường Môn thị vệ: Bản môn hùng cứ Tứ Xuyên, nhờ ám khí và hỏa khí mà tung hoành võ lâm, danh tiếng giang hồ đã mấy trăm năm. Người trong giang hồ nhắc đến bản môn là biến sắc, đủ thấy sự lợi hại của bản môn!
+什么武林正道、民族大义，全都是狗屁！咱们只按照自己的牌理出牌，既不愿与那些所谓的名门正派结交，也不屑与邪魔歪道为伍。想加入本门可不是一件容易的事，存心不良的人咱们可不要！	Cái gọi là võ lâm chính đạo, đại nghĩa dân tộc, đều là chó má! Bản môn chỉ ra bài theo lẽ riêng của mình, đã chẳng muốn kết giao với đám danh môn chính phái tự xưng, cũng chẳng thèm bè cánh với tà ma ngoại đạo. Muốn gia nhập bản môn không phải chuyện dễ, kẻ có lòng bất chính bản môn không nhận!
+唐门侍卫：好久不见，出师以后有何奇遇啊，说来听听？	Đường Môn thị vệ: Lâu rồi không gặp, xuất sư rồi có kỳ ngộ gì, kể ta nghe thử?
+唐门侍卫：你已经在竹海三关接了本门的入门任务，但是尚未完成，你必须拿到青、紫、白三柄竹杖，然后交给出口的同门。	Đường Môn thị vệ: Ngươi đã nhận nhiệm vụ nhập môn ở Tam Quan Trúc Hải, nhưng chưa hoàn thành, phải lấy được ba cây trúc trượng xanh, tím, trắng rồi giao cho đồng môn ở cửa ra.
+唐门侍卫：想加入本门吗？	Đường Môn thị vệ: Muốn gia nhập bản môn không?
+加入/yes	Gia nhập/yes
+不加入/no	Không gia nhập/no
+唐门侍卫：本门适合的是一些不循规蹈矩、蔑视常规的人，你不适合本门，还是另投别的门派吧！	Đường Môn thị vệ: Bản môn thích hợp với những kẻ không chịu theo khuôn phép, coi thường lễ thường; ngươi không hợp với bản môn, hãy tìm môn phái khác đi!
+唐门侍卫：本门暗器功夫天下闻名，对机关陷阱也深有研究，你可要下番苦功学啰！但是要记住，千万不可泄漏本门秘技！	Đường Môn thị vệ: Ám khí công phu của bản môn nổi danh thiên hạ, đối với cơ quan cạm bẫy cũng rất am tường, ngươi phải bỏ công khổ luyện! Nhưng phải nhớ, tuyệt đối không được tiết lộ bí kỹ bản môn!
+进入唐门/go	Vào Đường Môn/go
+我再想想/no	Ta nghĩ lại đã/no
+唐门侍卫：你的基础这么差，入了本门也难以有所作为，先去自己磨练磨练，到了<color=Red>十级<color>以后再来找我吧！	Đường Môn thị vệ: Căn cơ ngươi kém thế, vào bản môn cũng khó làm nên chuyện, hãy đi rèn luyện trước, đạt <color=Red>Thập cấp<color> rồi hãy quay lại tìm ta!
+恭喜你加入唐门，先从杂役做起吧！	Chúc mừng ngươi đã gia nhập Đường Môn, hãy bắt đầu từ tạp dịch!
+铁匠：我这里的生意红火得很，就连天王帮的弟兄们也经常来我这里打制兵器的。	Thợ rèn: Tiệm ta làm ăn đắt khách lắm, đến cả các huynh đệ Thiên Vương Bang cũng thường đến đây rèn binh khí.
+交易/yes	Giao dịch/yes
+不交易/no	Không giao dịch/no
+铁匠：我铺里的兵刃全都是精铁打就，而且价格公道，大侠行走江湖、行侠仗义，没个称手的兵刃怎么行？买一把吧？	Thợ rèn: Binh khí trong tiệm ta đều rèn từ tinh thiết, giá cả lại công bằng, đại hiệp hành tẩu giang hồ, trượng nghĩa trừ gian, không có binh khí thuận tay thì sao được? Mua một cây đi?
+铁匠：你来问小虎子的弹弓呀，我还没有动手做呢，需要的原料还没有去找，我的铺子又走不开。这样吧，你帮我找到树杈和牛皮，有了原料我马上就能做好。	Thợ rèn: Ngươi hỏi cái ná của Tiểu Hổ Tử à, ta còn chưa làm đâu, nguyên liệu cần thiết cũng chưa đi tìm, mà tiệm ta lại không rời đi được. Thế này đi, ngươi giúp ta tìm cành cây và da trâu, có nguyên liệu ta làm ngay.
+铁匠：你这么快就找到了！把树杈和牛皮交给我吧，我马上动手做。	Thợ rèn: Ngươi tìm nhanh thế! Giao cành cây và da trâu cho ta đi, ta làm ngay.
+铁匠：做好了，你帮我把弹弓带给小虎子吧。顺便告诉他不要太调皮哟。	Thợ rèn: Làm xong rồi, ngươi giúp ta mang ná cho Tiểu Hổ Tử nhé. Nhân tiện bảo nó đừng nghịch quá.
+铁匠：树杈和牛皮，找到了拿给我，我马上帮小虎子做个弹弓。	Thợ rèn: Cành cây và da trâu, tìm được thì đưa ta, ta làm ngay cái ná cho Tiểu Hổ Tử.
+你得到了一把弹弓。	Ngươi đã nhận được một cây ná.
+武师：哦？虎子想学武？这小子平时挺爱闹的，看起来资质还不错，好，回去就告诉他爹，我收虎子这个徒弟了，乡里乡亲的，学费就不用了，过年过节送串腊肉得了。	Võ Sư: Ồ? Tiểu Hổ Tử muốn học võ? Thằng bé này ngày thường khá nghịch, nhưng xem ra tư chất cũng không tệ, được, về bảo với cha nó, ta nhận Tiểu Hổ Tử làm đồ đệ, cùng làng xóm với nhau, học phí thì khỏi, Tết đến mang cho ta xâu thịt muối là được.
+武师：拳谚有云：“外练筋骨皮，内练一口气”，又有“外练筋骨膜皮毛，内练意志精气神”之说，总之，习武必须内外兼修。年轻人，看你资质不错，不如跟我练上几手，入门学费只需纹银50两。	Võ Sư: Quyền ngạn có câu: “Ngoài luyện gân cốt da thịt, trong luyện một hơi chân khí”, lại có thuyết “Ngoài rèn gân xương bì mao, trong dưỡng ý chí tinh khí thần”. Tóm lại, tập võ phải nội ngoại kiêm tu. Thiếu hiệp, ta thấy ngươi tư chất không tồi, chi bằng theo ta luyện vài chiêu, học phí nhập môn chỉ cần 50 lượng bạc.
+学/yes	Học/yes
+不学/no	Không học/no
+武师：外功功力越强你的抗打能力就越强，外功的修练是在江湖上安身立命的根本。接下来你去打沙袋，注意出手的时机。	Võ Sư: Ngoại công càng thâm hậu thì sức chịu đòn càng bền, tu luyện ngoại công là căn bản để lập thân trên giang hồ. Tiếp theo ngươi hãy đi đánh Bao Cát, chú ý thời cơ ra chiêu.
+武师：你的修行还不够，耐下心来继续打木桩。	Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Mộc Cọc đi.
+武师：练拳不练功，到老一场空。等你有了足够的内功功力就能学会高深的武功了。你可以去打木人了。	Võ Sư: Luyện quyền không luyện công, đến già thành công cốc. Đợi ngươi có đủ nội công thâm hậu thì mới học được võ công cao thâm. Bây giờ ngươi có thể đi đánh Mộc Nhân rồi.
+武师：你的修行还不够，耐下心来继续打沙袋。	Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Bao Cát đi.
+武师：现在我教你轻功，使用轻功可以快速逃离战场。	Võ Sư: Bây giờ ta truyền thụ Khinh Công cho ngươi, thi triển Khinh Công có thể nhanh chóng thoát khỏi chiến trường.
+恭喜你学会轻功！	Chúc mừng ngươi đã học thành Khinh Công!
+武师：你的修行还不够，耐下心来继续打木人。	Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Mộc Nhân đi.
+武师：我已经没什么可教你的了，要记住勤学苦练，以后你可以随时来我这里练习。	Võ Sư: Ta chẳng còn gì để dạy ngươi nữa, hãy nhớ siêng năng khổ luyện, sau này ngươi có thể đến đây tập luyện bất cứ lúc nào.
+武师：夏练三伏，冬练三九，练武之道，一天都不可懈怠啊！	Võ Sư: Hạ luyện tam phục, đông luyện tam cửu, đạo luyện võ một ngày cũng không thể lơi là!
+武师：习武之道要从基本功开始，先去那边打木桩吧。	Võ Sư: Đạo tập võ phải bắt đầu từ căn bản, hãy qua bên kia đánh 50 lần Mộc Cọc trước đi.
+武师：凑够了银子再来学艺吧。	Võ Sư: Gom đủ 50 lượng bạc rồi hãy quay lại học nghệ nhé.
+武师：没有名师指点，犹如瞎子摸门，事倍功半，有可能一辈子都无法窥得武学真境。	Võ Sư: Không có danh sư chỉ điểm thì như kẻ mù mò cửa, tốn công vô ích, e rằng cả đời cũng khó lĩnh ngộ được chân cảnh võ học.
