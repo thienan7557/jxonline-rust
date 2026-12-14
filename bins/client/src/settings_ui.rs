@@ -42,6 +42,10 @@ pub fn thumb_left(value: u8) -> f32 {
     SLIDER_X + (value.min(100) as f32 / 100.0) * (SLIDER_W - THUMB_W)
 }
 
+pub fn brightness_to_ev(value: u8) -> f32 {
+    (value.min(100) as f32 - 50.0) / 25.0
+}
+
 pub fn window_mode_for(fullscreen: bool) -> WindowMode {
     if fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
@@ -221,6 +225,11 @@ pub fn update_settings_ui(
         settings.synced_from_audio = true;
         settings.music = (audio.master_volume() * 100.0).round().clamp(0.0, 100.0) as u8;
         settings.sound = (audio.sfx_volume() * 100.0).round().clamp(0.0, 100.0) as u8;
+        if let Ok(v) = std::env::var("JX_BRIGHTNESS") {
+            if let Ok(parsed) = v.parse::<u8>() {
+                settings.brightness = parsed.min(100);
+            }
+        }
     }
     if !*env_opened {
         *env_opened = true;
@@ -302,10 +311,12 @@ pub fn update_settings_ui(
 }
 
 pub fn sync_settings_ui(
+    mut commands: Commands,
     f: Res<Form>,
     settings: Res<SettingsState>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
+    mut cam_q: Query<(Entity, Option<&mut bevy::render::view::ColorGrading>), With<Camera2d>>,
     mut panel_q: Query<&mut Node, With<SettingsPanel>>,
     mut thumbs_q: Query<(&SliderThumb, &mut Node, &mut ImageNode), (Without<SettingsPanel>, Without<FullscreenCheck>)>,
     mut checks_q: Query<(&FullscreenCheck, &mut Node, &mut ImageNode), (Without<SettingsPanel>, Without<SliderThumb>)>,
@@ -316,6 +327,23 @@ pub fn sync_settings_ui(
 ) {
     if !f.in_game {
         return;
+    }
+    let target_ev = brightness_to_ev(settings.brightness);
+    for (entity, grading) in &mut cam_q {
+        match grading {
+            Some(mut g) => {
+                if (g.global.exposure - target_ev).abs() > f32::EPSILON {
+                    g.global.exposure = target_ev;
+                }
+            }
+            None => {
+                if target_ev != 0.0 {
+                    let mut g = bevy::render::view::ColorGrading::default();
+                    g.global.exposure = target_ev;
+                    commands.entity(entity).insert(g);
+                }
+            }
+        }
     }
     let want_disp = if settings.open {
         Display::Flex
@@ -384,6 +412,15 @@ mod tests {
         assert_eq!(thumb_left(0), SLIDER_X);
         assert_eq!(thumb_left(100), SLIDER_X + SLIDER_W - THUMB_W);
         assert_eq!(thumb_left(50), SLIDER_X + (SLIDER_W - THUMB_W) / 2.0);
+    }
+
+    #[test]
+    fn brightness_ev_mapping_cases() {
+        assert_eq!(brightness_to_ev(0), -2.0);
+        assert_eq!(brightness_to_ev(50), 0.0);
+        assert_eq!(brightness_to_ev(75), 1.0);
+        assert_eq!(brightness_to_ev(100), 2.0);
+        assert_eq!(brightness_to_ev(200), 2.0);
     }
 
     #[test]
