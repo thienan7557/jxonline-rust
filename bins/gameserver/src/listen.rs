@@ -13,7 +13,7 @@ use crate::combat::{
     NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
-use crate::lua_vm::{run_script, LuaDialog, ScriptOutcome, ScriptPlayerView};
+use crate::lua_vm::{run_script_with_items, ItemGrantEnv, LuaDialog, ScriptOutcome, ScriptPlayerView};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
@@ -846,13 +846,17 @@ fn run_role_script(
     };
     let mut outcome = {
         let root = world.root.lock().expect("root");
-        run_script(
+        run_script_with_items(
             &root,
             &world.player_tables,
             &world.loaded_worlds,
             script,
             func,
             &mut pv,
+            Some(ItemGrantEnv {
+                catalog: &world.item_catalog,
+                next_uid: &world.next_uid,
+            }),
         )?
     };
     if outcome.warped.is_some() {

@@ -406,6 +406,12 @@ impl ItemCatalog {
             .collect()
     }
 
+    pub fn find_template(&self, detail: u8, particular: u8, level: i32) -> Option<usize> {
+        self.templates
+            .iter()
+            .position(|t| t.detail == detail && t.particular == particular && t.level == level)
+    }
+
     pub fn make_shop_item(&self, tpl_idx: usize, uid: u32, series: u8) -> Option<ItemInstance> {
         let tpl = self.templates.get(tpl_idx)?;
         Some(ItemInstance {

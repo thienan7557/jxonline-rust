@@ -73,3 +73,19 @@
 
 - `out/shots/m2-tangmen.png` (local, `out/` đã gitignore): client vào game thấy terrain Đường Môn (tre, cầu tranh, nhãn minimap 唐门), nhân vật cấp 10.
 - Cách làm: server `JX_DB_PATH=<file tạm> ./target/debug/gameserver data/server 0`; nhân vật tới Đường Môn **qua giao thức thật** như trên (không sửa trực tiếp vị trí trong DB; chỉ đặt `level=10` trong DB tạm để đủ điều kiện nhập môn); sau đó `JX_WINDOW=800x600 JX_SHOT=out/shots/m2-tangmen.png JX_AUTOLOGIN=<acct>:<pass> ./target/debug/client data/client 127.0.0.1:<cổng>`. Log client không có `missing sprite`.
+
+## M2.3 — `AddItem` dạng số trao trang bị thật
+
+- Nguyên nhân: Lua `AddItem` được đăng ký chung với `AddEventItem` (`cb_add_event_item`), nên `AddItem(0,5,0,1,0,0)` chỉ cộng vật phẩm sự kiện tên `"0"`; phần thưởng task 46 (Tiểu Ngư) và 48 (A Phương) ở Ba Lăng không bao giờ vào túi.
+- Tách handler `cb_add_item` (`bins/gameserver/src/lua_vm.rs`): đối số đầu là **chuỗi** → đường event-item như cũ (không đổi hành vi); đối số đầu là **số** → trang bị thật.
+- Ánh xạ tham số `AddItem(genre, detail, particular, level, series, luck)`:
+  - `genre` phải bằng 0 (trang bị); khác 0 → trả 0, không thêm gì.
+  - `detail`/`particular`/`level` khớp đúng cột `具体类别`/`详细类别`/`等级` của `item_catalog` (`ItemCatalog::find_template`, template đầu tiên khớp trong `settings/item/*.txt`); `series` = 0..4 (Kim/Mộc/Thủy/Hỏa/Thổ), thiếu thì 0; `luck` (đối số 6) bị bỏ qua vì `ItemInstance` chưa có trường may mắn.
+  - Item được dựng bằng `make_shop_item` (quality 0, không dòng ma thuật), uid lấy từ `World::next_uid`, đẩy vào `stats.bag`; đi cùng đường lưu hiện có (`role.stats = snap.stats` rồi `commit_change`, vì `state_sig` gồm `bag`).
+- Bằng chứng catalog (đọc từ `data/server/settings/item`, mã `detail` theo `equip_slots_for_detail`: 5 = giày, 7 = mũ):
+  - `(0,5,0,1)` = 草鞋 (giày, req level 1) — nam; `(0,5,2,1)` = 绣鞋 — nữ. Khớp lời thoại “这双鞋是我娘做的”.
+  - `(0,7,6,1)` = 布巾 — nam; `(0,7,4,1)` = 铜盔 — nữ. Khớp “这顶帽子是我自己做的”. (Việc nam nhận 布巾, nữ nhận 铜盔 là theo đúng script gốc.)
+- Các dạng `AddItem(` số khác trong `data/server/script` (đều đi qua cùng đường mới, không hardcode): `(0,5,0|2,1,0,0)` giày ở Ba Lăng và 吴红梅 (Giang Tân thôn); `(0,7,6|4,1,0,0)` mũ ở A Phương và 虎子爹; `(0,0,i,2,j,l)` vũ khí cấp 2 ở 虎子 với `i=random(0,5)`, `j=random(0,4)`; còn lại là dòng comment trong 掌柜对话. Không còn lời gọi `AddItem` bằng chuỗi trong script.
+- Khi không thấy template (không có trong catalog, `detail`/`series` ngoài khoảng, thiếu đối số), `genre` khác 0, hoặc không có catalog (đường `run_script` cũ dùng trong test): trả 0, không đổi trạng thái, không tạo event-item rác. Túi đầy (`BAG_CAPACITY = 30`): trả 0, không đổi túi, kèm thông báo “Hành trang đã đầy, không nhận được […]”. Thành công trả 1 và báo “Bạn nhận được […]”. Các script hiện có không dùng giá trị trả về, nên túi đầy làm mất phần thưởng nhưng task vẫn tiến (chưa có cơ chế hoàn tác).
+- Test (tầng `lua_vm`, chạy trọn các script thật với Role mẫu, không DB): `baling_newbie_task_46_xiaoyu_grants_real_boots` (小渔 yes → 天王帮众 → 小渔 main, nam + nữ), `baling_newbie_task_48_afang_grants_real_helm_after_200_cash_purchase` (阿芳 yes → 沈九 trừ 200 lượng + 耳环 → 阿芳 main, nam + nữ), `add_item_dispatches_by_first_argument_type` (chuỗi vs số, genre khác 0, không thấy template, series sai, thiếu đối số, túi đầy, không có catalog). Đã kiểm: đổi đăng ký về `cb_add_event_item` thì cả ba test fail. Chưa có test qua giao thức TCP cho hai task này (chỉ biên dịch + dùng chung `run_role_script`).
+- Giới hạn còn lại: `GetLucky()` (dùng ở 虎子, task 46 Giang Tân thôn) chưa được đăng ký trong Lua API nên script đó vẫn lỗi trước khi tới `AddItem`; ngoài phạm vi M2.3. Task 46/48 chuỗi Giang Tân thôn khác chưa được test.

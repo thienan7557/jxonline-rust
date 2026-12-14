@@ -7,11 +7,13 @@ use std::env;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use jx_data::DataRoot;
 use libloading::{Library, Symbol};
 
+use crate::item::{ItemCatalog, BAG_CAPACITY};
 use crate::player::{CharacterStats, PlayerTables};
 
 const LUA_TNUMBER: c_int = 3;
@@ -456,8 +458,15 @@ pub struct ScriptOutcome {
     pub sale: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+pub struct ItemGrantEnv<'a> {
+    pub catalog: &'a ItemCatalog,
+    pub next_uid: &'a AtomicU32,
+}
+
 struct ScriptCtx<'a> {
     lib: &'static LuaLib,
+    items: Option<ItemGrantEnv<'a>>,
     root: &'a DataRoot,
     tables: &'a PlayerTables,
     loaded_worlds: &'a HashMap<i32, (i32, i32)>,
@@ -793,6 +802,49 @@ lua_cb!(cb_add_event_item, |ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_add_item, |ctx, lib, l| {
+    if (lib.lua_type)(l, 1) != LUA_TNUMBER {
+        if let Some(name) = read_str(lib, l, 1) {
+            let entry = ctx.player.stats.event_items.entry(name).or_insert(0);
+            *entry += 1;
+            (lib.pushinteger)(l, 1);
+            return 1;
+        }
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let top = (lib.gettop)(l);
+    let arg = |i: c_int| (lib.tointegerx)(l, i, ptr::null_mut());
+    let granted = (|| {
+        let env = ctx.items?;
+        if top < 4 || arg(1) != 0 {
+            return None;
+        }
+        let (detail, particular, level) = (arg(2), arg(3), arg(4));
+        let series = if top >= 5 { arg(5) } else { 0 };
+        if !(0..=9).contains(&detail) || !(0..=255).contains(&particular) || !(0..=4).contains(&series) {
+            return None;
+        }
+        let tpl_idx = env.catalog.find_template(detail as u8, particular as u8, level as i32)?;
+        if ctx.player.stats.bag.len() >= BAG_CAPACITY {
+            let name = env.catalog.templates[tpl_idx].name.clone();
+            ctx.outcome
+                .messages
+                .push(format!("Hành trang đã đầy, không nhận được [{name}]."));
+            return None;
+        }
+        let uid = env.next_uid.fetch_add(1, Ordering::Relaxed);
+        let item = env.catalog.make_shop_item(tpl_idx, uid, series as u8)?;
+        ctx.outcome
+            .messages
+            .push(format!("Bạn nhận được [{}].", item.name));
+        ctx.player.stats.bag.push(item);
+        Some(())
+    })();
+    (lib.pushinteger)(l, i64::from(granted.is_some()));
+    1
+});
+
 lua_cb!(cb_del_item, |ctx, lib, l| {
     if let Some(name) = read_str(lib, l, 1) {
         if let Some(v) = ctx.player.stats.event_items.get_mut(&name) {
@@ -891,7 +943,7 @@ fn register_jx_api(st: &LuaState) {
         ("AddStation", cb_add_station),
         ("AddTermini", cb_noop_zero),
         ("AddEventItem", cb_add_event_item),
-        ("AddItem", cb_add_event_item),
+        ("AddItem", cb_add_item),
         ("DelItem", cb_del_item),
         ("HaveItem", cb_have_item),
         ("Sale", cb_sale),
@@ -914,6 +966,18 @@ pub fn run_script(
     func_name: &str,
     player: &mut ScriptPlayerView,
 ) -> Result<ScriptOutcome, String> {
+    run_script_with_items(root, tables, loaded_worlds, script_vpath, func_name, player, None)
+}
+
+pub fn run_script_with_items(
+    root: &DataRoot,
+    tables: &PlayerTables,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    script_vpath: &str,
+    func_name: &str,
+    player: &mut ScriptPlayerView,
+    items: Option<ItemGrantEnv<'_>>,
+) -> Result<ScriptOutcome, String> {
     let code = root
         .read_text(script_vpath)
         .map_err(|e| format!("read {script_vpath}: {e}"))?;
@@ -922,6 +986,7 @@ pub fn run_script(
 
     let mut ctx = ScriptCtx {
         lib: st.lib,
+        items,
         root,
         tables,
         loaded_worlds,
@@ -1184,5 +1249,151 @@ mod tests {
                 .iter()
                 .any(|c| c == "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib"));
         }
+    }
+
+    fn grant_view(tables: &PlayerTables, sex: i32, cash: i32) -> ScriptPlayerView {
+        let mut stats = CharacterStats::new_wood(tables);
+        stats.sex = sex;
+        stats.cash = cash;
+        ScriptPlayerView {
+            world: 53,
+            x: 50432,
+            y: 100864,
+            stats,
+        }
+    }
+
+    fn run_with_items(
+        root: &DataRoot,
+        tables: &PlayerTables,
+        cat: &ItemCatalog,
+        uid: &AtomicU32,
+        script: &str,
+        func: &str,
+        pv: &mut ScriptPlayerView,
+    ) -> ScriptOutcome {
+        let mut worlds = HashMap::new();
+        worlds.insert(53, (50432, 100864));
+        run_script_with_items(
+            root,
+            tables,
+            &worlds,
+            script,
+            func,
+            pv,
+            Some(ItemGrantEnv {
+                catalog: cat,
+                next_uid: uid,
+            }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn baling_newbie_task_46_xiaoyu_grants_real_boots() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(5000);
+        let xiaoyu = r"\script\两湖区\巴陵县\npc\巴陵县_路人4小渔对话.lua";
+        let tianwang = r"\script\两湖区\巴陵县\npc\巴陵县_天王帮众对话.lua";
+        for (sex, particular, name) in [(0, 0u8, "草鞋"), (1, 2u8, "绣鞋")] {
+            let mut pv = grant_view(&tables, sex, 0);
+            run_with_items(&root, &tables, &cat, &uid, xiaoyu, "main", &mut pv);
+            run_with_items(&root, &tables, &cat, &uid, xiaoyu, "yes", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&46), Some(&1));
+            run_with_items(&root, &tables, &cat, &uid, tianwang, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&46), Some(&2));
+            assert_eq!(pv.stats.event_items.get("枇杷丸"), Some(&1));
+            assert!(pv.stats.bag.is_empty());
+            let out = run_with_items(&root, &tables, &cat, &uid, xiaoyu, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&46), Some(&3));
+            assert_eq!(pv.stats.event_items.get("枇杷丸").copied().unwrap_or(0), 0);
+            assert!(!pv.stats.event_items.contains_key("0"));
+            assert_eq!(pv.stats.bag.len(), 1);
+            let it = &pv.stats.bag[0];
+            assert_eq!((it.detail, it.particular, it.level, it.series), (5, particular, 1, 0));
+            assert_eq!(it.name, name);
+            assert!(it.uid >= 5000);
+            assert!(out.messages.iter().any(|m| m.contains(name)));
+        }
+    }
+
+    #[test]
+    fn baling_newbie_task_48_afang_grants_real_helm_after_200_cash_purchase() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(7000);
+        let afang = r"\script\两湖区\巴陵县\npc\巴陵县_路人9阿芳对话.lua";
+        let merchant = r"\script\两湖区\巴陵县\npc\巴陵县_路人10商人对话.lua";
+        for (sex, particular, name) in [(0, 6u8, "布巾"), (1, 4u8, "铜盔")] {
+            let mut pv = grant_view(&tables, sex, 300);
+            run_with_items(&root, &tables, &cat, &uid, afang, "main", &mut pv);
+            run_with_items(&root, &tables, &cat, &uid, afang, "yes", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&48), Some(&1));
+            run_with_items(&root, &tables, &cat, &uid, merchant, "yes", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&48), Some(&2));
+            assert_eq!(pv.stats.cash, 100);
+            assert_eq!(pv.stats.event_items.get("耳环"), Some(&1));
+            assert!(pv.stats.bag.is_empty());
+            run_with_items(&root, &tables, &cat, &uid, afang, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&48), Some(&0));
+            assert_eq!(pv.stats.event_items.get("耳环").copied().unwrap_or(0), 0);
+            assert!(!pv.stats.event_items.contains_key("0"));
+            assert_eq!(pv.stats.bag.len(), 1);
+            let it = &pv.stats.bag[0];
+            assert_eq!((it.detail, it.particular, it.level, it.series), (7, particular, 1, 0));
+            assert_eq!(it.name, name);
+            assert_eq!(pv.stats.cash, 100);
+        }
+    }
+
+    #[test]
+    fn add_item_dispatches_by_first_argument_type() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(1);
+        let dir = std::env::temp_dir().join(format!("jx_add_item_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join("t.lua"),
+            "function main()\nSetTask(1, AddItem(\"evt\"))\nSetTask(2, AddItem(0,5,0,1,3,0))\nSetTask(3, AddItem(0,5,99,1,0,0))\nSetTask(4, AddItem(1,5,0,1,0,0))\nSetTask(5, AddItem(0,5,0,1,7,0))\nSetTask(6, AddItem(0,5,0))\nend\n",
+        )
+        .unwrap();
+        let troot = DataRoot::open(&dir).unwrap();
+        let script = r"\script\t.lua";
+
+        let mut pv = grant_view(&tables, 0, 0);
+        run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
+        let t = |k: i32| pv.stats.tasks.get(&k).copied();
+        assert_eq!(
+            (t(1), t(2), t(3), t(4), t(5), t(6)),
+            (Some(1), Some(1), Some(0), Some(0), Some(0), Some(0))
+        );
+        assert_eq!(pv.stats.event_items.get("evt"), Some(&1));
+        assert_eq!(pv.stats.event_items.len(), 1);
+        assert_eq!(pv.stats.bag.len(), 1);
+        assert_eq!(pv.stats.bag[0].series, 3);
+
+        let mut full = grant_view(&tables, 0, 0);
+        let filler = pv.stats.bag[0].clone();
+        full.stats.bag = vec![filler; BAG_CAPACITY];
+        let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut full);
+        assert_eq!(full.stats.bag.len(), BAG_CAPACITY);
+        assert_eq!(full.stats.tasks.get(&2), Some(&0));
+        assert!(out.messages.iter().any(|m| m.contains("Hành trang đã đầy")));
+
+        let mut worlds = HashMap::new();
+        worlds.insert(53, (50432, 100864));
+        let mut bare = grant_view(&tables, 0, 0);
+        run_script(&troot, &tables, &worlds, script, "main", &mut bare).unwrap();
+        assert!(bare.stats.bag.is_empty());
+        assert_eq!(bare.stats.tasks.get(&2), Some(&0));
+        assert!(!bare.stats.event_items.contains_key("0"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
