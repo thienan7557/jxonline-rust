@@ -575,6 +575,7 @@ pub struct MissionPlayer {
     pub data_index: i32,
     pub player_index: u64,
     pub group: i32,
+    pub alive: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -583,7 +584,13 @@ pub struct Mission {
     pub values: HashMap<i32, i32>,
     pub timers: Vec<MissionTimer>,
     pub players: Vec<MissionPlayer>,
-    next_data_index: i32,
+}
+
+impl Mission {
+    fn player_slot(&self, data_index: i32) -> Option<&MissionPlayer> {
+        self.players
+            .get(usize::try_from(data_index).ok()?.checked_sub(1)?)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -775,12 +782,12 @@ impl MissionState {
         }
         let mission = self.mission_mut(world, mission_id);
         mission.world = world;
-        mission.next_data_index += 1;
-        let data_index = mission.next_data_index;
+        let data_index = mission.players.len() as i32 + 1;
         mission.players.push(MissionPlayer {
             data_index,
             player_index,
             group,
+            alive: true,
         });
         data_index
     }
@@ -808,7 +815,11 @@ impl MissionState {
             return;
         };
         for mission in self.missions.values_mut() {
-            mission.players.retain(|p| p.player_index != index as u64);
+            for player in mission.players.iter_mut() {
+                if player.player_index == index as u64 {
+                    player.alive = false;
+                }
+            }
         }
     }
 
@@ -816,25 +827,30 @@ impl MissionState {
         if self.directory.get(index).is_none() {
             return;
         }
-        let Some(mission) = self.missions.get(&(world, mission_id)) else {
-            return;
-        };
-        if mission.players.iter().any(|p| p.player_index == index as u64) {
+        if !self.contains_mission(world, mission_id) {
             return;
         }
         self.add_player(world, mission_id, index as u64, group);
     }
 
     pub fn remove_player(&mut self, world: i32, mission_id: i32, index: i64) {
-        if let Some(mission) = self.missions.get_mut(&(world, mission_id)) {
-            mission.players.retain(|p| p.player_index != index as u64);
+        let Some(mission) = self.missions.get_mut(&(world, mission_id)) else {
+            return;
+        };
+        if let Some(player) = mission
+            .players
+            .iter_mut()
+            .rev()
+            .find(|p| p.alive && p.player_index == index as u64)
+        {
+            player.alive = false;
         }
     }
 
     pub fn player_group(&self, world: i32, mission_id: i32, data_index: i32) -> i32 {
         self.missions
             .get(&(world, mission_id))
-            .and_then(|m| m.players.iter().find(|p| p.data_index == data_index))
+            .and_then(|m| m.player_slot(data_index))
             .map_or(0, |p| p.group)
     }
 
@@ -845,10 +861,18 @@ impl MissionState {
         let Some(mission) = self.missions.get(&(world, mission_id)) else {
             return (0, 0);
         };
-        mission
-            .players
+        let older = if idx == 0 {
+            mission.players.as_slice()
+        } else {
+            match mission.player_slot(idx) {
+                Some(prev) if prev.alive => &mission.players[..idx as usize - 1],
+                _ => return (0, 0),
+            }
+        };
+        older
             .iter()
-            .find(|p| p.data_index > idx && (group == 0 || p.group == group))
+            .rev()
+            .find(|p| p.alive && (group == 0 || p.group == group))
             .map_or((0, 0), |p| (p.data_index, p.player_index))
     }
 
@@ -859,11 +883,11 @@ impl MissionState {
         let Some(mission) = self.missions.get(&(world, mission_id)) else {
             return 0;
         };
-        if group == 0 {
-            mission.players.len() as u64
-        } else {
-            mission.players.iter().filter(|p| p.group == group).count() as u64
-        }
+        mission
+            .players
+            .iter()
+            .filter(|p| p.alive && (group == 0 || p.group == group))
+            .count() as u64
     }
 
     pub fn close_mission(&mut self, world: i32, mission_id: i32) -> bool {
@@ -873,7 +897,14 @@ impl MissionState {
     pub fn recipients(&self, world: i32, mission_id: i32) -> Vec<u64> {
         self.missions
             .get(&(world, mission_id))
-            .map(|m| m.players.iter().map(|p| p.player_index).collect())
+            .map(|m| {
+                let mut seen = HashSet::new();
+                m.players
+                    .iter()
+                    .filter(|p| p.alive && seen.insert(p.player_index))
+                    .map(|p| p.player_index)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 }
@@ -4763,9 +4794,9 @@ mod tests {
         assert_eq!(msg(call(&mut missions, 1, &mut pv, "rest")), "0:70");
         assert!(missions.mission(53, 2).is_some_and(|m| m.timers.iter().any(|t| t.id == 5)));
 
-        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp0")), "1:101");
-        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp1")), "2:202");
-        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp2")), "0:0");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp0")), "2:202");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp2")), "1:101");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp1")), "0:0");
         assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextg1a")), "1:101");
         assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextg1b")), "0:0");
 
@@ -4985,7 +5016,7 @@ mod tests {
     }
 
     #[test]
-    fn mission_player_removal_keeps_data_indexes_stable_while_iterating() {
+    fn mission_player_removal_of_the_current_player_ends_the_iteration() {
         let Some(real) = server_data() else { return };
         let tables = PlayerTables::load(&real);
         let (dir, root) = temp_script_root(
@@ -5012,8 +5043,121 @@ mod tests {
         }
         let mut pv = mgr_view(&tables, "A");
         let out = mgr_run(&root, &tables, &mut missions, &mut pv, r"\script\it.lua", "main", None);
-        assert_eq!(out.messages, vec!["123#0"]);
+        assert_eq!(out.messages, vec!["3#2"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn mgr_slots(script_body: &str, tag: &str) -> Option<(Vec<String>, MissionState)> {
+        let real = server_data()?;
+        let tables = PlayerTables::load(&real);
+        let source = format!(
+            "function walk(idx)\n\
+               local p, s = 0, ''\n\
+               for n = 1, 20 do\n\
+                 idx, p = GetNextPlayer(1, idx, 0)\n\
+                 if idx == 0 then break end\n\
+                 s = s..idx..':'..p..'/'..GetMSIdxGroup(1, idx)..' '\n\
+               end\n\
+               return s..'#'..GetMSPlayerCount(1, 0)\n\
+             end\n\
+             function main()\n{script_body}\nend\n"
+        );
+        let (dir, root) = temp_script_root(tag, &[("script/s.lua", source.as_str())]);
+        let mut missions = MissionState::default();
+        missions.set_value(53, 1, 1, 1);
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            assert_eq!(missions.bind_player(name, i as i64 + 1, name), i as i64 + 1);
+        }
+        let mut pv = mgr_view(&tables, "A");
+        let out = mgr_run(&root, &tables, &mut missions, &mut pv, r"\script\s.lua", "main", None);
+        let _ = std::fs::remove_dir_all(dir);
+        Some((out.messages, missions))
+    }
+
+    #[test]
+    fn mission_players_are_walked_from_the_newest_slot_to_the_oldest() {
+        let Some((messages, missions)) = mgr_slots(
+            "AddMSPlayer(1, 1, 1) AddMSPlayer(1, 2, 1) Msg2Player(walk(0))\n\
+             AddMSPlayer(1, 3, 2) Msg2Player(walk(0))",
+            "mgr2-order",
+        ) else {
+            return;
+        };
+        assert_eq!(messages, vec!["2:2/1 1:1/1 #2", "3:3/2 2:2/1 1:1/1 #3"]);
+        assert_eq!(missions.next_player(53, 1, 0, 1), (2, 2), "group filter starts at the newest match");
+        assert_eq!(missions.next_player(53, 1, 3, 1), (2, 2));
+        assert_eq!(missions.next_player(53, 1, 2, 1), (1, 1));
+        assert_eq!(missions.next_player(53, 1, 1, 1), (0, 0));
+    }
+
+    #[test]
+    fn mission_player_added_while_iterating_is_not_visited_by_the_running_loop() {
+        let Some((messages, _)) = mgr_slots(
+            "AddMSPlayer(1, 1, 1) AddMSPlayer(1, 2, 1)\n\
+             local idx, p = GetNextPlayer(1, 0, 0)\n\
+             AddMSPlayer(1, 3, 1)\n\
+             Msg2Player(idx..':'..p..' then '..walk(idx))\n\
+             Msg2Player(walk(0))",
+            "mgr2-add-mid",
+        ) else {
+            return;
+        };
+        assert_eq!(messages, vec!["2:2 then 1:1/1 #3", "3:3/1 2:2/1 1:1/1 #3"]);
+    }
+
+    #[test]
+    fn mission_del_of_the_player_just_returned_stops_get_next_player() {
+        let Some((messages, missions)) = mgr_slots(
+            "AddMSPlayer(1, 1, 1) AddMSPlayer(1, 2, 1) AddMSPlayer(1, 3, 1)\n\
+             local idx, p = GetNextPlayer(1, 0, 0)\n\
+             idx, p = GetNextPlayer(1, idx, 0)\n\
+             DelMSPlayer(1, p, 0)\n\
+             local ni, np = GetNextPlayer(1, idx, 0)\n\
+             Msg2Player(idx..':'..p..' -> '..ni..':'..np)\n\
+             Msg2Player(walk(0))",
+            "mgr2-del-current",
+        ) else {
+            return;
+        };
+        assert_eq!(messages, vec!["2:2 -> 0:0", "3:3/1 1:1/1 #2"]);
+        assert_eq!(missions.next_player(53, 1, 99, 0), (0, 0), "a slot that never existed ends the loop");
+    }
+
+    #[test]
+    fn mission_idx_group_reads_the_old_group_of_a_deleted_slot() {
+        let Some((messages, mut missions)) = mgr_slots(
+            "AddMSPlayer(1, 1, 1) AddMSPlayer(1, 2, 2)\n\
+             DelMSPlayer(1, 2, 0)\n\
+             Msg2Player(GetMSIdxGroup(1, 2)..','..GetMSIdxGroup(1, 3)..','..GetMSIdxGroup(1, 0))\n\
+             AddMSPlayer(1, 3, 5)\n\
+             Msg2Player(walk(0)..' old='..GetMSIdxGroup(1, 2))",
+            "mgr2-tombstone",
+        ) else {
+            return;
+        };
+        assert_eq!(messages, vec!["2,0,0", "3:3/5 1:1/1 #2 old=2"]);
+        missions.release_player("A");
+        assert_eq!(missions.player_group(53, 1, 1), 1, "logout tombstones the slot and keeps its group");
+        assert_eq!(missions.player_count(53, 1, 0), 1);
+    }
+
+    #[test]
+    fn mission_add_same_player_twice_keeps_two_records_and_del_drops_the_newest() {
+        let Some((messages, mut missions)) = mgr_slots(
+            "AddMSPlayer(1, 2, 1) AddMSPlayer(1, 2, 2)\n\
+             Msg2Player(walk(0)..' g1='..GetMSPlayerCount(1, 1)..' g2='..GetMSPlayerCount(1, 2))\n\
+             DelMSPlayer(1, 2, 0) Msg2Player(walk(0))\n\
+             AddMSPlayer(1, 2, 3) AddMSPlayer(1, 1, 1)",
+            "mgr2-dup",
+        ) else {
+            return;
+        };
+        assert_eq!(messages, vec!["2:2/2 1:2/1 #2 g1=1 g2=1", "1:2/1 #1"]);
+        assert_eq!(missions.player_count(53, 1, 0), 3);
+        assert_eq!(missions.recipients(53, 1), vec![2, 1], "messages go once to each live player");
+        missions.release_player("B");
+        assert_eq!(missions.player_count(53, 1, 0), 1, "logout drops every record of the player");
+        assert_eq!(missions.recipients(53, 1), vec![1]);
     }
 
     #[test]
@@ -5090,11 +5234,12 @@ mod tests {
         assert!(out.dialog.is_some(), "SJ_JoinJ runs to its closing Talk");
         assert_eq!(out.mission_messages.len(), 1);
         assert!(out.mission_messages[0].2.contains("Beta"), "{:?}", out.mission_messages);
-        assert_eq!(list(&mut missions, &mut a), "1/1 2/2 #2");
+        assert_eq!(list(&mut missions, &mut a), "2/2 1/1 #2");
 
-        mgr_run(&root, &tables, &mut missions, &mut a, script, "joinS", None);
         mgr_run(&root, &tables, &mut missions, &mut a, script, "addOffline", None);
-        assert_eq!(list(&mut missions, &mut a), "1/1 2/2 #2", "no duplicate, no offline index");
+        assert_eq!(list(&mut missions, &mut a), "2/2 1/1 #2", "no offline index");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "joinS", None);
+        assert_eq!(list(&mut missions, &mut a), "1/1 2/2 1/1 #3", "joining again adds a second record");
         mgr_run(&root, &tables, &mut missions, &mut a, script, "addNoMission", None);
         assert!(!missions.contains_mission(53, 7), "AddMSPlayer does not create a mission");
 
@@ -5108,7 +5253,9 @@ mod tests {
 
         a.world = 53;
         mgr_run(&root, &tables, &mut missions, &mut a, script, "delB", None);
-        assert_eq!(list(&mut missions, &mut a), "1/1 #1");
+        assert_eq!(list(&mut missions, &mut a), "1/1 1/1 #2");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "removeSelf", None);
+        assert_eq!(list(&mut missions, &mut a), "1/1 #1", "one call drops one record");
         mgr_run(&root, &tables, &mut missions, &mut a, script, "removeSelf", None);
         assert_eq!(list(&mut missions, &mut a), "#0");
 

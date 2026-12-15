@@ -2600,3 +2600,38 @@ Tổng 9 chiêu trong khoảng, không chiêu nào đã có từ nhập môn, c�
 ### Gate / phạm vi
 
 `cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 196, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.
+
+## M-mgr2 — ngữ nghĩa duyệt và ô dữ liệu player trong mission
+
+### Mô hình
+
+- `Mission.players` là mảng slot: `data_index = vị trí + 1`, bắt đầu từ 1, không tái dùng trong cùng một mission instance. `DelMSPlayer`, logout và đổi nhân vật chỉ đặt `alive = false` (tombstone), `group` giữ nguyên. `CloseMission` xoá cả instance; mission tạo lại đánh số từ 1.
+- `GetNextPlayer(mission, prev, group)`: `prev = 0` bắt đầu từ slot sống mới nhất; `prev` sống đi tiếp về slot sống cũ hơn (lọc `group` nếu khác 0); `prev` là tombstone hoặc chưa từng tồn tại trả `(0, 0)`. Giá trị kết thúc vẫn là `(0, 0)` như header kiểm (`if (idx == 0) then break`).
+- `AddMSPlayer` luôn cấp slot mới. `DelMSPlayer` xoá một bản, là bản sống mới nhất của index. Logout xoá mọi bản sống của index trong mọi mission.
+
+### Bốn điểm lệch đã đóng
+
+Căn cứ trong `original-jxonline-minhphung/shared/`:
+
+| Điểm verifier M-mgr | C++ gốc | Test |
+|---|---|---|
+| (a) Thứ tự duyệt | `Engine/Src/KLinkArray.cpp:55-58` chèn node mới ngay sau đầu; `Core/Src/KMission.h:342` `AddPlayer` chèn qua `m_UseIdx.Insert`; `KMission.h:193-217` `GetNextPlayer` đi theo `GetNext` | `mission_players_are_walked_from_the_newest_slot_to_the_oldest`, `mission_player_added_while_iterating_is_not_visited_by_the_running_loop` |
+| (b) Xoá phần tử đang duyệt | `Engine/Src/KLinkArray.cpp:39` `Remove` đặt `nNext = 0`, nên `GetNext(idx)` ở `KMission.h:198` trả 0 | `mission_del_of_the_player_just_returned_stops_get_next_player`, `mission_player_removal_of_the_current_player_ends_the_iteration` |
+| (c) `GetMSIdxGroup` ô đã xoá | `Core/Src/KMission.h:386-391` đọc `m_Data[idx]`, không kiểm ô còn dùng | `mission_idx_group_reads_the_old_group_of_a_deleted_slot` |
+| (d) `AddMSPlayer` trùng | `Core/Src/KMission.h:320-346` lấy ô qua `FindFree`, không tìm trùng; `KMission.h:231-247` đếm theo bản ghi; `KMission.h:348-355` + `KMission.h:44-57` `RemovePlayer` xoá bản đầu tiên tìm thấy trong danh sách đang dùng (bản mới nhất) | `mission_add_same_player_twice_keeps_two_records_and_del_drops_the_newest` |
+
+### Kỳ vọng test cũ đã đổi
+
+- `mission_player_removal_keeps_data_indexes_stable_while_iterating` đổi tên thành `mission_player_removal_of_the_current_player_ends_the_iteration`; `123#0` → `3#2`: duyệt từ C, xoá C thì vòng dừng, A và B còn lại. Vì (a) và (b).
+- `mission_timers_next_player_close_and_game_over_are_isolated`: `prev=0` `1:101` → `2:202`; `prev=1` `2:202` → `0:0`; `prev=2` `0:0` → `1:101`. Vì (a).
+- `listen::tests::mission_players_added_over_protocol_resolve_by_player_index_and_leave_on_logout`: `MgrA/1 MgrB/2` → `MgrB/2 MgrA/1` và ba `next_player` tương ứng. Vì (a). Thêm khẳng định slot của B sau logout là tombstone còn group 2.
+- `real_songjin_header_loads_and_drives_add_del_ms_player_and_game_over`: `1/1 2/2` → `2/2 1/1` vì (a); `SJ_JoinS` lần hai từ “no duplicate” `#2` → `1/1 2/2 1/1 #3` vì (d); sau đó cần hai lần `RemoveMSPlayer` mới hết A.
+- Không đổi kỳ vọng nào khác.
+
+### Còn lại
+
+- Chưa đóng, giữ nguyên như đã khai ở M-mgr: `DelMSPlayer` không gọi `OnLeave`; `CloseMission` không chạy `EndMission` → `StopMission`; `GameOver` theo từng người chơi (camp, hồi sinh, warp vẫn rơi vào caller).
+- `Msg2MSAll` gửi một lần cho mỗi player còn sống; gốc (`KMission.h:169-184`) gửi theo bản ghi nên player có hai bản nhận hai lần. Giữ một lần theo yêu cầu lát này.
+- Gốc trả ô đã xoá về free list và cấp lại (`KLinkArrayTemplate.h:57`), nên ô cũ có thể bị player sau ghi đè; Rust không tái dùng slot. Hệ quả: tombstone tích luỹ tới khi mission bị đóng, và không có trần `MAX_PLAYER` cho số bản ghi.
+
+Commit local-only, chưa push.

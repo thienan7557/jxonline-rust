@@ -6943,12 +6943,12 @@ end\n",
 
         let out = command("talk 9401", &mut a, &world);
         assert!(out.ends_with("ok talk\n"), "{out}");
-        assert!(out.contains("msg MgrA/1 MgrB/2 #2\n"), "{out}");
+        assert!(out.contains("msg MgrB/2 MgrA/1 #2\n"), "{out}");
         {
             let missions = world.missions.lock().expect("missions");
-            assert_eq!(missions.next_player(53, 1, 0, 0), (1, 2));
-            assert_eq!(missions.next_player(53, 1, 1, 0), (2, 1));
-            assert_eq!(missions.next_player(53, 1, 2, 0), (0, 0));
+            assert_eq!(missions.next_player(53, 1, 0, 0), (2, 1));
+            assert_eq!(missions.next_player(53, 1, 2, 0), (1, 2));
+            assert_eq!(missions.next_player(53, 1, 1, 0), (0, 0));
         }
         assert_eq!(with_role(&world, "gb", |r| r.stats.logout_rv), 1, "SetLogoutRV landed on B");
         assert_eq!(with_role(&world, "ga", |r| r.stats.logout_rv), 0, "SetLogoutRV did not hit A");
@@ -6966,6 +6966,8 @@ end\n",
         assert_eq!(index_of("gb"), None);
         assert_eq!(world.missions.lock().expect("missions").player_count(53, 1, 0), 1);
         assert_eq!(world.missions.lock().expect("missions").next_player(53, 1, 0, 0), (1, 2));
+        assert_eq!(world.missions.lock().expect("missions").next_player(53, 1, 2, 0), (0, 0));
+        assert_eq!(world.missions.lock().expect("missions").player_group(53, 1, 2), 2);
 
         let _d = enter_role(&world, "gd", "MgrD");
         assert_eq!(index_of("gd"), Some(1), "the freed slot is reused first");
