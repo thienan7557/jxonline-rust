@@ -138,7 +138,7 @@
 
 ### Ngữ nghĩa đã chốt
 
-- `stats.rev_pos = (rev_world, rev_index)` (`player.rs`; lưu/đọc qua cột `rev_world`/`rev_index` ở `store.rs` và `listen.rs`; mặc định `(53, 0)`). Script đặt bằng `SetRevPos(world, idx)` (`lua_vm.rs` `cb_set_rev_pos`), ví dụ `SetRevPos(25,15)` ở `巴陵县_唐门弟子对话.lua`.
+- `stats.rev_pos = (rev_world, rev_index)` (`player.rs`; lưu/đọc qua cột `rev_world`/`rev_index` ở `store.rs` và `listen.rs`; mặc định `(53, 0)`). Script đặt bằng `SetRevPos(world, idx)` (`lua_vm.rs` `cb_set_rev_pos`), ví dụ `SetRevPos(25,15)` ở `巴陵县_唐门弟子对话.lua`, hoặc `SetRevPos(idx)` một tham số = world hiện tại + `idx` (sửa ở M-obj3-fix, xem cuối file).
 - `rev_index` là khóa trong `\settings\RevivePos.ini`, mục `[rev_world]`: dòng `idx=x,y` (đơn vị tọa độ scene, cùng hệ với `role.x/y` và `loaded_worlds`); dòng `region=a,b` chỉ là khoảng chỉ số, bỏ qua. Nguồn đối chiếu: bản gốc `KSubWorldSet::GetRevivalPosFromId` (`original-jxonline-minhphung/shared/Core/Src/KSubWorldSet.cpp`) tra đúng `[world]` + khóa `idx`. Ví dụ: `(25,15)` → (128896,165856), `(25,16)` → (132800,163200), `(53,19)` → (52032,101696); mặc định `(53,0)` không có trong ini nên không phải điểm hồi sinh thật.
 - Không cần thêm cột schema: tọa độ suy từ `RevivePos.ini` (nạp trong `build_npcs`, `combat.rs::parse_revive_points`/`register_revive_points`), không bịa tọa độ.
 
@@ -157,7 +157,7 @@
 
 ### Giới hạn còn lại
 
-- `SetRevPos(idx)` một đối số (các script rương/储物箱 như `襄阳-储物箱1.lua`: `SetRevPos(29)`): bản gốc coi là world hiện tại + `idx`; `cb_set_rev_pos` hiện lưu `(idx, 0)` nên lúc chết sẽ không tra được và rơi về fallback. Sửa `cb_set_rev_pos` thuộc `lua_vm.rs` (ngoài phạm vi lát này, đang có thay đổi song song) — việc riêng.
+- `SetRevPos(idx)` một đối số (các script rương/储物箱 như `襄阳-储物箱1.lua`: `SetRevPos(29)`): bản gốc coi là world hiện tại + `idx`. Đã sửa ở M-obj3-fix: `cb_set_rev_pos` lưu `(world hiện tại, idx)`, nên lúc chết tra được điểm trong `RevivePos.ini` thay vì rơi về fallback (xem mục M-obj3-fix cuối file).
 - `rev_pos` chỉ dùng cho nhánh quái giết người; chưa có luồng chết do PK/bẫy/sự kiện khác, chưa có `SetTempRevPos`/`SetLogoutRV`.
 - Đoạn trên M2.2 nói “chưa có luồng chết/hồi sinh dùng `rev_pos`” là đúng trước lát này; từ M3.1 chết do quái sẽ dùng `rev_pos`.
 - Các trường lưu vẫn chỉ gồm `rev_world`/`rev_index`; điểm hồi sinh luôn là điểm cố định trong ini, không lưu tọa độ tự do.
@@ -2051,7 +2051,7 @@ Tự đếm lại khớp số M-obj2: **280** instance Box/Prop (Box 128, Prop 1
 
 - Nhóm `trap` có 3 script distinct (2 portal `洞庭湖底…` + `井底迷宫to武当派.lua`) nhưng trước lát đã có đủ trong repo, không nằm trong tập thiếu. Nhóm `missions/citywar_global` chỉ có `citybulletin.lua` (7 instance Box ở world 1/11/37).
 - Tổng file port: **80** = 79 script obj + 1 file Include phụ `data/server/script/Global/TimerHead.lua`. Không có script nào phải bỏ dở; **0** script obj còn thiếu sau lát. File Lua repo tăng 877 → **957** (kiểm `find data/server/script -name '*.lua' | wc -l` = 957; `git ls-files` sau khi add = 957).
-- Không đụng `Region_S`/`ObjData.txt`/settings, không nạp map mới, không sửa code engine (chỉ thêm test vào `bins/gameserver/src/lua_vm.rs` và `bins/gameserver/src/listen.rs`).
+- Không đụng `Region_S`/`ObjData.txt`/settings, không nạp map mới, không sửa code engine (lát M-obj3; riêng `cb_set_rev_pos` được sửa ở M-obj3-fix, chỉ thêm test vào `bins/gameserver/src/lua_vm.rs` và `bins/gameserver/src/listen.rs`).
 
 ### 2. Cách port và giải mã (80 file UTF-8 + BOM, giữ CRLF, không có LF trần)
 
@@ -2069,7 +2069,7 @@ Nguồn chỉ đọc `server clone/server1/script/<cùng đường dẫn tương
 - **`date("%Y%m%d")` — adapt 1 file** (`成都府-告示牌1.lua`): runtime Lua 5.4 không có global `date` kiểu Lua 5.0; đổi sang `os.date("%Y%m%d")` (cùng ngữ nghĩa chuỗi ngày giờ local).
 - **City-war API — adapt 1 file** (`missions/citywar_global/citybulletin.lua`): engine chưa có `GetCityArea`/`GetCitySummary`/`NW_GetSealInfo`/`GetCityOwner`/`OpenCityManageUI`. Trong `main` đổi dòng đầu thành `if GetCityArea then nCityID = GetCityArea() else nCityID = 0 end;` để vào nhánh `else` có sẵn của script (`Say("Khu vực không có quản lý. ", 0)`); giữ nguyên các hàm `SayCityStatus`/`ManageCity` (không được gọi khi `nCityID=0`). Chức năng quản lý thành chiến chưa hoạt động, chỉ đảm bảo bấm obj không `fail lua`.
 - **Tên phái** — adapt 16 file: server1 dùng tên pinyin (`shaolin`, `tianren`, `tangmen`, `emei`, `cuiyan`, `wudu`, `kunlun`, `gaibang`) trong `GetFaction() == "..."`; repo lưu tên Hán trong `门派设定.ini` và NPC/script hiện hành. Đổi thành `少林派/天忍教/唐门/峨嵋派/翠烟门/五毒教/昆仑派/丐帮` tương ứng để nhánh `SetRevPos` sau `OpenBox` chạy đúng, khớp `BALING_FACTION_CASES`.
-- **`SetRevPos(<idx>)` 1 tham số — adapt 31 file** (các script `储物箱`): đổi thành `SetRevPos(<world>, <idx>)` với world lấy từ instance thật của script đó trong `Region_S` (ví dụ 汴京 37/23, 成都 11/5, 唐门 25/15, 凤翔…). Lý do: C++ gốc `LuaSetPlayerRevivalPos` (`ScriptFuns.cpp:2120-2150`) hiểu 1 tham số là `(subworld=-1, revid=idx)` (world hiện tại), còn `cb_set_rev_pos` repo hiện đọc arg1 là world, arg2 là idx ⇒ `SetRevPos(23)` sẽ ghi `(23,0)`. **Lỗi engine thật đã gặp, có bằng chứng, không sửa engine theo ràng buộc lát này**; chỉ dữ liệu port mới truyền đủ world để không làm hỏng `rev_pos`. Các script `储物箱` cũ đã có trong repo vẫn dùng 1 tham số (ngoài phạm vi M-obj3, cần lát engine riêng nếu muốn đúng toàn bộ).
+- **`SetRevPos(<idx>)` 1 tham số — adapt 31 file** (các script `储物箱`): đổi thành `SetRevPos(<world>, <idx>)` với world lấy từ instance thật của script đó trong `Region_S` (ví dụ 汴京 37/23, 成都 11/5, 唐门 25/15, 凤翔…). Lý do: C++ gốc `LuaSetPlayerRevivalPos` (`ScriptFuns.cpp:2120-2151`) hiểu 1 tham số là `(subworld=-1, revid=idx)` (world hiện tại), còn `cb_set_rev_pos` repo lúc M-obj3 đọc arg1 là world, arg2 là idx ⇒ `SetRevPos(23)` sẽ ghi `(23,0)`. Lỗi engine thật đã gặp ở M-obj3 nên chỉ dữ liệu port mới truyền đủ world để không làm hỏng `rev_pos`. Từ M-obj3-fix, `cb_set_rev_pos` đã được sửa gốc để hiểu dạng 1 tham số (world hiện tại + idx); 31 script đã thích ứng dạng 2 tham số vẫn đúng và các script `储物箱` cũ gọi 1 tham số giờ cũng đúng.
 - `SetPropState()` không tham số (2 file `emobj01.lua`, `捡拾_cyl20_大曼陀罗花.lua`) giữ nguyên nghĩa ẩn Prop sau khi nhặt (đã có M-obj2).
 
 ### 4. Test chứng minh
@@ -2085,6 +2085,26 @@ Nguồn chỉ đọc `server clone/server1/script/<cùng đường dẫn tương
 
 - **0 script Box/Prop có instance thật còn thiếu trong repo.** Còn 1 instance Prop template 283 `亮银矿` world 78 không có script path trong `Region_S` (không phải script thiếu trong repo; vẫn `fail not_interactive` như M-obj2).
 - Chức năng chưa đầy đủ do API engine chưa có (không sửa engine): bảng xếp hạng `ShowLadder` (10 sign, chỉ `ok obj`), ghi chú `AddNote` (3 file), quản lý thành chiến `citybulletin` (chỉ nhánh không có quản lý), `GetTimerId` xấp xỉ bằng timer hiện có.
-- Lỗi engine `cb_set_rev_pos` 1 tham số: đã ghi bằng chứng trên; các script port mới đã truyền `(world, idx)`, các script `储物箱` cũ trong repo vẫn còn gọi 1 tham số.
+- Lỗi engine `cb_set_rev_pos` 1 tham số đã được sửa ở M-obj3-fix; các script port mới truyền `(world, idx)`, các script `储物箱` cũ gọi 1 tham số giờ cũng đúng.
 - Không sửa `HANDOFF.md`: đọc toàn bộ không có câu nào nói “script obj còn thiếu” (chỉ có mô tả portal obj đã kích hoạt); theo yêu cầu chỉ sửa câu như vậy nếu có. Số script Lua hiện tại 957 ghi ở đây và ở trên.
+- Commit local-only, chưa push.
+
+## M-obj3-fix — sửa `cb_set_rev_pos` để `SetRevPos(idx)` dùng world hiện tại
+
+### Căn cứ C++
+
+- Đăng ký Lua: `SetRevPos` → `LuaSetPlayerRevivalPos` tại `original-jxonline-minhphung/shared/Core/Src/ScriptFuns.cpp:5040`.
+- `LuaSetPlayerRevivalPos` (`ScriptFuns.cpp:2120-2151`) đọc `nParamCount = Lua_GetTopIndex(L)`: `>= 2` lấy `arg1 = subworld`, `arg2 = revid`; `== 1` đặt `nSubWorldId = -1`, `nRevId = arg1`; `== 0` `return 0` không đổi. Không còn điều kiện biên nào khác.
+- `KPlayer::SetRevivalPos` (`original-jxonline-minhphung/shared/Core/Src/KPlayer.cpp:982-1001`): nếu `nSubWorld >= 0` dùng đúng `nSubWorld`; nếu `< 0` (dòng 984-990) dùng `SubWorld[Npc[m_nIndex].m_SubWorldIndex].m_SubWorldID` = world hiện tại của nhân vật; sau đó `GetRevivalPosFromId(world, nReviveId)` tra tọa độ (dòng 995). Khai báo: `KPlayer.h:349`.
+
+### Sửa engine
+
+- `bins/gameserver/src/lua_vm.rs:1116` `cb_set_rev_pos`: dùng `(lib.gettop)(l)`; `0` đối số trả 0 không đổi `rev_pos`; `1` đối số phải là number chuyển được sang integer (`lua_type == LUA_TNUMBER`, `tointegerx` ok) ⇒ `rev_pos = (ctx.player.world, idx)`; non-number ⇒ trả 0 không đổi; `>= 2` đối số giữ cách cũ `(arg1, arg2)` (C++ cũng chỉ đọc 2 đối số đầu). Mutation vẫn nằm trong `ScriptPlayerView.stats`; `listen.rs::state_sig` có `rev_world`/`rev_index` nên `commit_change` ghi DB như các mutation stats khác.
+- 31 script đã thích ứng `SetRevPos(world, idx)` ở M-obj3 giữ nguyên, vẫn đúng khi `top >= 2`.
+
+### Test chứng minh
+
+- `lua_vm::tests::set_rev_pos_one_arg_uses_current_world_and_two_args_keep_world_idx`: script thật `襄阳-储物箱1.lua` (`SetRevPos(29)`) ở world 53 ⇒ `(53,29)`; script inline world 53 ⇒ `(53,29)`, world 25 ⇒ `(25,29)`; `SetRevPos(25,15)` ⇒ `(25,15)`; `SetRevPos()`, `SetRevPos('29')`, `SetRevPos(nil)`, `SetRevPos({})` không đổi `rev_pos`; 3 đối số lấy 2 đầu như C++.
+- `lua_vm::tests::one_arg_set_rev_pos_respawns_at_real_revive_point_after_death`: script thật `巴陵县-储物箱1.lua` (`SetRevPos(19)`) ở world 53 ⇒ `rev_pos=(53,19)`; nhân vật vào map luyện tổng hợp 9001, bị NPC giết qua `combat::tick_npcs` với `RevivePos.ini` thật ⇒ `pending_warp == Some((53, 52032, 101696))`, về world 53 `(52032,101696)` (đúng `[53] 19=52032,101696`), `fight_state=0`, đầy sinh lực, `save_pending=true`.
+- Hồi quy chạy riêng: `cargo test -q --bin gameserver revive` (9 test: 2 test mới + M3.1 `death_warps_*`/`death_falls_back_*`/`parse_revive_points_*`/`real_revive_pos_ini_matches_known_points`/`real_revive_points_of_loaded_worlds_are_walkable`), `obj3` (4 test), `task_47` (1 test) đều PASS. Gate `~/harness/gates/verify.sh .` PASS (`[gate] cargo PASS`).
 - Commit local-only, chưa push.

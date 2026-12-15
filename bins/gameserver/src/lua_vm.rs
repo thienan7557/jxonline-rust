@@ -1114,6 +1114,22 @@ lua_cb!(cb_set_pos, |ctx, lib, l| {
 });
 
 lua_cb!(cb_set_rev_pos, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
+    if top == 0 {
+        return 0;
+    }
+    if top == 1 {
+        if (lib.lua_type)(l, 1) != LUA_TNUMBER {
+            return 0;
+        }
+        let mut ok: c_int = 0;
+        let idx = (lib.tointegerx)(l, 1, &mut ok);
+        if ok == 0 {
+            return 0;
+        }
+        ctx.player.stats.rev_pos = (ctx.player.world, idx as i32);
+        return 0;
+    }
     let wid = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     let idx = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
     ctx.player.stats.rev_pos = (wid, idx);
@@ -4334,6 +4350,188 @@ mod tests {
         let bytes = root.read(timer_head).expect("TimerHead.lua included by the flower obj");
         assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "{timer_head}: UTF-8 BOM expected");
         assert!(std::str::from_utf8(&bytes[3..]).is_ok(), "{timer_head}: UTF-8 body expected");
+    }
+
+    #[test]
+    fn set_rev_pos_one_arg_uses_current_world_and_two_args_keep_world_idx() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let worlds = HashMap::new();
+        let mut legacy = ScriptPlayerView {
+            name: String::new(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 0,
+        };
+        run_script(
+            &real,
+            &tables,
+            &worlds,
+            r"\script\中原南区\襄阳\襄阳\obj\襄阳-储物箱1.lua",
+            "main",
+            &mut legacy,
+        )
+        .unwrap();
+        assert_eq!(legacy.stats.rev_pos, (53, 29), "real one-arg script uses the current world");
+
+        let (dir, root) = temp_script_root(
+            "revpos",
+            &[(
+                "script/revpos.lua",
+                "function one() SetRevPos(29) end\n\
+                 function two() SetRevPos(25, 15) end\n\
+                 function none() SetRevPos() end\n\
+                 function text() SetRevPos('29') end\n\
+                 function nil_arg() SetRevPos(nil) end\n\
+                 function table_arg() SetRevPos({}) end\n\
+                 function extra() SetRevPos(25, 15, 99) end\n",
+            )],
+        );
+        let script = r"\script\revpos.lua";
+        let mut pv = ScriptPlayerView {
+            name: String::new(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 0,
+        };
+        pv.stats.rev_pos = (7, 8);
+        run_script(&root, &tables, &worlds, script, "one", &mut pv).unwrap();
+        assert_eq!(pv.stats.rev_pos, (53, 29));
+        pv.world = 25;
+        run_script(&root, &tables, &worlds, script, "one", &mut pv).unwrap();
+        assert_eq!(pv.stats.rev_pos, (25, 29), "one arg uses the current world");
+        pv.world = 53;
+        pv.stats.rev_pos = (7, 8);
+        run_script(&root, &tables, &worlds, script, "two", &mut pv).unwrap();
+        assert_eq!(pv.stats.rev_pos, (25, 15));
+        for func in ["none", "text", "nil_arg", "table_arg"] {
+            pv.stats.rev_pos = (7, 8);
+            run_script(&root, &tables, &worlds, script, func, &mut pv).unwrap();
+            assert_eq!(pv.stats.rev_pos, (7, 8), "{func} must leave rev_pos unchanged");
+        }
+        pv.stats.rev_pos = (7, 8);
+        run_script(&root, &tables, &worlds, script, "extra", &mut pv).unwrap();
+        assert_eq!(pv.stats.rev_pos, (25, 15), ">=2 args uses the first two args like C++");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn one_arg_set_rev_pos_respawns_at_real_revive_point_after_death() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let revive_txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+        crate::combat::register_revive_points(crate::combat::parse_revive_points(&revive_txt));
+
+        let loaded = HashMap::from([(9001, (2000, 2000)), (53, (50432, 100864))]);
+        let mut pv = ScriptPlayerView {
+            name: "R".into(),
+            world: 53,
+            x: 50432,
+            y: 100864,
+            stats: CharacterStats::new_wood(&tables),
+            now: 0,
+        };
+        run_script(
+            &root,
+            &tables,
+            &loaded,
+            r"\script\两湖区\巴陵县\Obj\巴陵县-储物箱1.lua",
+            "main",
+            &mut pv,
+        )
+        .unwrap();
+        assert_eq!(pv.stats.rev_pos, (53, 19));
+
+        let mut stats = pv.stats;
+        stats.fight_state = 1;
+        stats.life = 1;
+        let role = crate::listen::Role {
+            name: "R".into(),
+            world: 9001,
+            x: 2000,
+            y: 2000,
+            stats,
+            stat_dirty: false,
+            last_combat_tick: 0,
+            last_trap_id: 0,
+            dialog: None,
+            active_sale: None,
+            pending_events: Vec::new(),
+            pending_msgs: Vec::new(),
+            pending_warp: None,
+            character_id: 1,
+            account_id: 1,
+            save_pending: false,
+        };
+        let mut accounts = HashMap::new();
+        accounts.insert(
+            "acct".to_string(),
+            crate::listen::Account {
+                account_id: 1,
+                role: Some(role),
+                pending_close: None,
+            },
+        );
+        let mut npcs = vec![crate::combat::NpcInstance {
+            id: 1,
+            world: 9001,
+            template: 0,
+            name: "wolf".into(),
+            script: String::new(),
+            kind: 0,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 2000,
+            spawn_y: 2000,
+            x: 2000,
+            y: 2040,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 4,
+            revive_ticks: 360,
+            has_drops: false,
+            state: crate::combat::NpcState::Stand,
+            aggro: Some("acct".into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+        }];
+        let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
+        for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (53, 52032, 101696)] {
+            let ((rx, ry), _) = jx_data::locate(x, y);
+            obstacles
+                .entry((world, rx, ry))
+                .or_insert_with(|| Box::new([0u8; 16 * 32]));
+        }
+        let safe: HashMap<i32, HashSet<(i32, i32)>> = HashMap::new();
+        let mut fallen = None;
+        for now in 1..=400u64 {
+            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+            let died = accounts
+                .get("acct")
+                .and_then(|a| a.role.as_ref())
+                .is_some_and(|r| r.pending_warp.is_some());
+            if died {
+                fallen = accounts.remove("acct").and_then(|a| a.role);
+                break;
+            }
+        }
+        let role = fallen.expect("npc never killed the role");
+        assert_eq!(role.stats.rev_pos, (53, 19));
+        assert_eq!(role.pending_warp, Some((53, 52032, 101696)));
+        assert_eq!((role.world, role.x, role.y), (53, 52032, 101696));
+        assert_eq!(role.stats.fight_state, 0);
+        assert_eq!(role.stats.life, role.stats.life_max);
+        assert!(role.save_pending);
     }
 
 }
