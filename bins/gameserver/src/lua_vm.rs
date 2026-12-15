@@ -532,11 +532,25 @@ fn translate_option(vi: &ViOverlay, raw: &str) -> (String, String) {
     (translated, callback)
 }
 
+unsafe fn say_id_text(tables: &PlayerTables, lib: &LuaLib, l: *mut c_void) -> Option<String> {
+    if (lib.lua_type)(l, 1) != LUA_TNUMBER {
+        return None;
+    }
+    let mut ok: c_int = 0;
+    let value = (lib.tonumberx)(l, 1, &mut ok);
+    if ok == 0 || !value.is_finite() || value.fract() != 0.0 || value.abs() > 9.0e15 {
+        return None;
+    }
+    tables.string_ids.get(value as i64).map(str::to_string)
+}
+
 lua_cb!(cb_say, |ctx, lib, l| {
     let top = (lib.gettop)(l);
+    let id_text = say_id_text(ctx.tables, lib, l);
     let Some(text) = read_str(lib, l, 1) else {
         return 0;
     };
+    let text = id_text.unwrap_or(text);
     let text = ctx.tables.vi.translate(&text);
     let mut count: i64 = 0;
     if top >= 2 {
@@ -1811,6 +1825,49 @@ mod tests {
     }
 
     #[test]
+    fn say_numeric_id_uses_string_ids_else_keeps_raw_number() {
+        let Some(real) = server_data() else { return };
+        let mut tables = PlayerTables::load(&real);
+        tables.vi = Arc::new(ViOverlay::default());
+        tables.string_ids = Arc::new(crate::vi_overlay::StringIds::parse("7\tMuoi bay\n8\tTam xe\n"));
+        let code = "function known()\n Say(7, 0)\nend\n\
+            function unknown()\n Say(99, 0)\nend\n\
+            function asfloat()\n Say(8.0, 1, \"Ok/cb\")\nend\n\
+            function frac()\n Say(7.5, 0)\nend\n\
+            function str()\n Say(\"7\", 0)\nend\n\
+            function opts()\n Say(7, 2, \"A/x\", \"B/y\")\nend\n";
+        let (troot, dir) = inline_root("sayid", code);
+        let text_of = |tables: &PlayerTables, func: &str| {
+            let mut pv = travel_view(tables, 0);
+            let out = call(&troot, tables, &travel_worlds(&[53]), r"\script\t.lua", func, None, &mut pv);
+            match out.dialog {
+                Some(LuaDialog::Select { text, options }) => (text, options),
+                other => panic!("expected select, got {other:?}"),
+            }
+        };
+        assert_eq!(text_of(&tables, "known").0, "Muoi bay");
+        assert_eq!(text_of(&tables, "unknown").0, "99");
+        let (t, o) = text_of(&tables, "asfloat");
+        assert_eq!(t, "Tam xe");
+        assert_eq!(o, vec![("Ok".to_string(), "cb".to_string())]);
+        assert_eq!(text_of(&tables, "frac").0, "7.5");
+        assert_eq!(text_of(&tables, "str").0, "7");
+        let (t, o) = text_of(&tables, "opts");
+        assert_eq!(t, "Muoi bay");
+        assert_eq!(
+            o,
+            vec![("A".to_string(), "x".to_string()), ("B".to_string(), "y".to_string())]
+        );
+
+        tables.vi = Arc::new(ViOverlay::parse("Muoi\tMUOI\n"));
+        assert_eq!(text_of(&tables, "known").0, "MUOI bay");
+
+        tables.string_ids = Arc::new(crate::vi_overlay::StringIds::default());
+        assert_eq!(text_of(&tables, "known").0, "7");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn overlay_translates_say_text_options_talk_pages_and_messages() {
         let Some(real) = server_data() else { return };
         let mut tables = PlayerTables::load(&real);
@@ -2007,7 +2064,9 @@ mod tests {
         let no = call(&root, &tables, &worlds, BALING_DRIVER, "SelStation", Some(0), &mut poor);
         assert!(no.warped.is_none());
         assert_eq!((poor.world, poor.stats.cash), (53, 99));
-        assert!(matches!(no.dialog, Some(LuaDialog::Select { ref text, .. }) if text == "13969"));
+        let expected = tables.string_ids.get(13969).expect("13969 in string_ids.tsv");
+        assert_eq!(expected, "Không tiền không thể ngồi xe! ");
+        assert!(matches!(no.dialog, Some(LuaDialog::Select { ref text, .. }) if text == expected));
 
         let mut nowhere = travel_view(&tables, 500);
         let none = call(&root, &tables, &worlds, BALING_DRIVER, "SelStation", Some(1), &mut nowhere);
@@ -2070,7 +2129,9 @@ mod tests {
         let worlds = travel_worlds(&[53, 90]);
         let mut pv = travel_view(&tables, 0);
         let empty = call(&root, &tables, &worlds, BALING_DRIVER, "WayPointFun", None, &mut pv);
-        assert!(matches!(empty.dialog, Some(LuaDialog::Select { ref text, .. }) if text == "13962"));
+        let expected = tables.string_ids.get(13962).expect("13962 in string_ids.tsv");
+        assert!(expected.starts_with("Xin lỗi!"));
+        assert!(matches!(empty.dialog, Some(LuaDialog::Select { ref text, .. }) if text == expected));
 
         assert!(crate::travel_tables::record_waypoint(&mut pv.stats.tasks, &tables.travel, 125));
         let list = call(&root, &tables, &worlds, BALING_DRIVER, "WayPointFun", None, &mut pv);

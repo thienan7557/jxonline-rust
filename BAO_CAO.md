@@ -343,6 +343,27 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - **Test**: mới `lua_vm::tests::overlay_translates_say_text_options_talk_pages_and_messages` (a: văn bản chính, b: option chỉ-nhãn, c: option khóa-toàn-cụm `Go/yes`, d: Msg2Player, thêm Talk pages, overlay rỗng nguyên văn, callback giữ nguyên) và `listen::tests::tangmen_guard_dialog_is_vietnamese_over_protocol_and_keeps_callbacks` (giao thức thật: `talk` NPC Đường Môn Ba Lăng → `dlg_text Đường Môn thị vệ: Bản môn hùng cứ Tứ Xuyên…`, `choose` tới `dlg_opt 0 Gia nhập`/`dlg_opt 1 Không gia nhập` không lộ callback, chọn Gia nhập chạy đúng callback `yes` → `Căn cơ ngươi kém thế… <color=Red>Thập cấp<color>`, không còn chữ Hán `唐门侍卫`). Một khẳng định cũ sửa theo bản dịch seed có thật: `tangmen_script_blocks_under_lv10…` từ `contains("十级")` sang `contains("Thập cấp")` (khóa có trong overlay mặc định).
 - **Giới hạn còn lại**: dòng chưa seed vẫn chữ Hán; `Say(<số>)` vẫn số thô; tên NPC trong thông báo combat chưa dịch; overlay nạp theo cơ chế prefix-substring (khóa ngắn có thể xuất hiện trong câu khác — seed hiện toàn câu dài nên chưa gặp).
 
+## M2.5-saynum — `Say(<id số>)` của Station.lua ra chữ Việt thật
+
+- **Tập id**: grep lại `data/server/script` — chỉ `Global/Station.lua` có `Say(<số>)`, đúng 8 id 13962–13969 (dòng 30/32/56/58/84/113/115/135). Không id nào ngoài khoảng này.
+- **File bảng**: `data/vi/string_ids.tsv` (UTF-8, `id<TAB>text`, dòng `#` là chú thích, giữ nguyên khoảng trắng cuối câu đúng như server1). Đường dẫn: env `JX_VI_STRING_IDS` nếu đặt, ngược lại `<data_root>/../vi/string_ids.tsv` (cùng quy ước overlay). `data/vi/overlay.tsv` không đổi.
+- **Nguồn & bảng giải mã**: chuỗi TCVN3 trích inline từ `server clone/server1/script/global/station.lua` (chỉ đọc), giải bằng bảng `T3` của `scripts/parity/scan.py` (khớp 1-1 với `TCVN3_TABLE` trong `vi_overlay.rs`; byte lạ sẽ hiện `?`, không có byte nào lạ trong 8 câu). Đối chiếu theo hàm + nhánh rẽ, không theo thứ tự số:
+
+| id | Station.lua repo (hàm / nhánh) | station.lua server1 (dòng) | Câu tiếng Việt |
+|---|---|---|---|
+| 13962 | `WayPointFun`, `i == 1` (chưa có điểm dừng) | 107 | `Xin lỗi!  Ta chỉ có thể đưa ngươi đến những nơi đã đi qua nhưng ngươi chưa đi đâu cả! ` |
+| 13963 | `WayPointFun`, else (có danh sách) | 109 | `Xin lựa chọn: ` |
+| 13964 | `WharfFun`, `nValidCount == 1` | 132 | `Xin lỗi!  Ngươi chưa đi đâu cả! ` |
+| 13965 | `WharfFun`, else | 134 | `Khách quan muốn đi đâu?` |
+| 13966 | `SelWharf`, `PrePay` thất bại (thiếu tiền thuyền) | 162 | `Không tiền không thể ngồi thuyền` |
+| 13967 | `StationFun`, `nValidCount == 1` | 190 | `Xin lỗi!  Ta chỉ có thể đưa ngươi đến những nơi đã đi qua nhưng ngươi chưa đi đâu cả! ` |
+| 13968 | `StationFun`, else | 192 | `Xin lựa chọn: ` |
+| 13969 | `SelStation`, `PrePay` thất bại (thiếu tiền xe) | 219 | `Không tiền không thể ngồi xe! ` |
+
+- **Plumbing**: `StringIds` (`vi_overlay.rs`, HashMap id→text; parse bỏ comment/trống, id không phải số nguyên bị bỏ dòng, thiếu file → rỗng) nằm ở `PlayerTables.string_ids: Arc<StringIds>` cạnh `vi` (`player.rs`), `BootReport.string_ids` + log mới `vi string ids N entries` (log cũ giữ nguyên). `cb_say` (`lua_vm.rs`, hàm `say_id_text`) nhận đối số đầu kiểu số Lua (int hoặc float nguyên, `fract()==0`); tra bảng **trước** `read_str` vì `lua_tolstring` đổi số thành chuỗi tại chỗ. Có id → dùng text làm nội dung Say rồi vẫn qua `vi.translate` như văn bản thường; số không nguyên, id không có trong bảng, hoặc thiếu file → giữ số thô như cũ. Say chuỗi, số option và callback không đổi.
+- **Bảng StringResource của client không dùng**: `data/client/settings/StringResource.txt` lệch ngữ cảnh (13962 = "玩家：多谢神医指点！", 13966 = chủ tiệm tạp hoá, 13969 = xa phu ngoài thôn; chỉ 13968/13970 đúng), và `server1/settings/stringresource.txt` cũng lệch — nên lấy câu từ vị trí gọi trong station.lua server1.
+- **Test**: `lua_vm::tests::say_numeric_id_uses_string_ids_else_keeps_raw_number` (id có → chữ, id thiếu → `99`, float `8.0` → chữ + option giữ callback, `7.5` và chuỗi `"7"` giữ nguyên, qua overlay, bảng rỗng → số thô); `lua_vm::tests::baling_driver_station_menu_prices_and_pays_through_the_real_script` (13969 → `Không tiền không thể ngồi xe! `) và `…waypoint_menu_is_free…` (13962); `listen::tests::baling_driver_without_money_or_landing_neither_charges_nor_moves_over_protocol` (giao thức thật: không còn `dlg_text 13969`, `dlg_text` khớp dòng 13969 của `string_ids.tsv`); `vi_overlay::tests::string_ids_parse_*` và `real_string_ids_cover_station_say_ids` (8 mục, không còn chữ Hán, 13968==13963); `boots_the_gameserver_tree` kiểm `string_ids.len()==8`.
+
 ## M2.5-client — tên tiếng Việt cho bản đồ tier 1 trên minimap/title
 
 - **Nguyên nhân**: `display_map_name` (`bins/client/src/minimap.rs`) chỉ có danh sách viết cứng 8 tên Hán→Việt, nên các map tier 1 khác đều rơi về fallback nguyên chữ Hán từ tên thư mục (`唐门`, `武陵山`, `白水洞迷宫`, `伏流洞迷宫`).

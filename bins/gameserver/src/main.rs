@@ -118,5 +118,6 @@ mod tests {
         assert_eq!(report.travel.stats.total_errors(), 0);
         assert_eq!(report.travel.stations.len(), 15);
         assert!(report.vi_overlay.len() > 0);
+        assert_eq!(report.string_ids.len(), 8);
     }
 }

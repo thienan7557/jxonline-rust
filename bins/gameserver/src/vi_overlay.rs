@@ -4,6 +4,7 @@
 //! The overlay only carries visible text. Identifiers, script paths, map and
 //! sprite names, Lua functions and callbacks are never translated here.
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -193,12 +194,67 @@ impl ViOverlay {
 }
 
 fn overlay_path(root: &DataRoot, env_path: Option<&OsStr>) -> PathBuf {
+    sibling_path(root, env_path, "overlay.tsv")
+}
+
+fn sibling_path(root: &DataRoot, env_path: Option<&OsStr>, file: &str) -> PathBuf {
     if let Some(path) = env_path {
         if !path.is_empty() {
             return PathBuf::from(path);
         }
     }
-    root.root().join("..").join("vi").join("overlay.tsv")
+    root.root().join("..").join("vi").join(file)
+}
+
+/// Numeric `Say(<id>)` text table built from `id<TAB>text` lines. Missing
+/// file or unknown ids yield no entry so callers keep the raw number.
+#[derive(Debug, Clone, Default)]
+pub struct StringIds {
+    entries: HashMap<i64, String>,
+}
+
+impl StringIds {
+    pub fn load(root: &DataRoot) -> Self {
+        let env_path = env::var_os("JX_VI_STRING_IDS");
+        let path = sibling_path(root, env_path.as_deref(), "string_ids.tsv");
+        Self::load_from_path(&path)
+    }
+
+    pub fn load_from_path(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut entries = HashMap::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((id, text)) = line.split_once('\t') else {
+                continue;
+            };
+            let Ok(id) = id.trim().parse::<i64>() else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            entries.insert(id, text.to_string());
+        }
+        Self { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, id: i64) -> Option<&str> {
+        self.entries.get(&id).map(String::as_str)
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +345,35 @@ mod tests {
         assert_eq!(default, root.root().join("../vi/overlay.tsv"));
         let custom = overlay_path(&root, Some(OsStr::new("/tmp/custom-vi.tsv")));
         assert_eq!(custom, PathBuf::from("/tmp/custom-vi.tsv"));
+    }
+
+    #[test]
+    fn string_ids_parse_skips_comments_bad_ids_and_missing_file_is_empty() {
+        let ids = StringIds::parse("# c\n\n1\tuno\nabc\tx\n2.5\ty\n3\n4\t\n 5 \tcinco \n");
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids.get(1), Some("uno"));
+        assert_eq!(ids.get(5), Some("cinco "));
+        assert_eq!(ids.get(4), None);
+        let none = StringIds::load_from_path(Path::new("/nonexistent/string_ids.tsv"));
+        assert_eq!(none.len(), 0);
+        if let Some(root) = server_data() {
+            let default = sibling_path(&root, None, "string_ids.tsv");
+            assert!(default.ends_with("vi/string_ids.tsv"));
+            assert_eq!(StringIds::load_from_path(&default).len(), 8);
+        }
+    }
+
+    #[test]
+    fn real_string_ids_cover_station_say_ids() {
+        let ids = StringIds::load_from_path(&repo_root().join("data/vi/string_ids.tsv"));
+        assert_eq!(ids.len(), 8);
+        for id in 13962..=13969 {
+            let text = ids.get(id).unwrap_or_else(|| panic!("missing {id}"));
+            assert!(!text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{id}");
+        }
+        assert_eq!(ids.get(13969), Some("Không tiền không thể ngồi xe! "));
+        assert_eq!(ids.get(13966), Some("Không tiền không thể ngồi thuyền"));
+        assert_eq!(ids.get(13968), ids.get(13963));
     }
 
     #[test]

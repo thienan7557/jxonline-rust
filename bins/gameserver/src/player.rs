@@ -7,7 +7,7 @@ use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::item::{accrues, equip_slots_for_detail, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
 use crate::travel_tables::TravelTables;
-use crate::vi_overlay::ViOverlay;
+use crate::vi_overlay::{StringIds, ViOverlay};
 
 #[derive(Clone, Debug)]
 pub struct SeriesGrowth {
@@ -60,6 +60,7 @@ pub struct PlayerTables {
     pub skill_by_name: HashMap<String, u16>,
     pub travel: TravelTables,
     pub vi: Arc<ViOverlay>,
+    pub string_ids: Arc<StringIds>,
 }
 
 impl PlayerTables {
@@ -140,6 +141,7 @@ impl PlayerTables {
             skill_by_name,
             travel: TravelTables::load(root),
             vi: Arc::new(ViOverlay::load(root)),
+            string_ids: Arc::new(StringIds::load(root)),
         }
     }
 

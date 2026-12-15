@@ -1,0 +1,9 @@
+# Say(<id số>) trong Global/Station.lua: id<TAB>câu tiếng Việt. Trích từ server1 script/global/station.lua (TCVN3 giải bằng bảng T3 scripts/parity/scan.py); không dùng StringResource.txt của client vì lệch ngữ cảnh
+13962	Xin lỗi!  Ta chỉ có thể đưa ngươi đến những nơi đã đi qua nhưng ngươi chưa đi đâu cả! 
+13963	Xin lựa chọn: 
+13964	Xin lỗi!  Ngươi chưa đi đâu cả! 
+13965	Khách quan muốn đi đâu?
+13966	Không tiền không thể ngồi thuyền
+13967	Xin lỗi!  Ta chỉ có thể đưa ngươi đến những nơi đã đi qua nhưng ngươi chưa đi đâu cả! 
+13968	Xin lựa chọn: 
+13969	Không tiền không thể ngồi xe! 

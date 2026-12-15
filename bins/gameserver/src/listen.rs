@@ -3800,7 +3800,13 @@ mod tests {
         command("choose 1", &mut poor, &world);
         let out = command("choose 0", &mut poor, &world);
         assert!(!out.contains("warp "), "{out}");
-        assert!(out.contains("dlg_text 13969\n"), "numeric Say ids stay raw until a verified string table exists: {out}");
+        assert!(!out.contains("dlg_text 13969"), "{out}");
+        let ids = crate::vi_overlay::StringIds::load_from_path(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/vi/string_ids.tsv"),
+        );
+        let expected = ids.get(13969).expect("13969 in string_ids.tsv");
+        assert!(out.contains(&format!("dlg_text {expected}\n")), "{out}");
+        assert!(out.contains("dlg_text Không tiền không thể ngồi xe! \n"), "{out}");
         with_role(&world, "poor", |r| assert_eq!((r.world, r.stats.cash), (53, 99)));
         let saved = world.store.load_character(1).expect("load").expect("row");
         assert_eq!((saved.world, saved.cash), (53, 99));
