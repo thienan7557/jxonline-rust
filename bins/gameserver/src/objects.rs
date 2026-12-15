@@ -89,6 +89,8 @@ pub struct ObjInstance {
     pub life_time: u64,
     /// Frame at which the prop shows again; 0 means visible.
     pub hidden_until: AtomicU64,
+    /// Frame at which an open box closes again; 0 means closed.
+    pub box_open_until: AtomicU64,
 }
 
 impl ObjInstance {
@@ -107,6 +109,19 @@ impl ObjInstance {
 
     pub fn show(&self) {
         self.hidden_until.store(0, Ordering::Relaxed);
+    }
+
+    pub fn box_is_open_at(&self, now: u64) -> bool {
+        self.kind == ObjKind::Box && now < self.box_open_until.load(Ordering::Relaxed)
+    }
+
+    pub fn open_box_from(&self, now: u64) {
+        self.box_open_until
+            .store(now.saturating_add(self.life_time.max(1)), Ordering::Relaxed);
+    }
+
+    pub fn close_box(&self) {
+        self.box_open_until.store(0, Ordering::Relaxed);
     }
 }
 
@@ -127,6 +142,7 @@ pub fn build_objs(templates: &ObjTemplateTable, maps: &[LoadedMap]) -> Vec<ObjIn
                 script: s.script.clone(),
                 life_time: tpl.map(|t| t.life_time).unwrap_or(0),
                 hidden_until: AtomicU64::new(0),
+                box_open_until: AtomicU64::new(0),
             });
             next_id += 1;
         }
@@ -137,6 +153,31 @@ pub fn build_objs(templates: &ObjTemplateTable, maps: &[LoadedMap]) -> Vec<ObjIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn box_open_uses_life_time_and_closes_explicitly() {
+        let obj = ObjInstance {
+            id: 1,
+            world: 53,
+            template: 2,
+            name: "宝箱2".into(),
+            kind: ObjKind::Box,
+            x: 0,
+            y: 0,
+            script: String::new(),
+            life_time: 2400,
+            hidden_until: AtomicU64::new(0),
+            box_open_until: AtomicU64::new(0),
+        };
+        assert!(!obj.box_is_open_at(100));
+        obj.open_box_from(100);
+        assert!(obj.box_is_open_at(100));
+        assert!(obj.box_is_open_at(2499));
+        assert!(!obj.box_is_open_at(2500));
+        obj.open_box_from(300);
+        obj.close_box();
+        assert!(!obj.box_is_open_at(300));
+    }
 
     #[test]
     fn object_templates_read_kind_and_life_time_from_obj_data() {

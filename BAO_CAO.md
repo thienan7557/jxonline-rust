@@ -1969,3 +1969,63 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 ### Gate (T2-4b)
 
 `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 96, gameserver 152, giao thức 15, 7, 2, 1, 14, 10).
+
+## M-obj2 — kiểm kê mọi Kind obj thật trong `Region_S` đã nạp; chỉ Box/Prop có instance; mô hình hoá trạng thái mở/đóng của Box theo C++
+
+### 1. Kiểm kê dữ liệu thật (chỉ đọc; python đọc `Region_S` section 3 + `ObjData.txt` theo đúng layout `KSPObj` 24 byte của M-obj)
+
+- Phạm vi: 56 slot `.wor` Loaded trong `WorldSet.ini` hiện tại (60 slot listed, thiếu `.wor` 63/64/88/89; world 100 không có thư mục region nên `load_all` không phục vụ, không có obj). Quét toàn bộ 20.664 file `*_Region_S.dat` của server (cả 280 bản ghi đều nằm trong 56 slot đã nạp; không có obj nào khác trong map chưa nạp) ra **280 instance**, 29 world có obj.
+- Bảng `ObjData.txt` có 333 template: `Body` 227, `Item` 42, `Prop` 28, `Box` 15, `RandSound` 10, `LoopSound` 6, `Money` 5. **Không có template nào** kind `Door`/`Trap`/`MapObj`/`Light`.
+
+| Kind | Instance trong map đã nạp | Có script path | Template thật dùng | Distinct script | Script có trong repo (distinct) | Script thiếu (distinct) | Trạng thái |
+|---|---:|---:|---|---:|---:|---:|---|
+| Box | 128 | 128 | 2,3,4,5,6,7,8,39,294–297,300 | 100 | 56 | 44 | đã cài (M-obj/M-obj-fix) + trạng thái mở/đóng M-obj2 |
+| Prop | 152 | 151 (1 instance template 283 `亮银矿` world 78 (43598,102469) không script) | 1,272,279,281,283–285,288,291,293,301–303 | 70 | 35 | 35 | đã cài (M-obj); SetPropState ẩn/hiện giữ nguyên |
+| Body | 0 | 0 | — | 0 | 0 | 0 | backlog: 0 instance; client-only theo C++ |
+| Item | 0 | 0 | — | 0 | 0 | 0 | backlog: 0 instance; not script-click theo C++ |
+| Money | 0 | 0 | — | 0 | 0 | 0 | backlog: 0 instance; not script-click theo C++ |
+| RandSound | 0 | 0 | — | 0 | 0 | 0 | backlog: 0 instance; client-only theo C++ |
+| LoopSound | 0 | 0 | — | 0 | 0 | 0 | backlog: 0 instance; client-only theo C++ |
+| Door | 0 | 0 | không có template | 0 | 0 | 0 | backlog: 0 template/0 instance; C++ click không chạy script |
+| Trap | 0 | 0 | không có template | 0 | 0 | 0 | backlog: 0 template/0 instance; trap obj là skill-trap theo tick, không phải click script |
+| MapObj / Light | 0 | 0 | không có template | 0 | 0 | 0 | backlog: 0 template/0 instance; client-only theo C++ |
+
+- Nhóm thư mục script (theo instance có script path / distinct script): Box 128 instance = `obj/Obj` 97 (76 distinct) + `地图Obj` 21 (20 distinct) + `trap` 3 (3 distinct: 2 portal `洞庭湖底…` + `井底迷宫to武当派.lua`) + `missions/citywar_global` 7 (1 distinct `citybulletin.lua`, thiếu trong repo); Prop 151 instance = `obj/Obj` 127 (54 distinct) + `地图Obj` 24 (16 distinct). Cả hai kind đều dùng đường dẫn GBK trong record, `ObjData.ScriptName` rỗng như M-obj đã chốt.
+- 280/280 bản ghi có `nState = 0` (Box CLOSE, Prop DISPLAY) theo đúng `KSPObj`; không có instance nào ở trạng thái mở/ẩn ban đầu.
+- Kết luận phạm vi: chỉ **Box** và **Prop** vừa có instance thật vừa có script trong repo → chỉ cài/hỗ trợ tương tác script cho hai kind này; các kind còn lại **không** mở rộng `interactive()` lần này (giữ `fail not_interactive`), ghi backlog kèm số liệu trên.
+
+### 2. Ngữ nghĩa C++ gốc chốt cho từng kind
+
+- **CheckClientKind** (`original-jxonline-minhphung/server/LINUX/Core/KObjSet.cpp:844-865`): trả `1` (client-only) cho `MapObj, Body, LoopSound, RandSound, Light`; trả `0` (server load) cho `Door, Trap, Prop, Box, Item, Money`; default `-1`. `ServerLoadRegionObj` (`KObjSet.cpp:574-639`, `641-700`) bỏ qua `CheckClientKind != 0` ⇒ server gốc không hề tạo obj client-only; với obj server nó đọc `KSPObj`, `SetState(sData.nState)`, gắn script instance. `ClientLoadRegionObj` (`KObjSet.cpp:492-538`) không dùng `sData.szScript` cho kind client-only.
+- **ObjMouseClick server** (`KProtocolProcess.cpp:3605-3673`): chỉ có nhánh `Obj_Kind_Box` (khi `m_nState == OBJ_BOX_STATE_CLOSE`) và `Obj_Kind_Prop` (khi `m_nState == OBJ_PROP_STATE_DISPLAY`) gọi `Object[nObjIdx].ExecScript(nIndex)`, với khoảng cách `<= defMAX_EXEC_OBJ_SCRIPT_DISTANCE = 200` (`GameDataDef.h:28`). `Obj_Kind_Door` là `break` (không script); `Item/Money/Trap/Body/Light/…` không vào switch này.
+- **Box** (`KObj.h:35-36` `OBJ_BOX_STATE_CLOSE=0`, `OBJ_BOX_STATE_OPEN=1`; `KObj.cpp:308-329` `SetState` gọi `BoxClose/BoxOpen`; `KObj.cpp:348-371` `BoxOpen` đặt `m_nBornTime = m_nLifeTime`, `BoxClose` đặt `m_nBornTime = 0`; `KObj.cpp:595-607` server `Activate` giảm `m_nBornTime` mỗi tick, `<=0` thì `SetState(CLOSE)`). `SetPropState([state])` (`ScriptFuns.cpp:3626-3643`) chuẩn hoá tham số `0`→0, khác 0→1 rồi `Object[nIndex].SetState(nState)` ⇒ trên Box: state 1 = **mở** (mở trong `LifeTime` frame rồi tự đóng), state 0 = **đóng**; trên Prop: state 1 = ẩn (`BornTime=LifeTime`, hết giờ hiện lại), state 0 = hiện.
+- **Prop**: `KObj.cpp:700-707` server tick giảm `BornTime` khi `OBJ_PROP_STATE_HIDE`, `<=0` thì `SetState(OBJ_PROP_STATE_DISPLAY)`; đã mô hình ở M-obj bằng `hidden_until` (`LifeTime` frame).
+- **Item/Money** (backlog, bằng chứng): không phải script click; client `KPlayer::CheckObject` gọi `PickUpObj` (`KPlayer.cpp:5997-6000`), gửi `c2s_playerpickupitem` (`KPlayer.cpp:2903-2939`) → `KProtocolProcess::PlayerPickUpItem` (`KProtocolProcess.cpp:3429-3434`) → `KPlayer::ServerPickUpItem` (`KPlayer.cpp:3625-…`) cộng vào `m_ItemList`/money theo `m_nItemDataID`/`m_nMoneyNum` (đường rơi/nhặt hiện có của repo là `GroundItem`/`pickup`, không chung state với obj script). Không có instance Item/Money trong `Region_S` nào → không nối.
+- **Door** (backlog): `CheckClientKind=0`, `ObjMouseClick` case Door `break` (`KProtocolProcess.cpp:3660-3661`), chỉ đổi state qua `SetState`/`DoorOpen/DoorClose` (`KObj.cpp:321-326`, `374-396`) và client hiển thị frame; server không chạy script khi bấm; 0 template/0 instance trong dữ liệu.
+- **Trap obj vs trap đất section 1** (backlog): `Obj_Kind_Trap` là trap kỹ năng trong `KObj::Activate` (state STOP/ACTIVE/ACTING, `FindEnemy`/`CastSkill`/`TrapAct`, `KObj.cpp:715-1015`, phần skill bị comment “not end” trong bản gốc) — trigger theo tick/kỹ năng, không phải click script. Khác hoàn toàn trap đất section 1 của `Region_S` (mảng ô `uTrapId` 8 byte/entry mà `region.rs::collect_traps_in_region` đọc và lệnh `move` chạy script trap, ví dụ `唐门to成都.lua`). Không có template/instance Trap obj trong dữ liệu.
+- **Body / MapObj / LoopSound / RandSound / Light**: `CheckClientKind=1` (client-only, `KObjSet.cpp:844-865`), server không load (`ServerLoadRegionObj` bỏ qua); `Body` là xác NPC do client animate/`LifeTime` giảm (`KObj.cpp:587-592`), `MapObj/Light` vẽ/animate client (`KObj.cpp:563-586`), `LoopSound/RandSound` phát âm thanh client (`KObj.cpp:577-584`). Không cài phía server; không có instance nào trong `Region_S`.
+
+### 3. Cài đặt phía server (diff nhỏ)
+
+- `bins/gameserver/src/objects.rs`: thêm `ObjInstance.box_open_until: AtomicU64` (0 = đóng) + `box_is_open_at(now)`, `open_box_from(now)` (`now + life_time.max(1)`), `close_box()`. `build_objs` khởi tạo 0 (tất cả Box thật đang CLOSE, `LifeTime=0` với mọi template Box 2,3,4,5,6,7,8,39,294–297,300). Không đổi `interactive()`/`visible_at`/`hide_from`/`show`.
+- `bins/gameserver/src/listen.rs` lệnh `obj`: giữ nguyên thứ tự fail `not_interactive`/`no_obj`/`too_far`; Box đang mở thì C++ không ExecScript nên trả `ok obj\n` không chạy script (vẫn kiểm khoảng cách/world). Sau khi script commit, `SetPropState` áp đúng kind: Prop ẩn/hiện như cũ; Box `Some(true)` → `open_box_from(now)` (mở trong `LifeTime` frame rồi tự đóng theo `now >= box_open_until`), `Some(false)` → `close_box()`. `ObjKind::Other` không bị ảnh hưởng (`fail not_interactive` trước khi tới script).
+- `bins/gameserver/src/lua_vm.rs`: chỉ sửa doc comment `ScriptOutcome.prop_hidden` cho đúng nghĩa Prop/Box.
+- **Persist**: trạng thái obj chỉ nằm trong `World.objs` (giống `hidden_until` của Prop), không ghi SQLite; restart server dựng lại `build_objs` từ `Region_S` (state 0) nên Box đóng/Prop hiện lại — đúng mô hình C++ gốc (obj runtime dựng từ `ServerLoadRegionObj`, không lưu DB).
+- **Client**: không sửa. Không có kind mới nào xuất hiện; Box/Prop vẫn qua dòng `obj …` + `mapobj.rs` hiện tại. (Khi Box mở, server chặn click script nhưng client vẫn vẽ frame 0; dữ liệu thật chưa có Box script nào gọi `SetPropState` nên không cần sync frame/trạng thái mở ở lát này.)
+
+### 4. Test
+
+- `bins/gameserver/src/objects.rs::tests::box_open_uses_life_time_and_closes_explicitly` (mới): mở ở frame 100, `LifeTime=2400` ⇒ mở tại 100/2499, đóng tại 2500; `close_box()` đóng ngay.
+- `bins/gameserver/src/listen.rs` (dữ liệu thật, `boot` → `load_map` → `build_objs`):
+  - `real_box_obj_opens_with_set_prop_state_and_skips_click_while_open` (mới): tìm Box thật template 2 (`宝箱2`) world 81 script `wdobj01.lua` (instance thật); gán tạm script thật `两湖区\巴陵县\obj\玉佩.lua` (vì **không có** script Box nào trong dữ liệu gọi `SetPropState`; ghi rõ fixture) → frame 10 click mở (nhận `紫烟玉佩=1`, `hidden_until=0`, `box_is_open_at(10)`), click lại cùng frame trả `ok obj` không nhận thêm, frame 11 (`LifeTime=0` ⇒ đóng) click chạy lại script nhận `紫烟玉佩=2`.
+  - `box_obj_closes_when_set_prop_state_zero_runs_on_it` (mới): Box thật world 81 + script fixture tạm `SetPropState(1); SetPropState(0)` (không có script thật nào gọi `SetPropState(0)`) → sau click đóng ngay, click lại cùng frame vẫn chạy script (chứng minh nhánh đóng).
+  - `unsupported_obj_kinds_still_fail_not_interactive` (mới): fixture `ObjKind::Other` với script thật (không có instance kind khác trong dữ liệu) → `fail not_interactive`, giữ fail reason.
+  - Hồi quy nguyên văn: `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time` (Prop thật 303 玉佩, ẩn 2400 frame rồi hiện), `box_obj_with_set_prop_state_script_stays_visible` (Box tổng hợp + script 玉佩: vẫn hiện, `hidden_until=0`, bấm lại `ok obj`), `baling_task_47_runs_through_the_jade_obj_over_protocol`, `real_tangmen_portal_objs_return_to_the_saved_point_once_over_protocol` (Box thật template 39 portal 1/2), `tangmen_map_objs_load_from_real_data_including_the_two_portal_instances`, `obj_command_is_ignored_without_login_or_enter_and_rejects_bad_ids`.
+- Không có test client mới (không đổi client). Toàn bộ nhóm `obj` gameserver xanh; `cargo test -q --workspace` và gate chạy trước commit (kết quả ở báo cáo worker / cuối lát).
+
+### 5. Giới hạn / backlog
+
+- Không kind nào ngoài Box/Prop có instance thật trong 56 world đã nạp ⇒ không cài Item/Money/Door/Trap/Body/MapObj/LoopSound/RandSound/Light phía server; không sửa dữ liệu `Region_S`/`ObjData.txt`/script gốc.
+- Script Box/Prop thật còn thiếu trong repo: Box 44 script distinct (52 instance), Prop 35 script distinct (89 instance + 1 instance không script) vẫn trả `fail lua` như cũ. Đây là việc port script, không phải hạ tầng obj.
+- Box mở/đóng chỉ ở server logic (không có frame sync mở/đóng ở client); chưa mô hình hoá `ObjData.Height`/sprite frame chính xác.
+- Trạng thái runtime không persist qua restart (theo gốc). Commit local-only, chưa push.

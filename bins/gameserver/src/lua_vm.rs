@@ -727,7 +727,7 @@ pub struct ScriptOutcome {
     pub mission_messages: Vec<(i32, i32, String)>,
     pub added_npcs: Vec<AddNpcRequest>,
     pub revive_all_worlds: Vec<i32>,
-    /// `SetPropState([state])`: `Some(true)` hides the obj that ran the script, `Some(false)` shows it.
+    /// `SetPropState([state])`: `Some(true)` hides a Prop or opens a Box, `Some(false)` shows a Prop or closes a Box.
     pub prop_hidden: Option<bool>,
 }
 

@@ -1909,6 +1909,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 if scene_dist(obj.x, obj.y, role.x, role.y) > EXEC_DISTANCE {
                     return "fail too_far\n".to_string();
                 }
+                if obj.kind == crate::objects::ObjKind::Box && obj.box_is_open_at(now) {
+                    return "ok obj\n".to_string();
+                }
                 (obj.script.clone(), obj_id, state_sig(role))
             };
             let (outcome, snap) = match run_role_script(world, &name, &script, "main", None) {
@@ -1935,12 +1938,22 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             if let Some(hidden) = outcome.prop_hidden {
                 if let Some(obj) = world.objs.iter().find(|o| o.id == hide_after) {
-                    if obj.kind == crate::objects::ObjKind::Prop {
-                        if hidden {
-                            obj.hide_from(now);
-                        } else {
-                            obj.show();
+                    match obj.kind {
+                        crate::objects::ObjKind::Prop => {
+                            if hidden {
+                                obj.hide_from(now);
+                            } else {
+                                obj.show();
+                            }
                         }
+                        crate::objects::ObjKind::Box => {
+                            if hidden {
+                                obj.open_box_from(now);
+                            } else {
+                                obj.close_box();
+                            }
+                        }
+                        crate::objects::ObjKind::Other => {}
                     }
                 }
             }
@@ -6522,6 +6535,7 @@ end\n",
             script,
             life_time: 2400,
             hidden_until: AtomicU64::new(0),
+            box_open_until: AtomicU64::new(0),
         });
         let mut s = enter_game(&world, "boxprop", "Boxprop");
         with_role(&world, "boxprop", |r| (r.x, r.y) = (jx + 50, jy));
@@ -6534,6 +6548,93 @@ end\n",
         assert!(lines.iter().any(|l| l.starts_with(&format!("obj {box_id} "))), "{lines:?}");
         let again = command(&format!("obj {box_id}"), &mut s, &world);
         assert!(again.ends_with("ok obj\n"), "{again}");
+    }
+
+    #[test]
+    fn real_box_obj_opens_with_set_prop_state_and_skips_click_while_open() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[81]);
+        let (box_id, bx, by) = obj_by_script_in(&world, 81, r"\obj\wdobj01.lua");
+        let jade_script = r"\script\两湖区\巴陵县\obj\玉佩.lua";
+        {
+            let obj = world.objs.iter_mut().find(|o| o.id == box_id).expect("real box");
+            assert_eq!((obj.kind, obj.template, obj.name.as_str()), (crate::objects::ObjKind::Box, 2, "宝箱2"));
+            assert_eq!(obj.life_time, 0, "shipped Box templates have LifeTime 0");
+            obj.script = jade_script.to_string();
+        }
+        let mut s = enter_game(&world, "boxopen", "Boxopen");
+        with_role(&world, "boxopen", |r| (r.world, r.x, r.y) = (81, bx, by));
+        world.frames.store(10, Ordering::Relaxed);
+        let out = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxopen", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&1)));
+        {
+            let obj = world.objs.iter().find(|o| o.id == box_id).expect("box");
+            assert!(obj.box_is_open_at(10));
+            assert_eq!(obj.hidden_until.load(Ordering::Relaxed), 0, "opening a Box does not hide it");
+        }
+        let again = command(&format!("obj {box_id}"), &mut s, &world);
+        assert_eq!(again, "ok obj\n", "an open Box does not run its script again");
+        with_role(&world, "boxopen", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&1)));
+        world.frames.store(11, Ordering::Relaxed);
+        assert!(!world.objs.iter().find(|o| o.id == box_id).expect("box").box_is_open_at(11));
+        let third = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(third.ends_with("ok obj\n"), "{third}");
+        with_role(&world, "boxopen", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&2)));
+    }
+
+    #[test]
+    fn box_obj_closes_when_set_prop_state_zero_runs_on_it() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[81]);
+        let (box_id, bx, by) = obj_by_script_in(&world, 81, r"\obj\wdobj01.lua");
+        let dir = std::env::temp_dir().join(format!("jx-box-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/closebox.lua"),
+            "function main() Msg2Player('box') SetPropState(1) SetPropState(0) end\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        world.objs.iter_mut().find(|o| o.id == box_id).expect("real box").script =
+            r"\script\closebox.lua".to_string();
+        let mut s = enter_game(&world, "boxclose", "Boxclose");
+        with_role(&world, "boxclose", |r| (r.world, r.x, r.y) = (81, bx, by));
+        world.frames.store(20, Ordering::Relaxed);
+        let out = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(out.contains("msg box"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        assert!(!world.objs.iter().find(|o| o.id == box_id).expect("box").box_is_open_at(20));
+        let again = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(again.contains("msg box"), "closed Box runs its script again: {again}");
+        assert!(again.ends_with("ok obj\n"), "{again}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unsupported_obj_kinds_still_fail_not_interactive() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53]);
+        let (jade, jx, jy) = obj_by_script_in(&world, 53, r"\obj\玉佩.lua");
+        let script = world.objs.iter().find(|o| o.id == jade).expect("jade").script.clone();
+        let other_id = world.objs.iter().map(|o| o.id).max().expect("objs") + 1;
+        world.objs.push(ObjInstance {
+            id: other_id,
+            world: 53,
+            template: -1,
+            name: "other".into(),
+            kind: crate::objects::ObjKind::Other,
+            x: jx,
+            y: jy,
+            script,
+            life_time: 0,
+            hidden_until: AtomicU64::new(0),
+            box_open_until: AtomicU64::new(0),
+        });
+        let mut s = enter_game(&world, "objother", "Objother");
+        with_role(&world, "objother", |r| (r.world, r.x, r.y) = (53, jx, jy));
+        assert_eq!(command(&format!("obj {other_id}"), &mut s, &world), "fail not_interactive\n");
     }
 
     #[test]
