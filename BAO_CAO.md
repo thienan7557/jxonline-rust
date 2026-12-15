@@ -975,7 +975,7 @@ Script mới viết bằng chữ Hán (UTF-8 BOM, CRLF, theo mẫu 5 script cũ)
 
 ### Kích hoạt NPC (xác minh)
 
-Quét chuỗi đường dẫn GBK `\script\…\巴陵_职能_*.lua` trong toàn bộ 580 file dưới `data/server/maps/两湖区/巴陵县` (`Region_S.dat` v_xxx): **0 kết quả**; map chỉ có 5 NPC tuyển gốc (`巴陵县_{唐门弟子,天王帮众,峨嵋弟子,武当弟子,天忍教徒}对话.lua`, mỗi chuỗi 1 lần). Vậy 5 script mới đã port và test được qua engine nhưng **chưa có NPC instance nào trong map Ba Lăng trỏ tới** — lát map/NPC sau; không tự chế cơ chế gán NPC mới, không sửa dữ liệu map.
+Quét chuỗi đường dẫn GBK `\script\…\巴陵_职能_*.lua` trong toàn bộ 580 file dưới `data/server/maps/两湖区/巴陵县` (`Region_S.dat` v_xxx): **0 kết quả**; map chỉ có 5 NPC tuyển gốc (`巴陵县_{唐门弟子,天王帮众,峨嵋弟子,武当弟子,天忍教徒}对话.lua`, mỗi chuỗi 1 lần). Vậy 5 script mới đã port và test được qua engine nhưng **chưa có NPC instance nào trong map Ba Lăng trỏ tới** — lát map/NPC sau; không tự chế cơ chế gán NPC mới, không sửa dữ liệu map. *(Trạng thái trước T2-2c; từ T2-2c 5 NPC này đã có instance trong map, xem mục T2-2c cuối file.)*
 
 ### Test
 
@@ -1082,3 +1082,52 @@ Tool: crate cargo phụ `ext2` ở thư mục tạm, phụ thuộc `crates/jx-pa
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thiên Nhẫn/overlay/engine. Chưa nạp các tầng khác của Thiên Nhẫn (world 45–48, 50–52, 102) và script NPC/trap bên trong. Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
+
+
+## T2-2c — kích hoạt 5 NPC tuyển Thiếu Lâm / Ngũ Độc / Thúy Yên / Côn Lôn / Cái Bang trong map Ba Lăng (world 53)
+
+**Phương án đã chọn: chèn mục NPC vào dữ liệu `Region_S.dat` của repo** (đúng mô hình gốc: NPC nằm trong file region). Không dùng cơ chế dự phòng `ExtraNpc.txt`, không sửa code production (`region.rs`/`combat.rs`/`listen.rs` chỉ thêm test), không sửa script/overlay/engine.
+
+### Bằng chứng định dạng (vì sao chèn nhị phân an toàn)
+
+- Dữ liệu map của server1 không nằm ở thư mục rời mà trong `server clone/server1/pak/maps.pak` (XPack, 87245 mục, danh sách ở `pak/maps.pak.txt` cột `FileName`/`Size`/`InPakSize`/`ComprFlag`/`CRC`). Trích **chỉ đọc** 577 file `\maps\两湖区\巴陵县\v_xxx\xxx_region_s.dat` bằng crate `jx-pak` của repo (id = `file_name_to_id` của đường dẫn GBK); không ghi gì vào server1.
+- Bố cục `Region_S.dat` (khớp `region.rs::section`): `u32 count` (=6), bảng `count × (u32 offset, u32 length)` với offset tính từ cuối bảng, rồi các section nối liền theo thứ tự chỉ số; section rỗng ghi `(0,0)`. Section 0 = lưới vật cản (2048 byte), 1 = trap (`12 + 8n` byte), 2 = NPC (`u32 count` + 8 byte 0 + mỗi mục 60 byte cố định + `script_len` byte chuỗi GBK kết thúc NUL), 3–5 rỗng. **Không có checksum/chữ ký ở phạm vi file** (CRC chỉ nằm trong chỉ mục pak); không nén.
+- Kiểm vòng tròn bằng bộ phân tích/dựng lại độc lập (script Python ngoài repo, tách section → dựng lại với offset tuần tự): **580/580 file repo và 577/577 file server1 dựng lại giống từng byte** ⇒ hiểu đúng định dạng, chèn an toàn.
+- Khác biệt repo vs server1: 212 file giống hệt, 365 file khác (server1 là bản map khác — tổng 845 NPC so với 1158 trên cùng 577 file; trap cũng khác, ví dụ `v_100/098` ở server1 không có section trap còn repo có 28 byte trap). **Vì vậy không chép file nào của server1**: chỉ trích đúng các bản ghi NPC có script `巴陵_职能_*` (nguyên 60 byte cố định + chuỗi script, gồm template/loại/toạ độ/hướng/trường chưa dùng) rồi nối vào section 2 của file repo tương ứng; công cụ khẳng định section 0 và 1 của file repo không đổi, chỉ section 2 đổi (count + bản ghi) và offset/length section 2 được dựng lại.
+- Server1 chứa đúng **5** bản ghi như vậy (quét 577 file, chuỗi script GBK), mỗi bản ghi nằm ở một file region riêng.
+
+### 5 NPC đã gắn (template / toạ độ / script)
+
+Tất cả `kind=3`; đường dẫn script đầy đủ dạng `\script\两湖区\巴陵县\npc\<tên>.lua`.
+
+| NPC | template | (x, y) | file region repo (kích thước) | script |
+|---|---|---|---|---|
+| 少林罗汉 | 189 | (50936, 100144) | `v_097/099_Region_S.dat` (2100→2221 byte) | `巴陵_职能_少林罗汉.lua` |
+| 五毒散人 | 186 | (51891, 102620) | `v_100/101_Region_S.dat` (2100→2221) | `巴陵_职能_五毒散人.lua` |
+| 翠烟花使 | 171 | (50608, 102481) | `v_100/098_Region_S.dat` (2128→2249; section trap 28 byte giữ nguyên) | `巴陵_职能_翠烟花使.lua` |
+| 昆仑护法 | 309 | (50439, 100656) | `v_098/098_Region_S.dat` (2223→2332; thêm cạnh 顺水) | `巴陵_职能_昆仑护法.lua` |
+| 丐帮弟子 | 103 | (51214, 99970) | `v_097/100_Region_S.dat` (2222→2331; thêm cạnh 酒店老板) | `巴陵_职能_丐帮弟子.lua` |
+
+Cả 5 toạ độ nằm trong đúng region của file (`x/512`, `y/1024` khớp tên thư mục/file) và ô đứng không bị chặn theo lưới vật cản của repo (kiểm bằng test). Template 189/186/171/309/103 đều có trong `NpcS.txt` của repo.
+
+### Số NPC world 53 trước/sau
+
+Trước **1164** (đếm 580 file bằng bộ phân tích ngoài repo) → sau **1169** (+5 đúng, test khẳng định `== 1169`). Mọi NPC cũ giữ nguyên (cùng script/template/toạ độ); chỉ 5 file region đổi, 575 file còn lại không đụng (`git status`).
+
+### Test chứng minh gặp được trong game
+
+- `region::tests::baling_region_files_carry_exactly_five_new_faction_recruiters`: `load_map` world 53 ⇒ đúng 1169 NPC, đúng 5 mục có script `巴陵_职能_`, mỗi mục khớp tuple (template, x, y, kind=3, script) trích từ server1 và ô đứng đi được; NPC cũ `酒店老板` vẫn đúng (212, 51371, 99857).
+- `listen::tests::baling_map_recruiters_are_met_and_join_over_protocol_with_real_map_npcs`: NPC dựng bằng đường nạp thật `boot` → `load_map` → `build_npcs` (không tự insert NPC trong test); tìm từng NPC theo script, đặt nhân vật đúng hệ lv10 cạnh NPC (Thiếu Lâm hệ 0, Ngũ Độc 1, Thúy Yên 2 nữ, Côn Lôn 4, Cái Bang 3 — cả 5 phái), `talk <id>` ⇒ lời chào đúng người nói tiếng Việt, không chữ Hán; `choose 0` đến khi vào phái ⇒ faction Hán đúng, tập chiêu đúng (10,14 / 63,65 / 99,102 / 169,179 / 119,122), **không có dòng `warp`** (world đích chưa nạp, giữ kỳ vọng T2-1fix) và có “chưa được tải”, vị trí vẫn ở world 53 và đã lưu qua store; đứng xa NPC 1000 đơn vị ⇒ `fail too_far`.
+- `listen::tests::baling_map_keeps_the_original_npcs_after_recruiters_were_added`: tổng 1169, trong đó 1164 NPC không phải nhà tuyển mới; nói chuyện thật với Đường Môn thị vệ cũ (nạp từ map) vẫn ra đúng thoại.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp`: chạy **binary gameserver thật** qua TCP (boot đọc dữ liệu repo): nhân vật Thiếu Lâm (hệ 0) và Cái Bang (hệ 3) lv10 ở cạnh NPC, `npcs` liệt kê “少林罗汉”/“丐帮弟子”, `talk` ⇒ `dlg_text`, `choose 0` ⇒ `stats` có `faction=少林派`/`faction=丐帮`, không `warp`.
+- Fail-trước: tạm `git stash` dữ liệu map ⇒ hai test `listen` mới rớt với `left: 1164, right: 1169`; khôi phục ⇒ xanh.
+
+### Công cụ và giới hạn
+
+- Công cụ trích/chèn là script Python + một crate Rust nhỏ dùng `jx-pak` đặt **ngoài repo** (thư mục scratchpad của phiên, không commit); thuật toán: tách section → nối bản ghi vào section 2 → dựng lại offset tuần tự; dựng lại được từ `maps.pak` của server1 nếu cần.
+- Giới hạn: world đích 103/183/154/131/115 chưa nạp ⇒ vào phái được nhưng ở lại Ba Lăng (`warped=None`); chưa xác minh bằng client đồ hoạ (chỉ xác minh server/giao thức; hình hiển thị NPC phụ thuộc template/NpcRes ở client); 365 file region khác server1 không bị động tới; không nạp map môn phái nào.
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 128, jx-data 92, giao thức 11, còn lại 7/2/1/14/10).
+
+- Commit **local-only, chưa push** (theo quy định lượt này).

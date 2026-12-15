@@ -670,6 +670,47 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<(), String> {
+    let (db, root) = fixture("balingrecruit");
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register recruit pw")?;
+    for (name, series, x, y, npc_name, faction) in [
+        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派"),
+        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮"),
+    ] {
+        assert_eq!(a.command("login recruit pw")?, ["ok"]);
+        let created = a.command(&format!("createchar {name} {series} 0"))?;
+        assert!(created.last().is_some_and(|l| l.starts_with("ok createchar")), "{created:?}");
+        let conn = rusqlite::Connection::open(db.path()).unwrap();
+        conn.execute(
+            &format!("UPDATE characters SET level=10,world=53,x={x},y={y} WHERE name='{name}'"),
+            [],
+        )
+        .unwrap();
+        a.command(&format!("selectchar {name}"))?;
+        let npcs = a.command(&format!("npcs {x} {y} 600"))?;
+        let id = npc_id_named(&npcs, npc_name).ok_or_else(|| format!("{npc_name} missing: {npcs:?}"))?;
+        let talk = a.command(&format!("talk {id}"))?;
+        assert_eq!(talk.last().map(String::as_str), Some("ok talk"), "{talk:?}");
+        assert!(talk.iter().any(|l| l.starts_with("dlg_text ")), "{talk:?}");
+        let mut warped = false;
+        for _ in 0..8 {
+            if a.command("stats")?[0].contains(faction) {
+                break;
+            }
+            let step = a.command("choose 0")?;
+            warped |= step.iter().any(|l| l.starts_with("warp "));
+        }
+        assert!(a.command("stats")?[0].contains(faction), "{name} did not join");
+        assert!(!warped, "{name}: destination world is not loaded, no warp expected");
+        assert_eq!(a.command("logout")?, ["ok logout"]);
+    }
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 struct CatalogTemplate {
     name: String,

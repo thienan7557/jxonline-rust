@@ -4332,6 +4332,115 @@ mod tests {
         session
     }
 
+    fn load_baling_npcs_from_map(world: &World) -> usize {
+        let npcs = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            let slot = report.worlds.iter().find(|s| s.id == 53).cloned().expect("world 53 slot");
+            let map = crate::region::load_map(&root, &slot).expect("Baling map");
+            build_npcs(&root, &[map], &world.npc_templates)
+        };
+        let count = npcs.len();
+        world.npcs.lock().expect("npcs").extend(npcs);
+        count
+    }
+
+    fn npc_by_script(world: &World, file: &str) -> (u32, i32, i32) {
+        let script = baling_npc_script(file);
+        let npcs = world.npcs.lock().expect("npcs");
+        let found: Vec<&NpcInstance> = npcs.iter().filter(|n| n.script == script).collect();
+        assert_eq!(found.len(), 1, "{script}");
+        (found[0].id, found[0].x, found[0].y)
+    }
+
+    #[test]
+    fn baling_map_recruiters_are_met_and_join_over_protocol_with_real_map_npcs() {
+        let Some(world) = test_world() else { return };
+        assert_eq!(load_baling_npcs_from_map(&world), 1169);
+        assert_eq!(world.npcs.lock().expect("npcs").iter().filter(|n| n.script.contains("巴陵_职能_")).count(), 5);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+
+        for (row, (acct, file, series, sex, faction, skills, speaker)) in [
+            ("msl", "巴陵_职能_少林罗汉.lua", 0u8, 0u8, "少林派", vec![10u16, 14], "Thiếu Lâm La Hán:"),
+            ("mwu", "巴陵_职能_五毒散人.lua", 1, 0, "五毒教", vec![63, 65], "Ngũ Độc Tản Nhân:"),
+            ("mcy", "巴陵_职能_翠烟花使.lua", 2, 1, "翠烟门", vec![99, 102], "Thúy Yên Hoa Sứ:"),
+            ("mkl", "巴陵_职能_昆仑护法.lua", 4, 0, "昆仑派", vec![169, 179], "Côn Lôn Hộ Pháp:"),
+            ("mgb", "巴陵_职能_丐帮弟子.lua", 3, 0, "丐帮", vec![119, 122], "Đệ tử 3 túi Cái Bang:"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (id, nx, ny) = npc_by_script(&world, file);
+            let mut s = enter_with(&world, acct, series, sex);
+            with_role(&world, acct, |r| {
+                r.stats.level = 10;
+                r.world = 53;
+                r.x = nx;
+                r.y = ny;
+            });
+            let first = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert!(first.contains(&format!("dlg_text {speaker}")), "{first}");
+            let mut all = first;
+            for _ in 0..8 {
+                if with_role(&world, acct, |r| !r.stats.faction.is_empty()) {
+                    break;
+                }
+                all.push_str(&run_no_han(&world, &mut s, "choose 0", strict));
+            }
+            assert_eq!(with_role(&world, acct, |r| r.stats.faction.clone()), faction, "{all}");
+            assert!(!all.lines().any(|l| l.starts_with("warp ")), "destination world is not loaded: {all}");
+            assert!(all.contains("chưa được tải"), "{all}");
+            let mut learned = with_role(&world, acct, |r| {
+                r.stats
+                    .skills
+                    .iter()
+                    .map(|s| s.id)
+                    .filter(|id| !crate::player::CharacterStats::is_basic_attack(*id))
+                    .collect::<Vec<u16>>()
+            });
+            learned.sort_unstable();
+            assert_eq!(learned, skills, "{faction}: {all}");
+            with_role(&world, acct, |r| assert_eq!((r.world, r.x, r.y), (53, nx, ny), "{faction}"));
+            let saved = world.store.load_character(row as i64 + 1).expect("load").expect("row");
+            assert_eq!((saved.world, saved.x, saved.y), (53, nx, ny), "{faction}");
+        }
+
+        let (id, nx, ny) = npc_by_script(&world, "巴陵_职能_少林罗汉.lua");
+        let mut s = enter_with(&world, "mfar", 0, 0);
+        with_role(&world, "mfar", |r| {
+            r.stats.level = 10;
+            r.x = nx + 1000;
+            r.y = ny;
+        });
+        assert_eq!(command(&format!("talk {id}"), &mut s, &world), "fail too_far\n");
+        with_role(&world, "mfar", |r| assert!(r.stats.faction.is_empty()));
+    }
+
+    #[test]
+    fn baling_map_keeps_the_original_npcs_after_recruiters_were_added() {
+        let Some(world) = test_world() else { return };
+        assert_eq!(load_baling_npcs_from_map(&world), 1169);
+        let originals: Vec<(String, i32, i32, i32)> = world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .iter()
+            .filter(|n| !n.script.contains("巴陵_职能_"))
+            .map(|n| (n.script.clone(), n.template, n.x, n.y))
+            .collect();
+        assert_eq!(originals.len(), 1164);
+        let (id, nx, ny) = npc_by_script(&world, "巴陵县_唐门弟子对话.lua");
+        let mut s = enter_with(&world, "mold", 1, 0);
+        with_role(&world, "mold", |r| {
+            r.stats.level = 10;
+            r.x = nx;
+            r.y = ny;
+        });
+        let out = command(&format!("talk {id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Đường Môn thị vệ:"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+    }
+
     fn baling_npc_script(file: &str) -> String {
         format!(r"\script\两湖区\巴陵县\npc\{file}")
     }

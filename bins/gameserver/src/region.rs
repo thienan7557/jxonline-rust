@@ -335,6 +335,43 @@ mod tests {
         assert_eq!(playable_spawn(&map), None);
     }
 
+    const BALING_RECRUITERS: [(i32, i32, i32, &str); 5] = [
+        (189, 50936, 100144, r"\script\两湖区\巴陵县\npc\巴陵_职能_少林罗汉.lua"),
+        (186, 51891, 102620, r"\script\两湖区\巴陵县\npc\巴陵_职能_五毒散人.lua"),
+        (171, 50608, 102481, r"\script\两湖区\巴陵县\npc\巴陵_职能_翠烟花使.lua"),
+        (309, 50439, 100656, r"\script\两湖区\巴陵县\npc\巴陵_职能_昆仑护法.lua"),
+        (103, 51214, 99970, r"\script\两湖区\巴陵县\npc\巴陵_职能_丐帮弟子.lua"),
+    ];
+
+    #[test]
+    fn baling_region_files_carry_exactly_five_new_faction_recruiters() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        let Ok(root) = DataRoot::open(path) else {
+            return;
+        };
+        let slots = crate::world::load_worlds(&root);
+        let Some(slot) = slots.iter().find(|slot| slot.id == 53) else {
+            return;
+        };
+        let map = load_map(&root, slot).expect("巴陵县");
+        assert_eq!(map.npcs.len(), 1169, "1164 original + 5 recruiters");
+        let recruiters: Vec<&NpcSpawn> = map.npcs.iter().filter(|n| n.script.contains("巴陵_职能_")).collect();
+        assert_eq!(recruiters.len(), 5);
+        for (template, x, y, script) in BALING_RECRUITERS {
+            let found: Vec<&&NpcSpawn> = recruiters.iter().filter(|n| n.script == script).collect();
+            assert_eq!(found.len(), 1, "{script}");
+            let n = found[0];
+            assert_eq!((n.template, n.x, n.y, n.kind), (template, x, y, 3), "{script}");
+            let ((rx, ry), cell) = jx_data::locate(x, y);
+            let grid = map.obstacles.get(&(rx, ry)).unwrap_or_else(|| panic!("{script}: no obstacle grid"));
+            assert!(!jx_data::is_blocked(grid, cell), "{script}: spawn cell blocked");
+        }
+        let old_script = r"\script\两湖区\巴陵县\npc\巴陵县_酒店老板对话.lua";
+        assert_eq!(map.npcs.iter().filter(|n| n.script == old_script).count(), 1);
+        let unchanged_hotel = map.npcs.iter().find(|n| n.script == old_script).unwrap();
+        assert_eq!((unchanged_hotel.template, unchanged_hotel.x, unchanged_hotel.y), (212, 51371, 99857));
+    }
+
     #[test]
     fn baling_loads_its_npcs() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
