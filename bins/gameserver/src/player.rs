@@ -75,18 +75,45 @@ pub fn eqt_limit_satisfied(limit: i32, weapon: Option<(u8, u8)>) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SkillLevelEffect {
     pub cost: Option<i32>,
-    pub dmg_min: i32,
-    pub dmg_max: i32,
     pub phys_enhance_pct: Option<i32>,
+    pub physics: DamageRange,
+    pub cold: DamageRange,
+    pub fire: DamageRange,
+    pub light: DamageRange,
+    pub poison: Option<PoisonPacket>,
 }
 
-const SKILL_FLAT_DAMAGE_KINDS: [&str; 4] = [
-    "physicsdamage_v",
-    "firedamage_v",
-    "colddamage_v",
-    "lightingdamage_v",
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DamageRange {
+    pub min: i32,
+    pub max: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoisonPacket {
+    pub damage: i32,
+    pub duration: i32,
+    pub interval: i32,
+}
+
+impl SkillLevelEffect {
+    pub fn has_elemental_packet(&self) -> bool {
+        self.cold.max > 0 || self.fire.max > 0 || self.light.max > 0 || self.poison.is_some()
+    }
+}
+
+const SKILL_DAMAGE_KINDS: [&str; 5] = [
+    SKILL_PHYSICS_FLAT_KIND,
+    SKILL_COLD_KIND,
+    SKILL_FIRE_KIND,
+    SKILL_LIGHT_KIND,
+    SKILL_POISON_KIND,
 ];
 const SKILL_PHYSICS_FLAT_KIND: &str = "physicsdamage_v";
+const SKILL_COLD_KIND: &str = "colddamage_v";
+const SKILL_FIRE_KIND: &str = "firedamage_v";
+const SKILL_LIGHT_KIND: &str = "lightingdamage_v";
+const SKILL_POISON_KIND: &str = "poisondamage_v";
 const SKILL_ENHANCE_KIND: &str = "physicsenhance_p";
 const SKILL_COST_KIND: &str = "skill_cost_v";
 const WEAPON_SLOT: usize = 2;
@@ -114,7 +141,7 @@ fn load_skill_formulas(
             .collect();
         let has_damage = names
             .iter()
-            .any(|n| n == SKILL_ENHANCE_KIND || SKILL_FLAT_DAMAGE_KINDS.contains(&n.as_str()));
+            .any(|n| n == SKILL_ENHANCE_KIND || SKILL_DAMAGE_KINDS.contains(&n.as_str()));
         if !has_damage {
             continue;
         }
@@ -123,7 +150,7 @@ fn load_skill_formulas(
             .filter(|n| {
                 n == SKILL_ENHANCE_KIND
                     || n == SKILL_COST_KIND
-                    || SKILL_FLAT_DAMAGE_KINDS.contains(&n.as_str())
+                    || SKILL_DAMAGE_KINDS.contains(&n.as_str())
             })
             .collect();
         let max_level = tab.get_int(row, "MaxLevel", 0).clamp(1, SKILL_FORMULA_LEVEL_CAP);
@@ -147,33 +174,35 @@ fn build_skill_effects(
     let mut effects = Vec::with_capacity(max_level as usize);
     for lv in 0..max_level as usize {
         let mut effect = SkillLevelEffect::default();
-        let mut phys_flat = (0i32, 0i32);
         for name in names {
             let kind = name.as_str();
-            let flat = SKILL_FLAT_DAMAGE_KINDS.contains(&kind);
-            if !flat && kind != SKILL_ENHANCE_KIND && kind != SKILL_COST_KIND {
-                continue;
-            }
             let Some(v) = data.get(name).and_then(|rows| rows.get(lv)).copied().flatten() else {
                 return Err(format!("{name} level {} returned nothing", lv + 1));
             };
-            let (lo, hi) = (v[0].floor() as i32, v[2].floor() as i32);
-            if kind == SKILL_PHYSICS_FLAT_KIND {
-                phys_flat = (lo, hi);
-                effect.phys_enhance_pct = None;
-            } else if flat {
-                effect.dmg_min = effect.dmg_min.saturating_add(lo);
-                effect.dmg_max = effect.dmg_max.saturating_add(hi);
-            } else if kind == SKILL_ENHANCE_KIND {
-                effect.phys_enhance_pct = Some(lo);
-                phys_flat = (0, 0);
-            } else {
-                effect.cost = Some(lo);
+            let (lo, mid, hi) = (v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32);
+            let range = DamageRange { min: lo, max: hi.max(lo) };
+            match kind {
+                SKILL_PHYSICS_FLAT_KIND => {
+                    effect.physics = range;
+                    effect.phys_enhance_pct = None;
+                }
+                SKILL_ENHANCE_KIND => {
+                    effect.phys_enhance_pct = Some(lo);
+                    effect.physics = DamageRange::default();
+                }
+                SKILL_COLD_KIND => effect.cold = range,
+                SKILL_FIRE_KIND => effect.fire = range,
+                SKILL_LIGHT_KIND => effect.light = range,
+                SKILL_POISON_KIND => {
+                    effect.poison = (lo > 0).then_some(PoisonPacket {
+                        damage: lo,
+                        duration: mid,
+                        interval: hi.max(1),
+                    });
+                }
+                _ => effect.cost = Some(lo),
             }
         }
-        effect.dmg_min = effect.dmg_min.saturating_add(phys_flat.0);
-        effect.dmg_max = effect.dmg_max.saturating_add(phys_flat.1);
-        effect.dmg_max = effect.dmg_max.max(effect.dmg_min);
         effects.push(effect);
     }
     Ok(effects)

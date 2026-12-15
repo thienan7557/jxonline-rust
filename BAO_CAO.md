@@ -2127,3 +2127,60 @@ Nguồn chỉ đọc `server clone/server1/script/<cùng đường dẫn tương
 - **Parser client**: không sửa `bins/client/src/mapobj.rs` (parser tách theo khoảng trắng rồi đổi `_` → khoảng trắng; phía server đổi khoảng trắng trong bản dịch thành `_` như cũ nên tên tiếng Việt có dấu/khoảng trắng parse đúng). Chỉ thêm 1 assertion vào test `parses_server_obj_lines` với dòng `obj 9 127376 167568 39 box Điểm_truyền_tống` → `Điểm truyền tống`.
 - **Test**: `vi_overlay::tests::real_overlay_and_keys_in_repository_scripts` bổ sung nguồn `data/server/settings/obj/ObjData.txt` vào danh sách kiểm tra khóa overlay (tên template obj hợp lệ). `listen::tests::obj_lines_translate_names_through_overlay_and_keep_unkeyed_names` (mới, world 25 thật): dòng `obj` portal có `Điểm_truyền_tống` (không còn `传送点`), id/tọa độ/template/kind giữ nguyên; obj tên `未翻译名称` không có khóa vẫn giữ nguyên Hán. Cập nhật kỳ vọng 2 dòng trong `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time` từ `紫烟玉佩` sang `Tử_Yên_Ngọc_Bội` (tên item/event và `ObjInstance.name` vẫn là `紫烟玉佩`). Hồi quy portal/task47/client parse xanh; gate `~/harness/gates/verify.sh .` chạy trước commit.
 - **Giới hạn còn lại**: các tên template obj chưa có khóa overlay vẫn hiển thị chữ Hán trên client cho tới lượt quét tên sau; không dịch 333 template `ObjData.txt`, chỉ 26 template có instance interactive thật trong map đã nạp. Commit local-only, chưa push.
+
+## M-combat2 — kháng hệ của quái và sát thương độc theo thời gian
+
+Thay dòng "LỆCH TẠM" (cộng gộp không kháng) của M2.6a cho phần nguyên tố và `poisondamage_v`. Phạm vi: **chỉ mục tiêu là NPC, chỉ chiêu chủ động có công thức**.
+
+### Ngữ nghĩa gốc đã chốt (trước khi code)
+
+Trích từ `original-jxonline-minhphung/server/LINUX/Core/` (`KNpc.cpp` trùng nội dung với `shared/Core/Src/KNpc.cpp`).
+
+| Điểm | Gốc | Vị trí C++ |
+|---|---|---|
+| Nguồn kháng | cột `FireResist`/`ColdResist`/`LightResist`/`PoisonResist` của `NpcS.txt` là chuỗi tham số, truyền vào `GetNpcLevelData(level, name, "b\|k")` của `LevelScript` = `floor(k·level + b)`; chuỗi ngắn hơn 3 ký tự hoặc không có script ⇒ 0 | `KNpcTemplate.cpp:275-285`, `306-320`; `script/npclevelscript/standard.lua`, `army.lua` |
+| Trần riêng | cột `FireResistMax`/`ColdResistMax`/`LightResistMax`/`PoisonResistMax`, **mặc định 0** (thiếu cột ⇒ kháng dương bị kẹp về 0) | `KNpcTemplate.cpp:111-114` |
+| Kẹp | `if (nRes > ResistMax) nRes = ResistMax; if (nRes > MAX_RESIST) nRes = MAX_RESIST;`, `MAX_RESIST = 95`; **không kẹp dưới** (kháng âm tăng damage) | `KNpc.cpp:2206-2214` (lửa; các hệ khác cùng dạng), `GameDataDef.h:128` |
+| Áp kháng | `nDamage = nDamage * (100 - nRes) / 100;` chia nguyên, cắt về 0, từng packet riêng | `KNpc.cpp:2314` |
+| Thứ tự packet | vật lý, băng, lửa, lôi, độc, magic; mỗi packet một lần `CalcDamage` (roll riêng `nMin + g_Random(nMax-nMin)`) | `KNpc.cpp:2400-2437` |
+| Ý nghĩa `poisondamage_v` | `nValue[0]` = damage mỗi lần, `nValue[1]` = thời lượng (frame), `nValue[2]` = chu kỳ (frame, tối thiểu 1) | `KNpc.cpp:2415-2417`, `2567-2575` |
+| Lúc trúng | packet độc gây **ngay một lần** `nValue[0]` (min = max, không roll), có kháng độc | `KNpc.cpp:2412` |
+| Tick | mỗi frame `nTime--`; nếu `nTime % chu_kỳ == 0` thì `CalcDamage(..., nValue[0], nValue[0], damage_poison, ...)`, tức **mỗi tick lại qua kháng độc của mục tiêu**; damage mỗi tick **không giảm dần** | `KNpc.cpp:783-793` |
+| Trúng lại khi còn độc | không thay thế mà trộn: `d = ((c1+c2)·d1/c1 + (c1+c2)·d2/c2)/2`, `t = (t1·d1·c2 + t2·d2·c1)/(d1·c2 + d2·c1)`, `c = (c1+c2)/2`; hết hạn (`nTime == 0`) thì đặt mới | `KNpc.cpp:2413-2434` |
+| Người gây độc | `m_nLastPoisonDamageIdx = nAttacker` mỗi packet độc > 0 ⇒ người gây độc gần nhất | `KNpc.cpp:2283` |
+| Chết / hồi sinh | chết tắt `m_ProcessState`; hồi sinh gọi `ClearNormalState` (xoá `m_PoisonState`) | `KNpc.cpp:943+`, `1410`, `5670+` |
+
+Trường độc của các chiêu Đường Môn (đọc từ script gốc): 47 `夺魂箭.lua` = `(1+floor(lv/2), 100, 10)`; 50 `双向箭.lua` = `(1+lv, 120, 15)`; 54 `漫天花雨.lua` = `(3+lv, 180, 18)`.
+
+### Triển khai
+
+- `combat.rs`: `NpcTemplate.resist` (4 cột tham số + 4 cột Max từ `NpcS.txt`), `NpcInstance.resist` tính lúc dựng NPC (cả `build_npcs` và `build_dynamic_npc`) qua `NpcLevelScriptEvaluator::eval_resist` gọi đúng `GetNpcLevelData` của script gốc.
+- `player.rs::SkillLevelEffect` giữ từng packet (`physics`/`cold`/`fire`/`light`/`poison`) thay cho một cặp `dmg_min/dmg_max` gộp. `poisondamage_v` thành trường damage hợp lệ, nên 4 chiêu chỉ-có-độc trước đây rơi vào công thức tạm `base + lv·8` nay vào bảng công thức: 74, 199, 200, 203.
+- `combat.rs::skill_formula_damage`: roll từng packet, packet băng/lửa/lôi áp kháng tương ứng, cộng thêm packet độc lúc trúng. Packet script đầu tiên roll bằng seed cũ (chiêu một packet giữ nguyên số roll), các packet sau dùng seed riêng. Nhánh `physicsenhance_p` không đổi. Chiêu có packet nguyên tố có thể ra 0 damage sau kháng; chiêu khác và đánh thường giữ sàn 1.
+- `NpcInstance.poison: Option<PoisonState>` (frame hết hạn, damage/tick, chu kỳ, account + character_id người gây độc). `receive_poison` làm đặt mới/trộn; `tick_npcs` tick độc trước máy trạng thái (quái đang Hurt/Attack vẫn mất máu) theo `(expires_at - now) % chu_kỳ == 0`.
+- Kill do độc: `tick_npcs` trả `Vec<PoisonKill>`, `listen.rs::settle_poison_kills` chạy sau khi nhả khoá `accounts`. **EXP**: kill trực tiếp hiện ghi cho account phát lệnh `attack` hạ quái (last hitter, `add_combat_exp`); kill do độc làm tương tự cho **nhân vật gây độc gần nhất** (khớp cả `character_id`), gồm `OnDeath`, thông báo luyện công, `persist` và rơi đồ (dùng chung `spawn_kill_drops`). Người gây độc đã offline ⇒ quái vẫn chết và rơi đồ, không ai nhận EXP.
+- Client không sửa: tick và kill do độc đi qua `pending_events` bằng dòng `hit`/`kill` sẵn có, hiện ở reply kế tiếp.
+
+### Test chứng minh
+
+- `combat::tests::element_resist_is_loaded_from_real_npcs_txt_by_level_and_capped` (dữ liệu thật, kind 0; băng/lửa/lôi/độc): 白虎 lv20 = 10/19/0/10; 白虎 lv100 = 50/**90**/0/50 (95 kẹp bởi `FireResistMax=90`); 金钱豹 lv21 = 0/10/10/10; 蜘蛛 lv10 độc = 8; 铜人 lv100 = 95 cả bốn (100 kẹp bởi 95); 练功木桩 (không LevelScript) = 0.
+- `combat::tests::resist_formula_matches_calc_damage_integer_math`: 61@19 = 49, 61@95 = 3, 19@95 = 0, kháng âm 61@−15 = 70, 7@−50 = 10, Max 0 ⇒ 0. (Dữ liệu `NpcS.txt` hiện tại không có kháng âm cho quái; ca âm kiểm ở hàm.)
+- `combat::tests::each_packet_uses_its_own_resistance`: 10 vật lý + 30@10 + 40@19 + 20@−15 + 7@50 = 10+27+32+23+3 = 95; kháng 0 = 107.
+- `combat::tests::receive_poison_sets_then_merges_like_receive_damage`: (4,180,18) trúng lại sau 40 frame ⇒ (8,160,18); (2,t=100,15)+(7,200,5) ⇒ (15,191,10); hết hạn ⇒ đặt mới.
+- `combat::tests::poison_ticks_on_remaining_time_multiples_through_hurt_state_and_clears`: (11,100,15), kháng 19 ⇒ 8 máu tại frame +10,+25,…,+100, quái đang Hurt.
+- `listen::tests::fire_packet_of_skill_45_is_reduced_by_real_npc_fire_resistance_over_protocol`: 45 lv10, roll `r ∈ [110,318)`, 8 frame: lên 东北虎 lv20 (lửa 0) mất đúng `r` như M2.6a; lên 白虎 lv20 (lửa 19) mất đúng `r·81/100`.
+- `listen::tests::poison_of_skill_47_ticks_until_expiry_over_protocol`: 47 lv10; 狐狸 (độc 0) mất 6 tại +10,+20,…,+100 rồi dừng hẳn tới +300; 金钱豹 lv20 (độc 10) mất `6·90/100 = 5` mỗi tick.
+- `listen::tests::poison_rehit_merges_damage_and_duration_like_receive_damage_over_protocol`: trúng lại ở +45 (còn 55) ⇒ 12 máu/tick, chu kỳ 10, còn 77: tick tại +7,+17,…,+77.
+- `listen::tests::poison_kill_rewards_the_last_poisoner_like_a_direct_kill_over_protocol`: hai người lần lượt gây độc, chết bởi tick ⇒ chỉ người sau nhận 37 EXP, `OnDeath` chạy cho người sau, reply `npcs` của họ có `hit … 0 …` và `kill …`.
+
+Kỳ vọng cũ phải sửa: chỉ ca 47 lv1 trong `script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol`, từ `roll[19,28)` thành `roll[19,28) + 1`. Lý do không phải kháng (quái mẫu kháng 0) mà là packet độc lúc trúng của 47 lv1 = 1 (`KNpc.cpp:2412`). Kỳ vọng 45 và 46 giữ nguyên.
+
+### Lệch còn lại
+
+- **Kháng của người chơi khi quái đánh chưa làm** (quái vẫn chỉ đánh vật lý `min_dmg..max_dmg`, không chiêu, không độc lên người chơi).
+- Packet vật lý (enhance và `physicsdamage_v`) chưa qua `PhysicsResist`, giữ công thức M2.6a-fix2 theo phạm vi lát này.
+- Chưa có: đóng băng từ `colddamage_v.nValue[1]`, giáp hệ, mana shield, phản damage, `m_Current*Damage`/`*Enhance` từ trang bị và buff (gồm 55/57), `PoisonTimeReducePercent`.
+- EXP gốc chia theo tỉ lệ damage (`m_cDeathCalcExp.AddDamage`); engine này vẫn last-hitter / last-poisoner.
+- Ngưỡng chết giữ `hp <= 0` như engine hiện tại (gốc `m_CurrentLife < 0`). Tick độc không tạo aggro, không hút máu/mana. Trạng thái độc chỉ ở runtime, không lưu DB.
+
+Commit local-only, chưa push (`git fetch origin` báo `Repository not found`; rebase-guard trên local refs: `origin/dev` là tổ tiên của HEAD).

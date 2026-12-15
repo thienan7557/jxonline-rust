@@ -7,7 +7,156 @@ use jx_data::{is_blocked, locate, DataRoot, Obstacles, TabFile};
 
 use crate::listen::Account;
 use crate::lua_vm::{NpcComputedStats, NpcFormulaParams, NpcLevelScriptEvaluator};
+use crate::player::{DamageRange, PoisonPacket, SkillLevelEffect};
 use crate::region::LoadedMap;
+
+pub const MAX_RESIST: i32 = 95;
+
+#[derive(Clone, Debug, Default)]
+pub struct ResistColumn {
+    pub param: String,
+    pub max: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ResistParams {
+    pub cold: ResistColumn,
+    pub fire: ResistColumn,
+    pub light: ResistColumn,
+    pub poison: ResistColumn,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ElementResist {
+    pub cold: i32,
+    pub fire: i32,
+    pub light: i32,
+    pub poison: i32,
+}
+
+pub fn effective_resist(current: i32, template_max: i32) -> i32 {
+    current.min(template_max).min(MAX_RESIST)
+}
+
+pub fn apply_resist(damage: i32, resist: i32) -> i32 {
+    (i64::from(damage) * (100 - i64::from(resist)) / 100).clamp(0, i64::from(i32::MAX)) as i32
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoisonState {
+    pub damage: i32,
+    pub interval: i32,
+    pub applied_at: u64,
+    pub expires_at: u64,
+    pub account: String,
+    pub character_id: i64,
+}
+
+pub fn receive_poison(
+    current: Option<&PoisonState>,
+    packet: PoisonPacket,
+    now: u64,
+    account: &str,
+    character_id: i64,
+) -> Option<PoisonState> {
+    let active = current.and_then(|p| {
+        let remaining = p.expires_at.saturating_sub(now);
+        (remaining > 0).then_some((p, remaining as i64))
+    });
+    let (damage, time, interval) = match active {
+        None => (i64::from(packet.damage), i64::from(packet.duration), i64::from(packet.interval)),
+        Some((p, t1)) => {
+            let (d1, c1) = (i64::from(p.damage), i64::from(p.interval));
+            let (d2, t2, c2) = (i64::from(packet.damage), i64::from(packet.duration), i64::from(packet.interval));
+            if c1 > 0 && c2 > 0 && d1 > 0 && d2 > 0 {
+                (
+                    ((c1 + c2) * d1 / c1 + (c1 + c2) * d2 / c2) / 2,
+                    (t1 * d1 * c2 + t2 * d2 * c1) / (d1 * c2 + d2 * c1),
+                    (c1 + c2) / 2,
+                )
+            } else {
+                (d1, t1, c1)
+            }
+        }
+    };
+    (time > 0).then(|| PoisonState {
+        damage: damage.min(i64::from(i32::MAX)) as i32,
+        interval: interval.clamp(1, i64::from(i32::MAX)) as i32,
+        applied_at: now,
+        expires_at: now.saturating_add(time as u64),
+        account: account.to_string(),
+        character_id,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct PoisonKill {
+    pub account: String,
+    pub character_id: i64,
+    pub npc_id: u32,
+    pub exp: i32,
+    pub npc_level: i16,
+    pub npc_name: String,
+    pub npc_world: i32,
+    pub npc_x: i32,
+    pub npc_y: i32,
+    pub has_drops: bool,
+    pub script: String,
+}
+
+fn tick_poison(
+    npc: &mut NpcInstance,
+    now: u64,
+    accounts: &mut HashMap<String, Account>,
+) -> Option<PoisonKill> {
+    let poison = npc.poison.as_ref()?;
+    if now <= poison.applied_at {
+        return None;
+    }
+    let Some(remaining) = poison.expires_at.checked_sub(now) else {
+        npc.poison = None;
+        return None;
+    };
+    let due = remaining % poison.interval.max(1) as u64 == 0;
+    let damage = if due { apply_resist(poison.damage, npc.resist.poison) } else { 0 };
+    let (account, character_id) = (poison.account.clone(), poison.character_id);
+    if remaining == 0 {
+        npc.poison = None;
+    }
+    if damage <= 0 {
+        return None;
+    }
+    npc.hp = (npc.hp - damage).max(0);
+    if let Some(role) = accounts
+        .get_mut(&account)
+        .and_then(|a| a.role.as_mut())
+        .filter(|r| r.character_id == character_id)
+    {
+        role.pending_events.push(format!("hit {} {damage} {} {}", npc.id, npc.hp, npc.hp_max));
+    }
+    if npc.hp > 0 {
+        return None;
+    }
+    npc.state = NpcState::Dead {
+        death_tick: now,
+        revive_at: now + npc.revive_ticks,
+    };
+    npc.aggro = None;
+    npc.poison = None;
+    Some(PoisonKill {
+        account,
+        character_id,
+        npc_id: npc.id,
+        exp: npc.exp,
+        npc_level: npc.level,
+        npc_name: npc.name.clone(),
+        npc_world: npc.world,
+        npc_x: npc.x,
+        npc_y: npc.y,
+        has_drops: npc.has_drops,
+        script: npc.script.clone(),
+    })
+}
 
 #[derive(Clone, Debug)]
 pub struct NpcTemplate {
@@ -19,11 +168,19 @@ pub struct NpcTemplate {
     pub walk_speed: i32,
     pub revive_ticks: u64,
     pub has_drops: bool,
+    pub resist: ResistParams,
 }
 
 #[derive(Default)]
 pub struct NpcTemplateTable {
     rows: Vec<NpcTemplate>,
+}
+
+fn resist_column(tab: &TabFile, row: usize, col: &str) -> ResistColumn {
+    ResistColumn {
+        param: tab.get(row, col).unwrap_or("").trim().to_string(),
+        max: tab.get_int(row, &format!("{col}Max"), 0),
+    }
 }
 
 fn col_f64(tab: &TabFile, row: usize, col: &str, default: f64) -> f64 {
@@ -81,8 +238,15 @@ impl NpcTemplateTable {
                 max_dmg_p2: col_f64(&tab, row, "MaxDamageParam2", 0.0),
                 max_dmg_p3: col_f64(&tab, row, "MaxDamageParam3", 0.0),
             };
+            let resist = ResistParams {
+                cold: resist_column(&tab, row, "ColdResist"),
+                fire: resist_column(&tab, row, "FireResist"),
+                light: resist_column(&tab, row, "LightResist"),
+                poison: resist_column(&tab, row, "PoisonResist"),
+            };
             rows.push(NpcTemplate {
                 name,
+                resist,
                 kind,
                 action_script,
                 level_script,
@@ -162,6 +326,8 @@ pub struct NpcInstance {
     pub next_attack_tick: u64,
     pub patrol_target: Option<(i32, i32)>,
     pub next_patrol_tick: u64,
+    pub resist: ElementResist,
+    pub poison: Option<PoisonState>,
 }
 
 impl NpcInstance {
@@ -232,6 +398,7 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
     }
     let mut eval = NpcLevelScriptEvaluator::new(root);
     let mut cache: HashMap<(i32, i16), NpcComputedStats> = HashMap::new();
+    let mut resist_cache: HashMap<(i32, i16), ElementResist> = HashMap::new();
     let mut out = Vec::new();
     let mut next_id: u32 = 1;
 
@@ -269,6 +436,12 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                     max_dmg: 0,
                 }
             };
+            let resist = match tpl {
+                Some(t) if kind == 0 => *resist_cache
+                    .entry((s.template, lv))
+                    .or_insert_with(|| eval.eval_resist(&t.level_script, lv as i32, &t.resist)),
+                _ => ElementResist::default(),
+            };
             out.push(NpcInstance {
                 id: next_id,
                 world: map.id,
@@ -297,6 +470,8 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                 next_attack_tick: 0,
                 patrol_target: None,
                 next_patrol_tick: 18 + ((next_id as u64 * 17) % 108),
+                resist,
+                poison: None,
             });
             next_id += 1;
         }
@@ -316,8 +491,13 @@ pub fn build_dynamic_npc(
 ) -> Option<NpcInstance> {
     let tpl = templates.get(template_id)?;
     let lv = level.max(1).min(i16::MAX as i32) as i16;
+    let mut eval = NpcLevelScriptEvaluator::new(root);
+    let resist = if tpl.kind == 0 {
+        eval.eval_resist(&tpl.level_script, lv as i32, &tpl.resist)
+    } else {
+        ElementResist::default()
+    };
     let stats = if tpl.kind == 0 {
-        let mut eval = NpcLevelScriptEvaluator::new(root);
         eval.eval(&tpl.level_script, lv as i32, &tpl.params)
     } else {
         NpcComputedStats {
@@ -357,6 +537,8 @@ pub fn build_dynamic_npc(
         next_attack_tick: 0,
         patrol_target: None,
         next_patrol_tick: 18 + ((id as u64 * 17) % 108),
+        resist,
+        poison: None,
     })
 }
 
@@ -386,29 +568,44 @@ pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
     lo + (z % span) as i32
 }
 
-/// Damage of an active skill with a script formula, as `KNpc::AppendSkillEffect`:
-/// the character's physical base only enters when the skill has `physicsenhance_p`
-/// (both bounds scaled by `(100+p)/100`, then one roll in the scaled range); script
-/// `*damage_v` ranges roll on their own and are never scaled by the enhance percent.
+/// Immediate damage of an active skill with a script formula, as `KNpc::AppendSkillEffect` +
+/// `KNpc::ReceiveDamage`: one roll per packet, elemental packets reduced by the target's
+/// resistance, the poison packet's `nValue[0]` dealt once on hit. The character's physical
+/// base only enters when the skill has `physicsenhance_p`. The first script range rolls on
+/// `seed` itself so single-packet skills keep their previous rolls.
 pub fn skill_formula_damage(
-    effect: &crate::player::SkillLevelEffect,
+    effect: &SkillLevelEffect,
     base_min: i32,
     base_max: i32,
+    resist: &ElementResist,
     seed: u64,
 ) -> i32 {
-    let scaled = match effect.phys_enhance_pct {
+    let mut total = match effect.phys_enhance_pct {
         Some(pct) => {
             let scale = |v: i32| ((v as i64) * (100 + pct as i64) / 100) as i32;
             damage_roll(scale(base_min), scale(base_max), seed ^ 0xA55A)
         }
         None => 0,
     };
-    let flat = if effect.dmg_max > 0 {
-        damage_roll(effect.dmg_min, effect.dmg_max, seed)
-    } else {
-        0
-    };
-    scaled.saturating_add(flat)
+    let packets: [(DamageRange, Option<i32>, u64); 4] = [
+        (effect.physics, None, 0x9117),
+        (effect.cold, Some(resist.cold), 0xC01D),
+        (effect.fire, Some(resist.fire), 0xF12E),
+        (effect.light, Some(resist.light), 0x116E),
+    ];
+    let mut first = true;
+    for (range, res, salt) in packets {
+        if range.max <= 0 {
+            continue;
+        }
+        let roll = damage_roll(range.min, range.max, if first { seed } else { seed ^ salt });
+        first = false;
+        total = total.saturating_add(res.map_or(roll, |r| apply_resist(roll, r)));
+    }
+    if let Some(poison) = effect.poison {
+        total = total.saturating_add(apply_resist(poison.damage, resist.poison));
+    }
+    total
 }
 
 pub fn scene_dist(ax: i32, ay: i32, bx: i32, by: i32) -> f64 {
@@ -464,8 +661,15 @@ pub fn tick_npcs(
     obstacles: &HashMap<(i32, i32, i32), Obstacles>,
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
-) {
+) -> Vec<PoisonKill> {
+    let mut poison_kills = Vec::new();
     for npc in npcs.iter_mut() {
+        if !npc.state.is_dead() {
+            if let Some(kill) = tick_poison(npc, now, accounts) {
+                poison_kills.push(kill);
+                continue;
+            }
+        }
         match npc.state {
             NpcState::Dead { revive_at, .. } => {
                 if now >= revive_at {
@@ -474,6 +678,7 @@ pub fn tick_npcs(
                     npc.y = npc.spawn_y;
                     npc.aggro = None;
                     npc.patrol_target = None;
+                    npc.poison = None;
                     npc.next_patrol_tick = now + 54;
                     npc.state = NpcState::Stand;
                 }
@@ -638,6 +843,7 @@ pub fn tick_npcs(
             }
         }
     }
+    poison_kills
 }
 
 #[cfg(test)]
@@ -649,42 +855,136 @@ mod tests {
 
     #[test]
     fn skill_formula_damage_groups_follow_append_skill_effect() {
-        use crate::player::SkillLevelEffect;
+        let none = ElementResist::default();
+        let fire = DamageRange { min: 20, max: 75 };
         let flat = SkillLevelEffect {
             cost: Some(12),
-            dmg_min: 20,
-            dmg_max: 75,
-            phys_enhance_pct: None,
+            fire,
+            ..Default::default()
         };
         let enhance = SkillLevelEffect {
             cost: Some(16),
-            dmg_min: 0,
-            dmg_max: 0,
             phys_enhance_pct: Some(75),
+            ..Default::default()
         };
         let both = SkillLevelEffect {
-            dmg_min: 20,
-            dmg_max: 75,
+            fire,
             phys_enhance_pct: Some(75),
             ..Default::default()
         };
         for seed in 0..500u64 {
             for (bmin, bmax) in [(10, 10), (10, 30), (100, 140)] {
-                let d = skill_formula_damage(&flat, bmin, bmax, seed);
+                let d = skill_formula_damage(&flat, bmin, bmax, &none, seed);
                 assert_eq!(d, damage_roll(20, 75, seed), "flat ignores base {seed}");
                 assert!((20..75).contains(&d), "flat rolls half-open: {d}");
-                let e = skill_formula_damage(&enhance, bmin, bmax, seed);
+                let e = skill_formula_damage(&enhance, bmin, bmax, &none, seed);
                 let (slo, shi) = (bmin * 175 / 100, bmax * 175 / 100);
                 if shi > slo {
                     assert!((slo..shi).contains(&e), "enhance rolls in [scaled_min, scaled_max): {e}");
                 } else {
                     assert_eq!(e, slo);
                 }
-                let b = skill_formula_damage(&both, bmin, bmax, seed);
+                let b = skill_formula_damage(&both, bmin, bmax, &none, seed);
                 assert_eq!(b, e + damage_roll(20, 75, seed), "enhance + script flat");
             }
         }
-        assert_eq!(skill_formula_damage(&enhance, 20, 20, 7), 35);
+        assert_eq!(skill_formula_damage(&enhance, 20, 20, &none, 7), 35);
+    }
+
+    #[test]
+    fn element_resist_is_loaded_from_real_npcs_txt_by_level_and_capped() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let mut eval = NpcLevelScriptEvaluator::new(&root);
+        let mut at = |name: &str, level: i32| {
+            let tpl = table.get(table.find_by_name(name).expect(name)).unwrap();
+            assert_eq!(tpl.kind, 0, "{name}");
+            eval.eval_resist(&tpl.level_script, level, &tpl.resist)
+        };
+        let expect = |cold, fire, light, poison| ElementResist { cold, fire, light, poison };
+        assert_eq!(at("白虎", 20), expect(10, 19, 0, 10));
+        assert_eq!(at("白虎", 100), expect(50, 90, 0, 50));
+        assert_eq!(at("金钱豹", 21), expect(0, 10, 10, 10));
+        assert_eq!(at("蜘蛛", 10), expect(0, 0, 0, 8));
+        assert_eq!(at("铜人", 100), expect(95, 95, 95, 95));
+        assert_eq!(at("练功木桩", 50), expect(0, 0, 0, 0));
+    }
+
+    #[test]
+    fn resist_formula_matches_calc_damage_integer_math() {
+        assert_eq!(apply_resist(61, 0), 61);
+        assert_eq!(apply_resist(61, 19), 49);
+        assert_eq!(apply_resist(61, 95), 3);
+        assert_eq!(apply_resist(19, 95), 0);
+        assert_eq!(apply_resist(61, -15), 70);
+        assert_eq!(apply_resist(7, -50), 10);
+        assert_eq!(effective_resist(38, 75), 38);
+        assert_eq!(effective_resist(80, 75), 75);
+        assert_eq!(effective_resist(99, 120), 95);
+        assert_eq!(effective_resist(38, 0), 0);
+        assert_eq!(effective_resist(-15, 75), -15);
+    }
+
+    #[test]
+    fn each_packet_uses_its_own_resistance() {
+        let fixed = |v| DamageRange { min: v, max: v + 1 };
+        let effect = SkillLevelEffect {
+            physics: fixed(10),
+            cold: fixed(30),
+            fire: fixed(40),
+            light: fixed(20),
+            poison: Some(PoisonPacket { damage: 7, duration: 100, interval: 10 }),
+            ..Default::default()
+        };
+        let resist = ElementResist { cold: 10, fire: 19, light: -15, poison: 50 };
+        for seed in 0..50 {
+            assert_eq!(skill_formula_damage(&effect, 999, 999, &resist, seed), 10 + 27 + 32 + 23 + 3);
+            assert_eq!(skill_formula_damage(&effect, 999, 999, &ElementResist::default(), seed), 107);
+        }
+    }
+
+    #[test]
+    fn receive_poison_sets_then_merges_like_receive_damage() {
+        let packet = |damage, duration, interval| PoisonPacket { damage, duration, interval };
+        let fresh = receive_poison(None, packet(4, 180, 18), 100, "a", 1).unwrap();
+        assert_eq!((fresh.damage, fresh.interval, fresh.expires_at), (4, 18, 280));
+        let same = receive_poison(Some(&fresh), packet(4, 180, 18), 140, "b", 2).unwrap();
+        assert_eq!((same.damage, same.interval, same.expires_at - 140), (8, 18, 160));
+        assert_eq!((same.account.as_str(), same.character_id), ("b", 2));
+        let base = PoisonState { damage: 2, interval: 15, expires_at: 200, ..fresh.clone() };
+        let mixed = receive_poison(Some(&base), packet(7, 200, 5), 100, "a", 1).unwrap();
+        assert_eq!((mixed.damage, mixed.interval, mixed.expires_at - 100), (15, 10, 191));
+        let expired = receive_poison(Some(&fresh), packet(3, 50, 5), 280, "a", 1).unwrap();
+        assert_eq!((expired.damage, expired.interval, expired.expires_at), (3, 5, 330));
+        assert!(receive_poison(None, packet(3, 0, 5), 10, "a", 1).is_none());
+    }
+
+    #[test]
+    fn poison_ticks_on_remaining_time_multiples_through_hurt_state_and_clears() {
+        let (loaded, obstacles) = two_world_setup();
+        let safe = HashMap::new();
+        let mut accounts: HashMap<String, Account> = HashMap::new();
+        let mut npc = make_npc(0);
+        npc.aggro = None;
+        npc.max_dmg = 0;
+        npc.x = npc.spawn_x;
+        npc.y = npc.spawn_y;
+        npc.hp = 1000;
+        npc.hp_max = 1000;
+        npc.resist.poison = 19;
+        npc.state = NpcState::Hurt { until: 10_000 };
+        npc.poison = receive_poison(None, PoisonPacket { damage: 11, duration: 100, interval: 15 }, 500, "gone", 1);
+        let mut npcs = vec![npc];
+        let mut losses = Vec::new();
+        for now in 500..=800u64 {
+            let before = npcs[0].hp;
+            assert!(tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe).is_empty());
+            if npcs[0].hp != before {
+                losses.push((now - 500, before - npcs[0].hp));
+            }
+        }
+        assert_eq!(losses, [10, 25, 40, 55, 70, 85, 100].map(|t| (t, 8)));
+        assert!(npcs[0].poison.is_none());
     }
 
     #[test]
@@ -776,6 +1076,8 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 100_000,
+            resist: ElementResist::default(),
+            poison: None,
         }
     }
 

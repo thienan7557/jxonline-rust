@@ -399,6 +399,36 @@ impl<'a> NpcLevelScriptEvaluator<'a> {
         }
     }
 
+    /// Elemental resistances as `KNpcTemplate::InitNpcLevelData` (`GetNpcLevelData` on the
+    /// `NpcS.txt` column string, 0 when shorter than 3 chars), capped like `KNpc::CalcDamage`.
+    pub fn eval_resist(
+        &mut self,
+        script_vpath: &str,
+        level: i32,
+        p: &crate::combat::ResistParams,
+    ) -> crate::combat::ElementResist {
+        let lv = level.max(1);
+        let key = script_vpath.trim().replace('/', "\\").to_ascii_lowercase();
+        if !key.is_empty() && !self.states.contains_key(&key) {
+            let loaded = self.load_level_script(script_vpath);
+            self.states.insert(key.clone(), loaded);
+        }
+        let state = self.states.get(&key).and_then(|o| o.as_ref());
+        let field = |style: &str, col: &crate::combat::ResistColumn| -> i32 {
+            let current = state
+                .filter(|_| col.param.len() >= 3)
+                .and_then(|st| call_get_npc_level_data(st, lv, style, &col.param))
+                .map_or(0, |v| v as i32);
+            crate::combat::effective_resist(current, col.max)
+        };
+        crate::combat::ElementResist {
+            cold: field("ColdResist", &p.cold),
+            fire: field("FireResist", &p.fire),
+            light: field("LightResist", &p.light),
+            poison: field("PoisonResist", &p.poison),
+        }
+    }
+
     fn load_level_script(&self, vpath: &str) -> Option<LuaState> {
         let code = self.root.read_text(vpath).ok()?;
         let st = LuaState::new().ok()?;
@@ -407,6 +437,28 @@ impl<'a> NpcLevelScriptEvaluator<'a> {
             return None;
         }
         Some(st)
+    }
+}
+
+fn call_get_npc_level_data(st: &LuaState, level: i32, style: &str, param: &str) -> Option<f64> {
+    let cname = CString::new("GetNpcLevelData").unwrap();
+    unsafe {
+        let ty = (st.lib.getglobal)(st.ptr, cname.as_ptr());
+        if ty != LUA_TFUNCTION {
+            (st.lib.settop)(st.ptr, -2);
+            return None;
+        }
+        (st.lib.pushinteger)(st.ptr, level as i64);
+        push_str(st.lib, st.ptr, style);
+        push_str(st.lib, st.ptr, param);
+        if (st.lib.pcallk)(st.ptr, 3, 1, 0, 0, ptr::null()) != 0 {
+            eprintln!("GetNpcLevelData({level}, {style}, {param}): {}", pop_err(st.lib, st.ptr));
+            return None;
+        }
+        let mut ok: c_int = 0;
+        let val = (st.lib.tonumberx)(st.ptr, -1, &mut ok);
+        (st.lib.settop)(st.ptr, -2);
+        (ok != 0).then_some(val)
     }
 }
 
@@ -3713,18 +3765,27 @@ mod tests {
         }
         for (lv, min, max) in [(1, 20, 75), (5, 60, 183), (10, 110, 318)] {
             let e = tables.skill_effect(45, lv).expect("45 formula");
-            assert_eq!((e.dmg_min, e.dmg_max, e.cost, e.phys_enhance_pct), (min, max, Some(12), None), "lv {lv}");
+            assert_eq!((e.fire.min, e.fire.max, e.cost, e.phys_enhance_pct), (min, max, Some(12), None), "lv {lv}");
         }
         // 夺魂箭.lua: physicsenhance_p = 50+25*lv, skill_cost_v = 16
         let e = tables.skill_effect(47, 3).expect("47 formula");
-        assert_eq!((e.phys_enhance_pct, e.cost, e.dmg_max), (Some(125), Some(16), 0));
+        assert_eq!((e.phys_enhance_pct, e.cost, e.physics.max), (Some(125), Some(16), 0));
+        assert_eq!(
+            e.poison,
+            Some(crate::player::PoisonPacket { damage: 2, duration: 100, interval: 10 })
+        );
         for lv in [1, 5, 10] {
             for id in [54u16, 249] {
                 let e = tables.skill_effect(id, lv).expect("flat formula");
                 assert_eq!(e.phys_enhance_pct, None, "{id} lv {lv}");
-                assert!(e.dmg_max > 0, "{id} lv {lv}");
+                assert!(e.physics.max > 0, "{id} lv {lv}");
             }
         }
+        let e = tables.skill_effect(74, 1).expect("poison-only formula");
+        assert_eq!(
+            (e.cost, e.poison),
+            (Some(50), Some(crate::player::PoisonPacket { damage: 7, duration: 200, interval: 5 }))
+        );
         for passive_or_trap in [43u16, 44, 46, 48, 51, 55, 57] {
             assert!(tables.skill_effect(passive_or_trap, 1).is_none(), "{passive_or_trap}");
         }
@@ -4625,6 +4686,8 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 100_000,
+            resist: Default::default(),
+            poison: None,
         }];
         let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
         for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (53, 52032, 101696)] {
@@ -4742,6 +4805,8 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 100_000,
+            resist: Default::default(),
+            poison: None,
         }];
         let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
         for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (131, 50624, 101600)] {

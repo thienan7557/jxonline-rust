@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use jx_data::DataRoot;
 
 use crate::combat::{
-    build_dynamic_npc, build_npcs, check_hit_target, damage_roll, scene_dist, skill_formula_damage, tick_npcs,
+    build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, scene_dist, skill_formula_damage, tick_npcs, PoisonKill,
     NpcInstance, NpcState, NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
@@ -424,17 +424,7 @@ pub fn serve(
             }
             tick_role_timers(&world, &mut accounts, now);
             tick_mission_timers(&world, &mut accounts, now);
-            {
-                let mut npcs = world.npcs.lock().expect("npcs");
-                tick_npcs(
-                    now,
-                    &mut accounts,
-                    &mut npcs,
-                    &world.obstacles,
-                    &world.loaded_worlds,
-                    &world.safe_zones,
-                );
-            }
+            let poison_kills = tick_world_npcs(&world, &mut accounts, now);
             for acc in accounts.values_mut() {
                 if let Some(role) = acc.role.as_mut() {
                     if role.save_pending {
@@ -446,6 +436,7 @@ pub fn serve(
                 }
             }
             drop(accounts);
+            settle_poison_kills(&world, poison_kills, now);
             if now % 90 == 0 {
                 let mut ground = world.ground_items.lock().expect("ground_items");
                 ground.retain(|g| now.saturating_sub(g.spawned_tick) <= 18 * 180);
@@ -455,6 +446,165 @@ pub fn serve(
             }
         }
         thread::sleep(TICK);
+    }
+}
+
+fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: u64) -> Vec<PoisonKill> {
+    let mut npcs = world.npcs.lock().expect("npcs");
+    tick_npcs(
+        now,
+        accounts,
+        &mut npcs,
+        &world.obstacles,
+        &world.loaded_worlds,
+        &world.safe_zones,
+    )
+}
+
+fn kill_temps(stats: &CharacterStats) -> [i32; 3] {
+    [28, 29, 30].map(|tid| stats.task_temps.get(&tid).copied().unwrap_or(0))
+}
+
+fn push_training_progress(stats: &CharacterStats, prev_temps: [i32; 3], msgs: &mut Vec<String>) {
+    for (idx, (tid, label)) in [(28, "Mộc Cọc"), (29, "Bao Cát"), (30, "Mộc Nhân")]
+        .iter()
+        .enumerate()
+    {
+        let cur = stats.task_temps.get(tid).copied().unwrap_or(0);
+        if cur > prev_temps[idx] {
+            if cur >= 50 {
+                let suffix = if *tid == 30 {
+                    " để học Khinh Công!"
+                } else {
+                    "."
+                };
+                msgs.push(format!("Đã hoàn thành 50/50 {label}! Hãy quay lại gặp Võ Sư{suffix}"));
+            } else {
+                msgs.push(format!("Luyện công {label}: {cur}/50"));
+            }
+        }
+    }
+}
+
+fn spawn_kill_drops(
+    world: &World,
+    npc_id: u32,
+    npc_level: i16,
+    npc_world: i32,
+    npc_x: i32,
+    npc_y: i32,
+    now: u64,
+) -> String {
+    let seed = now ^ ((npc_id as u64) << 16) ^ (npc_x as u64);
+    let money_amt = ItemCatalog::roll_money_drop(npc_level, seed);
+    let money_id = world.next_uid.fetch_add(1, Ordering::Relaxed);
+    let mut drops_to_spawn = vec![GroundItem {
+        id: money_id,
+        world: npc_world,
+        x: npc_x,
+        y: npc_y,
+        spawned_tick: now,
+        kind: GroundKind::Money(money_amt),
+    }];
+    let mut drop_notice = format!("Rơi {money_amt} lượng bạc");
+    let item_uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
+    if let Some(item) = world
+        .item_catalog
+        .roll_equip_drop(npc_level, item_uid, seed ^ 0x9933)
+    {
+        let ((rx, ry), cell) = jx_data::locate(npc_x + 28, npc_y + 20);
+        let offset_ok = world
+            .obstacles
+            .get(&(npc_world, rx, ry))
+            .is_some_and(|g| !jx_data::is_blocked(g, cell));
+        let (ix, iy) = if offset_ok {
+            (npc_x + 28, npc_y + 20)
+        } else {
+            (npc_x, npc_y)
+        };
+        drop_notice.push_str(&format!(" và [{}]", item.name));
+        drops_to_spawn.push(GroundItem {
+            id: item_uid,
+            world: npc_world,
+            x: ix,
+            y: iy,
+            spawned_tick: now,
+            kind: GroundKind::Item(item),
+        });
+    }
+    world.ground_items.lock().expect("ground_items").extend(drops_to_spawn);
+    drop_notice
+}
+
+/// Rewards deaths caused by poison ticks like a direct kill, for the character that last
+/// applied the poison. Must be called without holding `accounts` or `npcs`.
+fn settle_poison_kills(world: &World, kills: Vec<PoisonKill>, now: u64) {
+    for kill in kills {
+        let prev_temps = {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts
+                .get(&kill.account)
+                .and_then(|a| a.role.as_ref())
+                .filter(|r| r.character_id == kill.character_id)
+                .map(|r| kill_temps(&r.stats))
+        };
+        let mut script_result = None;
+        if prev_temps.is_some() && !kill.script.is_empty() {
+            match run_role_script(world, &kill.account, &kill.script, "OnDeath", None) {
+                Ok(result) => script_result = Some(result),
+                Err(e) => eprintln!("OnDeath {} after poison kill of npc {}: {e}", kill.script, kill.npc_id),
+            }
+        }
+        let drop_notice = kill.has_drops.then(|| {
+            spawn_kill_drops(world, kill.npc_id, kill.npc_level, kill.npc_world, kill.npc_x, kill.npc_y, now)
+        });
+        let Some(prev_temps) = prev_temps else {
+            continue;
+        };
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let Some(role) = accounts
+            .get_mut(&kill.account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == kill.character_id)
+        else {
+            continue;
+        };
+        let mut death_msgs = Vec::new();
+        let (mut skills_changed, mut bag_changed) = (false, false);
+        if let Some((outcome, snap)) = script_result {
+            death_msgs = outcome.messages;
+            skills_changed = outcome.skills_changed;
+            bag_changed = outcome.bag_changed;
+            role.stats = snap.stats;
+            push_training_progress(&role.stats, prev_temps, &mut death_msgs);
+        }
+        let (gained, levels) = role
+            .stats
+            .add_combat_exp(kill.exp, kill.npc_level as i32, &world.player_tables);
+        if !persist(world, role) {
+            role.save_pending = true;
+        }
+        role.pending_events.push(format!("kill {} {gained} {levels}", kill.npc_id));
+        if skills_changed {
+            let lines = role.stats.skill_lines(&world.player_tables);
+            role.pending_events.push(format!("{lines}skills_end"));
+        }
+        if bag_changed {
+            let lines = role.stats.inv_lines();
+            role.pending_events.push(lines.trim_end_matches('\n').to_string());
+        }
+        if gained > 0 {
+            role.pending_msgs
+                .push(format!("Đánh bại {}, nhận được {gained} điểm kinh nghiệm!", kill.npc_name));
+        }
+        if levels > 0 {
+            role.pending_msgs.push(format!("Chúc mừng bạn đã lên cấp {}!", role.stats.level));
+        }
+        if let Some(notice) = drop_notice {
+            role.pending_msgs.push(format!("{notice} — bấm chuột vào vật phẩm để nhặt!"));
+        }
+        role.pending_msgs.extend(death_msgs);
+        role.stat_dirty = true;
     }
 }
 
@@ -945,6 +1095,7 @@ fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
                 npc.y = npc.spawn_y;
                 npc.aggro = None;
                 npc.patrol_target = None;
+                npc.poison = None;
                 npc.next_patrol_tick = now.saturating_add(54);
                 npc.state = NpcState::Stand;
             }
@@ -2109,11 +2260,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 if role.stats.fight_state == 0 {
                     return "fail safe_zone\n".to_string();
                 }
-                let prev_temps = [
-                    role.stats.task_temps.get(&28).copied().unwrap_or(0),
-                    role.stats.task_temps.get(&29).copied().unwrap_or(0),
-                    role.stats.task_temps.get(&30).copied().unwrap_or(0),
-                ];
+                let prev_temps = kill_temps(&role.stats);
                 let skill_lv = if CharacterStats::is_basic_attack(skill_id) {
                     1
                 } else {
@@ -2175,18 +2322,23 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let was_unaggroed = npc.aggro.is_none();
                 if check_hit_target(player_ar, npc.def, seed) {
                     let dmg = if CharacterStats::is_basic_attack(skill_id) {
-                        base_dmg
+                        base_dmg.max(1)
                     } else if let Some(effect) = effect {
-                        skill_formula_damage(
+                        let total = skill_formula_damage(
                             &effect,
                             role.stats.damage_min(),
                             role.stats.damage_max(),
+                            &npc.resist,
                             seed ^ 0x5C11,
-                        )
+                        );
+                        total.max(if effect.has_elemental_packet() { 0 } else { 1 })
                     } else {
-                        base_dmg + skill_lv * 8
+                        (base_dmg + skill_lv * 8).max(1)
+                    };
+                    if let Some(packet) = effect.and_then(|e| e.poison) {
+                        npc.poison =
+                            receive_poison(npc.poison.as_ref(), packet, now, &name, role.character_id);
                     }
-                    .max(1);
                     npc.hp = (npc.hp - dmg).max(0);
                     if npc.hp <= 0 {
                         npc.state = NpcState::Dead {
@@ -2194,6 +2346,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                             revive_at: now + npc.revive_ticks,
                         };
                         npc.aggro = None;
+                        npc.poison = None;
                         CombatStep::Kill {
                             dmg,
                             hp_max: npc.hp_max,
@@ -2249,25 +2402,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
                             // Commit the script and kill reward in the same snapshot below.
-                            for (idx, (tid, label)) in
-                                [(28, "Mộc Cọc"), (29, "Bao Cát"), (30, "Mộc Nhân")]
-                                    .iter()
-                                    .enumerate()
-                            {
-                                let cur = role.stats.task_temps.get(tid).copied().unwrap_or(0);
-                                if cur > prev_temps[idx] {
-                                    if cur >= 50 {
-                                        let suffix = if *tid == 30 {
-                                            " để học Khinh Công!"
-                                        } else {
-                                            "."
-                                        };
-                                        death_msgs.push(format!("Đã hoàn thành 50/50 {label}! Hãy quay lại gặp Võ Sư{suffix}"));
-                                    } else {
-                                        death_msgs.push(format!("Luyện công {label}: {cur}/50"));
-                                    }
-                                }
-                            }
+                            push_training_progress(&role.stats, prev_temps, &mut death_msgs);
                         }
                     }
                 }
@@ -2337,48 +2472,8 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         ));
                     }
                     if has_drops {
-                        let seed = now ^ ((npc_id as u64) << 16) ^ (npc_x as u64);
-                        let money_amt = ItemCatalog::roll_money_drop(npc_level, seed);
-                        let money_id = world.next_uid.fetch_add(1, Ordering::Relaxed);
-                        let mut drops_to_spawn = vec![GroundItem {
-                            id: money_id,
-                            world: npc_world,
-                            x: npc_x,
-                            y: npc_y,
-                            spawned_tick: now,
-                            kind: GroundKind::Money(money_amt),
-                        }];
-                        let mut drop_notice = format!("Rơi {money_amt} lượng bạc");
-                        let item_uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
-                        if let Some(item) =
-                            world
-                                .item_catalog
-                                .roll_equip_drop(npc_level, item_uid, seed ^ 0x9933)
-                        {
-                            let ((rx, ry), cell) = jx_data::locate(npc_x + 28, npc_y + 20);
-                            let offset_ok = world
-                                .obstacles
-                                .get(&(npc_world, rx, ry))
-                                .is_some_and(|g| !jx_data::is_blocked(g, cell));
-                            let (ix, iy) = if offset_ok {
-                                (npc_x + 28, npc_y + 20)
-                            } else {
-                                (npc_x, npc_y)
-                            };
-                            drop_notice.push_str(&format!(" và [{}]", item.name));
-                            drops_to_spawn.push(GroundItem {
-                                id: item_uid,
-                                world: npc_world,
-                                x: ix,
-                                y: iy,
-                                spawned_tick: now,
-                                kind: GroundKind::Item(item),
-                            });
-                        }
-                        {
-                            let mut ground = world.ground_items.lock().expect("ground_items");
-                            ground.extend(drops_to_spawn);
-                        }
+                        let drop_notice =
+                            spawn_kill_drops(world, npc_id, npc_level, npc_world, npc_x, npc_y, now);
                         out.push_str(&format!(
                             "msg {drop_notice} — bấm chuột vào vật phẩm để nhặt!\n"
                         ));
@@ -3748,6 +3843,8 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 0,
+            resist: Default::default(),
+            poison: None,
         }
     }
 
@@ -4018,23 +4115,254 @@ mod tests {
             s.mana = 500;
             assert_eq!((s.damage_min(), s.damage_max()), (11, 16));
         });
-        // 夺魂箭 lv1: enhance 75% -> bounds 11*175/100=19 .. 16*175/100=28, rolled in [19,28).
+        // 夺魂箭 lv1: enhance 75% -> bounds 11*175/100=19 .. 16*175/100=28, rolled in [19,28),
+        // plus the poison packet's nValue[0] = 1+floor(1/2) = 1 dealt on hit (dummy resist 0).
         let (dmg, hp_delta, mp_delta, frame, out) = attack(&mut session, 47);
         assert_eq!((hp_delta, mp_delta), (dmg, 16), "{out}");
-        assert_eq!(dmg, crate::combat::damage_roll(19, 28, seed_of(frame) ^ 0x5C11 ^ 0xA55A), "{out}");
-        assert!((19..=27).contains(&dmg), "equipped dart 47 lv1 stays in [19,28): {dmg}");
+        assert_eq!(dmg, crate::combat::damage_roll(19, 28, seed_of(frame) ^ 0x5C11 ^ 0xA55A) + 1, "{out}");
+        assert!((20..=28).contains(&dmg), "equipped dart 47 lv1 = [19,28) + 1 poison: {dmg}");
         let mut rolled = std::collections::BTreeSet::new();
         for f in 1000u64..1060 {
             with_role(&world, &mut |s| s.mana = 500);
             world.frames.store(f, Ordering::Relaxed);
             let out = command("attack 9201 47", &mut session, &world);
             if let Some(d) = parse_hit(&out) {
-                assert!((19..=27).contains(&d), "{out}");
-                assert_eq!(d, crate::combat::damage_roll(19, 28, seed_of(f) ^ 0x5C11 ^ 0xA55A), "{out}");
+                assert!((20..=28).contains(&d), "{out}");
+                assert_eq!(d, crate::combat::damage_roll(19, 28, seed_of(f) ^ 0x5C11 ^ 0xA55A) + 1, "{out}");
                 rolled.insert(d);
             }
         }
         assert!(rolled.len() > 1, "range roll must vary: {rolled:?}");
+    }
+
+    const COMBAT2_NPC: u32 = 9251;
+
+    fn place_template_monster(world: &World, name: &str) -> crate::combat::ElementResist {
+        let template = world.npc_templates.find_by_name(name).expect("template in NpcS.txt");
+        let mut npc = {
+            let root = world.root.lock().expect("root");
+            build_dynamic_npc(COMBAT2_NPC, template, 20, 53, 50432, 100864, &root, &world.npc_templates)
+                .expect("template npc")
+        };
+        assert_eq!(npc.kind, 0, "{name}");
+        npc.hp = 1_000_000;
+        npc.hp_max = 1_000_000;
+        npc.def = 0;
+        npc.min_dmg = 0;
+        npc.max_dmg = 0;
+        npc.walk_speed = 0;
+        npc.has_drops = false;
+        npc.script = String::new();
+        let resist = npc.resist;
+        let mut npcs = world.npcs.lock().expect("npcs");
+        npcs.retain(|n| n.id != COMBAT2_NPC);
+        npcs.push(npc);
+        resist
+    }
+
+    fn combat2_player(world: &World, acct: &str, skills: &[(u16, i32)], dart: bool) -> Session {
+        let mut session = Session::default();
+        assert_eq!(command(&format!("register {acct} pw"), &mut session, world), "ok register\n");
+        assert_eq!(command(&format!("login {acct} pw"), &mut session, world), "ok\n");
+        assert!(command(&format!("createchar C{acct} 1 0"), &mut session, world).contains("ok createchar"));
+        assert!(command(&format!("selectchar C{acct}"), &mut session, world).starts_with("ok "));
+        let weapon = dart.then(|| {
+            let idx = world
+                .item_catalog
+                .templates
+                .iter()
+                .position(|t| t.name == "金钱镖")
+                .expect("金钱镖 in catalog");
+            world.item_catalog.make_shop_item(idx, 900_101, 0).expect("dart")
+        });
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let role = accounts.get_mut(acct).and_then(|a| a.role.as_mut()).expect("role");
+        role.stats.level = 20;
+        role.stats.fight_state = 1;
+        role.stats.mana = 100_000;
+        role.stats.mana_max = 100_000;
+        role.stats.equipped[2] = weapon;
+        for &(id, lv) in skills {
+            role.stats.learn_magic(id, lv);
+        }
+        session
+    }
+
+    fn combat2_hits(world: &World, acct: &str, frame: u64) -> bool {
+        let accounts = world.accounts.lock().expect("accounts");
+        let role = accounts.get(acct).and_then(|a| a.role.as_ref()).expect("role");
+        let seed = frame ^ ((COMBAT2_NPC as u64) << 12) ^ (role.x as u64);
+        check_hit_target(role.stats.attack_rating(), 0, seed)
+    }
+
+    fn combat2_attack(world: &World, session: &mut Session, frame: u64, skill: u16) -> i32 {
+        world.frames.store(frame, Ordering::Relaxed);
+        let before = combat2_hp(world);
+        let out = command(&format!("attack {COMBAT2_NPC} {skill}"), session, world);
+        let line = out
+            .lines()
+            .find(|l| l.starts_with(&format!("hit {COMBAT2_NPC} ")))
+            .unwrap_or_else(|| panic!("expected a hit at frame {frame}: {out}"));
+        let dmg: i32 = line.split_whitespace().nth(2).unwrap().parse().unwrap();
+        assert_eq!(before - combat2_hp(world), dmg, "{out}");
+        dmg
+    }
+
+    fn combat2_hp(world: &World) -> i32 {
+        let npcs = world.npcs.lock().expect("npcs");
+        npcs.iter().find(|n| n.id == COMBAT2_NPC).expect("monster").hp
+    }
+
+    fn combat2_tick(world: &World, now: u64) -> i32 {
+        let before = combat2_hp(world);
+        world.frames.store(now, Ordering::Relaxed);
+        let kills = {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_world_npcs(world, &mut accounts, now)
+        };
+        settle_poison_kills(world, kills, now);
+        before - combat2_hp(world)
+    }
+
+    fn combat2_tick_losses(world: &World, after: u64, until: u64) -> Vec<(u64, i32)> {
+        (after + 1..=until)
+            .filter_map(|now| {
+                let lost = combat2_tick(world, now);
+                (lost != 0).then_some((now, lost))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fire_packet_of_skill_45_is_reduced_by_real_npc_fire_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "fr", &[(45, 10)], false);
+        let mut frames = (100u64..).filter(|f| combat2_hits(&world, "fr", *f));
+        for _ in 0..8 {
+            let frame = frames.next().unwrap();
+            let raw = crate::combat::damage_roll(110, 318, frame ^ ((COMBAT2_NPC as u64) << 12) ^ 50432 ^ 0x5C11);
+            assert!((110..318).contains(&raw));
+
+            assert_eq!(place_template_monster(&world, "东北虎").fire, 0);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 45), raw);
+
+            assert_eq!(place_template_monster(&world, "白虎").fire, 19);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 45), raw * 81 / 100);
+        }
+    }
+
+    #[test]
+    fn poison_of_skill_47_ticks_until_expiry_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "po", &[(47, 10)], true);
+        for (name, resist, per_hit) in [("狐狸", 0, 6), ("金钱豹", 10, 5)] {
+            assert_eq!(place_template_monster(&world, name).poison, resist, "{name}");
+            let start = (1000u64..).find(|f| combat2_hits(&world, "po", *f)).unwrap();
+            let roll = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let s = &accounts["po"].role.as_ref().unwrap().stats;
+                let scale = |v: i32| v * 400 / 100;
+                crate::combat::damage_roll(
+                    scale(s.damage_min()),
+                    scale(s.damage_max()),
+                    start ^ ((COMBAT2_NPC as u64) << 12) ^ 50432 ^ 0x5C11 ^ 0xA55A,
+                )
+            };
+            assert_eq!(combat2_attack(&world, &mut session, start, 47), roll + per_hit, "{name}");
+            let expected: Vec<(u64, i32)> = (1..=10).map(|k| (start + 10 * k, per_hit)).collect();
+            assert_eq!(combat2_tick_losses(&world, start, start + 300), expected, "{name}");
+            let npcs = world.npcs.lock().expect("npcs");
+            assert!(npcs.iter().find(|n| n.id == COMBAT2_NPC).unwrap().poison.is_none());
+        }
+    }
+
+    #[test]
+    fn poison_rehit_merges_damage_and_duration_like_receive_damage_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "pm", &[(47, 10)], true);
+        place_template_monster(&world, "狐狸");
+        let first = (1000u64..)
+            .find(|f| combat2_hits(&world, "pm", *f) && combat2_hits(&world, "pm", *f + 45))
+            .unwrap();
+        combat2_attack(&world, &mut session, first, 47);
+        let expected: Vec<(u64, i32)> = (1..=4).map(|k| (first + 10 * k, 6)).collect();
+        assert_eq!(combat2_tick_losses(&world, first, first + 45), expected);
+
+        let second = first + 45;
+        combat2_attack(&world, &mut session, second, 47);
+        {
+            let npcs = world.npcs.lock().expect("npcs");
+            let p = npcs.iter().find(|n| n.id == COMBAT2_NPC).unwrap().poison.clone().unwrap();
+            assert_eq!((p.damage, p.interval, p.expires_at - second), (12, 10, 77));
+        }
+        let expected: Vec<(u64, i32)> = (0..8).map(|k| (second + 7 + 10 * k, 12)).collect();
+        assert_eq!(combat2_tick_losses(&world, second, second + 300), expected);
+    }
+
+    #[test]
+    fn poison_kill_rewards_the_last_poisoner_like_a_direct_kill_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx_poison_kill_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("script")).expect("script dir");
+        std::fs::write(
+            dir.join("script").join("poisondeath.lua"),
+            "function OnDeath()\nSetTaskTemp(28, GetTaskTemp(28) + 1)\nend\n",
+        )
+        .expect("death script");
+        let mut first = combat2_player(&world, "pa", &[(47, 10)], true);
+        let mut last = combat2_player(&world, "pb", &[(47, 10)], true);
+        place_template_monster(&world, "狐狸");
+        let f1 = (1000u64..).find(|f| combat2_hits(&world, "pa", *f)).unwrap();
+        combat2_attack(&world, &mut first, f1, 47);
+        let f2 = (f1 + 1..).find(|f| combat2_hits(&world, "pb", *f)).unwrap();
+        assert!(f2 < f1 + 10, "second poison must land before the first tick");
+        combat2_attack(&world, &mut last, f2, 47);
+
+        let (merged, stats_a, stats_b) = {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            let npc = npcs.iter_mut().find(|n| n.id == COMBAT2_NPC).unwrap();
+            npc.hp = 1;
+            npc.exp = 37;
+            npc.revive_ticks = 100_000;
+            npc.script = r"\script\poisondeath.lua".into();
+            let accounts = world.accounts.lock().expect("accounts");
+            (
+                npc.poison.clone().unwrap(),
+                accounts["pa"].role.as_ref().unwrap().stats.clone(),
+                accounts["pb"].role.as_ref().unwrap().stats.clone(),
+            )
+        };
+        assert_eq!(merged.account, "pb");
+        let mut expected_b = stats_b.clone();
+        let (gained, levels) = expected_b.add_combat_exp(37, 20, &world.player_tables);
+        assert_eq!(gained, 37);
+
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        let losses = combat2_tick_losses(&world, f2, merged.expires_at + 5);
+        assert_eq!(losses.len(), 1, "dies on the first due tick and stops: {losses:?}");
+        assert_eq!(losses[0].1, 1);
+        {
+            let npcs = world.npcs.lock().expect("npcs");
+            let npc = npcs.iter().find(|n| n.id == COMBAT2_NPC).unwrap();
+            assert!(npc.state.is_dead());
+            assert!(npc.poison.is_none());
+        }
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let a = &accounts["pa"].role.as_ref().unwrap().stats;
+            assert_eq!((a.level, a.exp), (stats_a.level, stats_a.exp));
+            assert_eq!(a.task_temps.get(&28), None);
+            let b = &accounts["pb"].role.as_ref().unwrap().stats;
+            assert_eq!((b.level, b.exp), (expected_b.level, expected_b.exp));
+            assert_eq!(b.task_temps.get(&28), Some(&1));
+        }
+        let out = command("npcs 50432 100864 600", &mut last, &world);
+        assert!(out.contains(&format!("hit {COMBAT2_NPC} {} 0 1000000\n", merged.damage)), "{out}");
+        assert!(out.contains(&format!("kill {COMBAT2_NPC} {gained} {levels}\n")), "{out}");
+        assert!(out.contains("Luyện công Mộc Cọc: 1/50"), "{out}");
+        let out = command("npcs 50432 100864 600", &mut first, &world);
+        assert!(!out.contains("kill "), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -6139,6 +6467,8 @@ end\n",
                 next_attack_tick: 0,
                 patrol_target: Some((1, 1)),
                 next_patrol_tick: 0,
+                resist: Default::default(),
+                poison: None,
             });
             npcs.push(NpcInstance {
                 id: 7002,
@@ -6168,6 +6498,8 @@ end\n",
                 next_attack_tick: 0,
                 patrol_target: Some((2, 2)),
                 next_patrol_tick: 0,
+                resist: Default::default(),
+                poison: None,
             });
             npcs.push(NpcInstance {
                 id: 7003,
@@ -6197,6 +6529,8 @@ end\n",
                 next_attack_tick: 0,
                 patrol_target: Some((3, 3)),
                 next_patrol_tick: 0,
+                resist: Default::default(),
+                poison: None,
             });
         }
         let mut pv = ScriptPlayerView {
