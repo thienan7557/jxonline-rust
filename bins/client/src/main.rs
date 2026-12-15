@@ -14,6 +14,7 @@ mod npcres;
 mod pathfind;
 mod settings_ui;
 mod shop_ui;
+mod skillfx;
 mod ui;
 mod world;
 
@@ -769,6 +770,7 @@ struct Sync {
     incoming_dlg_text: Option<String>,
     incoming_dlg_opts: Vec<String>,
     combat_events: Vec<CombatEvent>,
+    fx: skillfx::FxQueue,
     pending_warp: Option<(i32, i32, i32)>,
     pending_jump_land: Option<Vec2>,
     /// server rejected our position; go back here
@@ -886,6 +888,7 @@ fn main() {
         .insert_resource(npcres::NpcTables::default())
         .insert_resource(PlayerRes::default())
         .insert_resource(hud_ui::SkillCatalog::default())
+        .insert_resource(skillfx::FxTable::default())
         .insert_resource(hud_ui::PlayerStats::default())
         .insert_resource(hud_ui::InGameUiState::default())
         .insert_resource(hud_ui::HudActions::default())
@@ -950,6 +953,7 @@ fn main() {
                 report,
                 (show_npcs, interpolate_npcs, animate_npcs, sync_ground_drops).chain(),
                 animate_floating_text,
+                skillfx::run,
                 world::stream,
                 (autologin, panel_driver, shot).chain(),
             ),
@@ -977,6 +981,7 @@ fn setup(
     commands.insert_resource(npcres::NpcTables::load(&files));
     commands.insert_resource(PlayerRes::load(&files));
     commands.insert_resource(hud_ui::SkillCatalog::load(&files));
+    commands.insert_resource(skillfx::FxTable::load(&files));
     commands.insert_resource(ObjCatalog::load(&files));
     let mut audio = audio::Audio::start(files.clone());
     audio.play_title_music();
@@ -1555,6 +1560,7 @@ fn network(
         }
         if parts.first() == Some(&"hit") && parts.len() >= 3 {
             let n = |i: usize| parts[i].parse::<i32>().unwrap_or(0);
+            sync.fx.on_reply(n(1) as u32);
             sync.combat_events.push(CombatEvent::Hit {
                 id: n(1) as u32,
                 dmg: n(2),
@@ -1563,6 +1569,7 @@ fn network(
         }
         if parts.first() == Some(&"miss") && parts.len() >= 2 {
             if let Ok(id) = parts[1].parse::<u32>() {
+                sync.fx.on_reply(id);
                 sync.combat_events.push(CombatEvent::Miss { id });
             }
             continue;
@@ -2582,7 +2589,7 @@ fn walk(
                 } else {
                     53
                 };
-                let range = if use_skill == 45 { 360.0 } else { 88.0 };
+                let range = if matches!(use_skill, 45 | 47) { 360.0 } else { 88.0 };
                 if to.length() <= range {
                     p.target = None;
                     p.path.clear();
@@ -2609,6 +2616,7 @@ fn walk(
                             p.attack_anim_t = 12.0 / 18.0;
                             p.anim_t = 0.0;
                             p.pending_oneshot_sfx = Some(act);
+                            sync.fx.note_cast(use_skill, aid, p.pos, goal);
                             let _ = net.tx.send(format!("attack {aid} {use_skill}"));
                         }
                     }

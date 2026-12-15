@@ -686,3 +686,37 @@ Script repo (`data/server/script`, grep toàn bộ) chỉ có hai file chạm h�
 - `GetCurTimerId` (C++ `LuaGetCurTimerId`) chưa đăng ký — script repo không gọi.
 - Id 3–7 của `TimerTask.txt` (mission/PK/稻香村/龙泉村) đã nạp nhưng không có đường `SetTimer` tới chúng trong script repo (script 稻香村/龙泉村 chỉ có ở server1).
 - Lúc `pending_close` (DB lỗi khi ngắt kết nối) hẹn giờ lưu theo rest tại thời điểm đó.
+
+## M2.6b — hiệu ứng đạn chiêu chủ động 45 霹雳弹 / 47 夺魂镖 ở client
+
+### Ánh xạ dữ liệu (chỉ đọc `data/client/settings/{Skills,Missles}.txt`, hai file khớp byte với bản server)
+
+- Skill → missile: cột `ChildSkillId` của `Skills.txt` là **id missile** khi `MisslesForm=1` (`KMissleSkill::CreateMissle(.., m_nChildSkillId, ..)` → `g_MisslesLib[m_nChildSkillId]`, `original-jxonline-minhphung/shared/Core/Src/Skill/KMissleSkill.cpp:324,1031`). Đối chiếu dữ liệu: 74 skill có `SkillName` trùng `MissleName` của dòng `ChildSkillId`; 37 skill form-1 còn lại tên khác (biến thể `npc`/`伤害`/`炸开`…), không liên quan 45/47.
+  - 45 霹雳弹: `MisslesForm=1, ChildSkillId=35` → `Missles.txt` id **35 霹雳弹**: `MoveKind=7` (Parabola), `Speed=16`, `LifeTime=60`, `MissleHeight=10`, `ColFollowTarget=1`, bay `AnimFile2=\spr\skill\唐门\tm_03_霹雳弹.spr` (`10,1,1` = 10 khung, 1 hướng, 1 tick/khung), nổ `AnimFile4=\spr\skill\天忍\mag_bz_huo1_爆炸效果.spr` (`6,1,2`).
+  - 47 夺魂镖: `ChildSkillId=36` → id **36 夺魂镖**: `MoveKind=1` (Line), `Speed=18`, `LifeTime=25`, `ColFollowTarget=1`, bay `\spr\skill\唐门\tm_04_夺魂箭.spr` (`8,1,1`), **không có** sprite nổ.
+  - Thứ tự trạng thái ảnh theo `KMissle` (`MS_DoWait, MS_DoFly, MS_DoVanish, MS_DoCollision`): `AnimFile2` = bay, `AnimFile4` = nổ khi chạm. `AnimFileInfo` = `tổng khung, số hướng, tick/khung` (`KMissle.cpp:155`), tick = 18/s (`GAME_FPS`).
+- Sprite: **cả 3 file đã có sẵn trong repo** (`data/client/Spr/skill/唐门/tm_03_霹雳弹.spr`, `tm_04_夺魂箭.spr`, `data/client/Spr/skill/天忍/mag_bz_huo1_爆炸效果.spr`; số khung/hướng đúng khai báo, có test) → **không trích thêm từ pak** (0 file, 0 B).
+
+### Điểm nối hiển thị
+
+- Module mới `bins/client/src/skillfx.rs` (bảng `FxTable` nạp ở `setup`, system `skillfx::run`, hàng đợi `FxQueue` nằm trong `Sync`). Chỉ chiêu trong `FX_SKILLS = [45, 47]` có đạn; chiêu khác và đánh thường (53) giữ nguyên, không spawn gì.
+- `main.rs` (điểm nối tối thiểu): `walk` ghi cast ngay lúc gửi `attack <id> <skill>` (`sync.fx.note_cast`, ~`main.rs:2619`); `network` khi nhận `hit`/`miss` của đúng NPC đó mới phát đạn (`sync.fx.on_reply`, ~`main.rs:1563,1572`) nên cast bị server từ chối (`fail ...`) không vẽ đạn; cast quá 2,5 s không khớp phản hồi thì bỏ. Giao thức/server không đổi (phản hồi `hit`/`miss` đã có id NPC đủ để ghép).
+- Chuyển động: đường thẳng trong toạ độ scene từ vị trí người chơi tới NPC, `Speed` đơn vị/tick × 18 tick/s, tối đa `LifeTime` tick; đang bay thì bám vị trí hiện tại của NPC và nổ tại chỗ NPC (`ColFollowTarget=1`). Khi tới nơi: phát `AnimFile4` một lượt (6 khung × 2 tick) rồi biến mất; 47 không có ảnh nổ nên biến mất khi chạm. Độ cao `MissleHeight` đổi qua `scene_to_screen`. Vẽ phía trên sprite thế giới (z=120), dưới thanh máu.
+- Đổi hành vi kèm theo: `walk` đứng bắn từ xa 360 đơn vị cho cả 47 (trước chỉ 45; 47 cũ đứng sát 88). Server đã cho phép tầm `AttackRadius 450 + 64`.
+
+### Test
+
+- `cargo test -p client`: 91/91 xanh, gồm 8 test mới `skillfx::tests`: đọc dòng thật của 45/47 từ file thật (sprite, speed, life, khung/hướng/interval, burst có/không); chiêu không có missile (53, 210, 43/44/46/48, 14/194/227/228, id lạ) không spawn; sprite tồn tại và khớp số khung; ghép cast↔phản hồi theo id NPC, hết hạn, giới hạn hàng đợi; tốc độ bay đúng `Speed`, chuyển sang nổ rồi kết thúc, vanish theo `LifeTime`, bám mục tiêu di chuyển.
+- Mức kiểm chứng: logic dữ liệu/chuyển động có unit test; phần vẽ (Bevy) không có harness headless trong repo nên kiểm bằng ảnh chụp từ client thật bên dưới.
+
+### Ảnh (local, `out/` gitignore, không commit)
+
+- `out/shots/m2-skill45-effect.png`: 800x600, nhân vật lv20 đánh 白猪/梅花鹿 ở bãi quái Ba Lăng bằng 45; thấy quả cầu lửa nổ (`mag_bz_huo1`) đè lên mục tiêu cùng chữ sát thương/EXP, đồng thời có quả 霹雳弹 thứ hai ở trạng thái đang bay (log `Phase::Fly`; sprite gốc chỉ 11×10 màu xám nên rất mờ trên nền đất nâu, khó thấy hơn quầng nổ).
+- `out/shots/m2-skill47-effect.png`: 夺魂镖 đang bay tới 白猪 (sprite phi tiêu sáng cạnh mục tiêu, sát thương `-8` vừa hiện).
+- Cách chụp: server `JX_DB_PATH=<tạm>` cổng 0; tài khoản/nhân vật tạo qua giao thức (`register`/`login`/`createchar`); trong DB tạm đặt `level=20`, mana 300, `skills` có {45,47} cấp 1 và vị trí `53 51800 96700` (không dùng đường học chiêu của Đường Môn để khỏi phụ thuộc cốt truyện; không đụng DB thật). Client `JX_AUTOLOGIN` + hook chụp tạm (đã khôi phục, không commit): ép `active_skill`, chọn NPC hostile cách <330 đơn vị làm `attack_target` rồi chụp bằng camera render-target offscreen sau 0,35 s (47) / 1,1 s (45) kể từ lúc đạn xuất hiện (màn hình khoá ⇒ `JX_SHOT` surface ra ảnh đen như các lát trước). Log client không có `missing sprite`. Server dùng bản build riêng ở thư mục tạm để không đụng `target/` của worker song song.
+
+### Giới hạn còn lại
+
+- Chỉ 45/47 có hiệu ứng; các chiêu có missile khác (vd. 14, 194, 227, 228, chiêu phái khác) chưa nối vì chưa có ảnh chụp/kiểm sprite — thêm bằng cách mở rộng `FX_SKILLS` (bảng đã đọc đủ `Missles.txt`; chỉ hỗ trợ sprite 1 hướng, đạn nhiều hướng bị bỏ qua thay vì vẽ sai).
+- `MoveKind=7` (Parabola) của 霹雳弹 hiện vẽ đường thẳng, chưa có độ cong theo `Zspeed/Zacc`; chưa vẽ vầng sáng `RedLum/GreenLum/BlueLum/LightRadius`, chưa phát âm thanh `SndFile2` / sound cast, chưa có knockback.
+- Chữ sát thương/âm hit vẫn hiện ngay lúc server trả `hit` (không chờ đạn chạm đích).
