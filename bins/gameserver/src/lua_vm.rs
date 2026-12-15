@@ -2189,7 +2189,7 @@ mod tests {
             rank: 1,
             fight_state: 0,
             join_messages: 1,
-            repo_loaded: false,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵_职能_五毒散人.lua",

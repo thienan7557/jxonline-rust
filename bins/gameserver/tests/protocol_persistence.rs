@@ -676,9 +676,9 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
     let (mut server, port) = start_server(&root, db.path())?;
     let mut a = Client::connect(port, &mut server)?;
     a.command("register recruit pw")?;
-    for (name, series, x, y, npc_name, faction) in [
-        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派"),
-        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮"),
+    for (name, series, x, y, npc_name, faction, warp) in [
+        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派", Some("warp 103 59040 95456")),
+        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮", None),
     ] {
         assert_eq!(a.command("login recruit pw")?, ["ok"]);
         let created = a.command(&format!("createchar {name} {series} 0"))?;
@@ -695,17 +695,31 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
         let talk = a.command(&format!("talk {id}"))?;
         assert_eq!(talk.last().map(String::as_str), Some("ok talk"), "{talk:?}");
         assert!(talk.iter().any(|l| l.starts_with("dlg_text ")), "{talk:?}");
-        let mut warped = false;
+        let mut warps: Vec<String> = Vec::new();
         for _ in 0..8 {
             if a.command("stats")?[0].contains(faction) {
                 break;
             }
             let step = a.command("choose 0")?;
-            warped |= step.iter().any(|l| l.starts_with("warp "));
+            warps.extend(step.into_iter().filter(|l| l.starts_with("warp ")));
         }
         assert!(a.command("stats")?[0].contains(faction), "{name} did not join");
-        assert!(!warped, "{name}: destination world is not loaded, no warp expected");
+        match warp {
+            Some(want) => assert_eq!(warps, [want], "{name}: destination world is loaded, one warp expected"),
+            None => assert!(warps.is_empty(), "{name}: destination world is not loaded, no warp expected: {warps:?}"),
+        }
         assert_eq!(a.command("logout")?, ["ok logout"]);
+        if warp.is_some() {
+            let conn = rusqlite::Connection::open(db.path()).unwrap();
+            let row: (i32, i32, i32, String, i32, i32) = conn
+                .query_row(
+                    &format!("SELECT world,x,y,faction,rev_world,rev_index FROM characters WHERE name='{name}'"),
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )
+                .unwrap();
+            assert_eq!(row, (103, 59040, 95456, "少林派".to_string(), 103, 51), "{name}: persisted join + warp");
+        }
     }
     assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())

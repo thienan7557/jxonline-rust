@@ -1173,3 +1173,60 @@ Trước **1164** (đếm 580 file bằng bộ phân tích ngoài repo) → sau 
 `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 128, jx-data 92, giao thức 11, còn lại 7/2/1/14/10).
 
 - Commit **local-only, chưa push** (theo quy định lượt này).
+
+
+## T2-2d — nạp world 103 (少林派 / Thiếu Lâm) cho NPC tuyển Thiếu Lâm ở Ba Lăng
+
+- Vấn đề: script `巴陵_职能_少林罗汉.lua` (T2-1fix, được kích hoạt thật ở T2-2c) gọi `NewWorld(103, 1845, 2983)` + `SetRevPos(103,51)`, nhưng world 103 không có trong `WorldSet.ini` nên `warped=None`. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, tên Việt minimap và test.
+- Đường dẫn world 103 (kiểm bằng `data/{server,client}/settings/MapList.ini`, GBK): `103=中原北区\少林派\少林派` (không có dòng `103_name`). Lá thư mục là **`少林派`** (đúng tên môn phái, không phải tên chùa khác), không trùng lá với map đã nạp khác (kiểm bằng `find`). `.wor` có ở cả hai pak: `\maps\中原北区\少林派\少林派.wor` (server1 `pak/maps.pak`: 140 B; `Client_VLTK/data/maps.pak`: 138 B; hai bản chỉ khác dòng `event=` — server `少林派`, client `丐帮` — nên **mỗi phía dùng `.wor` của chính nó**). `MapList.ini` (server/client) đã có `103=`, giữ nguyên.
+- `.wor` hai phía cùng `rect=78,81,124,113` (47×33 = 1551 ô), không có `IsInDoor` (ngoài trời).
+
+### Kê khai nguồn (chỉ đọc; trích bằng tool `ext2` ngoài repo dựa trên `jx-pak`, giống T2-2a/T2-2b)
+
+Tool: crate cargo phụ `ext2` ở thư mục tạm (phụ thuộc `crates/jx-pak` theo đường dẫn), lệnh `get <root> <package.ini tuyệt đối> <vpath> <out>` và `scan <root> <package.ini> <base> Region_S|Region_C x0 y0 x1 y1 [out]`; tên đường dẫn mã hoá GBK + `file_name_to_id`. Tái lập: đọc `.wor` → quét `\maps\中原北区\少林派\少林派\v_<yyy>\<xxx>_Region_{S,C}.dat`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/中原北区/少林派/少林派> ground`, rồi chỉ chép file **chưa có** trong repo (xuất ra thư mục tạm vì pak-export ghi đè). Mọi trích xuất làm trước vào thư mục tạm; phần dưới là số đo từ đó, trước khi chép vào repo.
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/中原北区/少林派/少林派.wor` | 1 | 140 B |
+| Server Region_S | `server1/pak/maps.pak`, quét rect: pak có 1108/1551 ô | `.../少林派/少林派/v_<y>/<x>_Region_S.dat` | 1108 | 2.394.438 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` | `data/client/maps/中原北区/少林派/少林派.wor` | 1 | 138 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, quét rect: pak có 1220/1551 ô | `.../少林派/少林派/v_<y>/<x>_Region_C.dat` | 1220 | 8.471.089 B |
+| Client minimap | `Client_VLTK/data/maps.pak` `\maps\中原北区\少林派\少林派24.jpg` (minimap load theo `<tên lá>24.jpg`) | `data/client/maps/中原北区/少林派/少林派24.jpg` | 1 | 459.349 B |
+| Client sprite | `pak-export ground`: 128 tên sprite từ Region_C; 127 có trong pak, thiếu `\system\spr\RegionTileDefault.spr` (như các lát trước) | `data/client/游戏资源/...` | 32 file **mới** (27 đã có và giống hệt; 68 đã có nhưng nội dung khác → giữ bản repo, không ghi đè) | 7.707.117 B |
+| **Tổng** | | | **2363 file** (+1 sửa `WorldSet.ini`) | **19.032.271 B ≈ 19,0 MB** (server 2.394.578 B/1109 file, client 8.930.576 B/1222 file, sprite 7.707.117 B/32 file) |
+
+- Dưới ngưỡng ~2500 file; dung lượng cùng bậc với world 13 (14,6 MB), không bất thường. Mỗi phía riêng: server 1109 file, client 1222 file (gồm `.wor` + minimap jpg, chưa tính 32 sprite).
+- Quét viền rộng (60,60..150,140) phía server cho đúng 1108 ô (không có ô nào ngoài rect); phía client cho **1 ô ngoài rect**: `v_139/076_Region_C.dat` (x=76,y=139). **Không trích** (nằm ngoài rect `.wor`; server không có ô tương ứng).
+- Điểm đến `NewWorld(103, 1845, 2983)` → `(59040, 95456)` nằm ở Region `(115, 93)`: có `v_093/115_Region_S.dat` (2189 B) và `v_093/115_Region_C.dat` (9270 B) trong dữ liệu trích. Ô đích đi được: xác nhận bằng `jx_data::is_blocked` trong test ma trận (mục Test dưới).
+- Phía client repo trước đó chưa có thư mục `中原北区/少林派`; phía server cũng chưa có. Sprite của môn phái `美术图素/门派/少林派/...` đã có sẵn một phần trong repo.
+
+- `data/server/maps/WorldSet.ini`: thêm `World49=103`, `Count=50` (slot 49 ngay sau `World48=49`, CRLF giữ nguyên; diff đúng 2 dòng).
+
+### Boot / test
+
+- Boot server (DB tạm `JX_DB_PATH`, cổng 0, chạy thật): `worlds 50 listed, 46 loaded`; `ok  world 103  slot 49  1551 regions  indoor=false  中原北区\少林派\少林派`; map nạp `world 103  1108 cells  1009 npcs`; `loaded 44 maps, 13738 cells, 14675 npcs`; `lua files 869`. 46 = 50 slot trừ 4 world thiếu `.wor` (63, 64, 88, 89); 44 map nạp thật (trước 43). Suy từ log boot thật, không cộng nhẩm.
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 50 slot, 46 loaded, thêm khẳng định world 103 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Thiếu Lâm đổi sang `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((103, 1845*32, 2983*32))`, người chơi ở `(103, 59040, 95456)`, Region_S đích (115,93) tồn tại và ô đích đi được (`jx_data::is_blocked` = false), vẫn kiểm phái 少林派/chiêu 14,10/rank 1/camp 1/rev (103,51)/số thông báo, `go` lặp không nhân đôi. Các phái chưa nạp khác (Ngũ Độc, Thúy Yên, Côn Lôn, Cái Bang, Võ Đang/Thiên Vương nhánh `loaded_dest` như cũ) giữ kỳ vọng `warped=None` + “Bản đồ N chưa được tải”.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP, boot đọc dữ liệu repo): nhân vật Thiếu Lâm (hệ Kim, series 0, lv10) tìm NPC `少林罗汉` thật trong world 53 bằng `npcs`, `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 103 59040 95456`; sau `logout`, DB tạm có `world=103, x=59040, y=95456, faction=少林派, rev_world=103, rev_index=51`. Cái Bang vẫn không có `warp` (world 183 chưa nạp).
+- Đã kiểm fail-trước: tạm khôi phục `WorldSet.ini` về bản cũ (49 slot, không có world 103; dữ liệu map giữ nguyên) thì cả ba test rớt — boot `left: 49, right: 50`, ma trận `少林派: world 103 missing from WorldSet`, giao thức `left: [] right: ["warp 103 59040 95456"]`; khôi phục entry (so bằng `cmp` với bản lưu) thì xanh.
+- `listen::tests::baling_map_recruiters_are_met_and_join_over_protocol_with_real_map_npcs` (T2-2c, trong tiến trình, tập world nạp giả chỉ có 53) không đổi và vẫn xanh: Thiếu Lâm ở đó vẫn `chưa được tải` vì test cố ý chỉ nạp world 53.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `少林派` → `Thiếu Lâm`; khoá theo lá thư mục thật `少林派` (thư mục cha cũng tên `少林派` nhưng chỉ lá được dùng; không trùng lá với map nạp khác). Test `display_map_name_covers_loaded_tier1_maps` thêm ca `103`, khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0, script Python ngoài repo): tạo tài khoản + nhân vật `ShaoHero` (series 0, sex 0), đặt trong DB tạm `level=10`, `world=53`, `(50936,100144)` cạnh NPC id 391 `少林罗汉`; `talk 391` → `choose 0` → `choose 0`: server trả `msg Hoan nghênh bạn gia nhập Thiếu Lâm, trở thành Tảo Địa tăng! Học được Hàng Long Bất Vũ, Kim Cang Phục Ma`, `skill 14 0 20 30`, `skill 10 0 20 10`, `warp 103 59040 95456`; DB sau đó `world=103, x=59040, y=95456, faction=少林派, rev_world=103, rev_index=51`.
+- Ảnh: `out/shots/m2-shaolin.png` (local, `out/` đã gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT`, nhân vật `ShaoHero` lv10 đã vào Thiếu Lâm và đứng ở điểm đến) thấy đường đá sỏi, cây, mái ngói tối màu; minimap nhãn **`Thiếu Lâm`** (tên Việt), toạ độ `590, 954`; terrain không vỡ hình; log client 0 dòng `missing sprite`, minimap jpg nạp `1504x1056`, pathfind nạp 1220 lưới vật cản.
+- Cách chụp: màn hình máy đang khoá nên `JX_SHOT` mặc định (surface cửa sổ) không ra ảnh; dùng hook offscreen tạm thời trong `bins/client/src/main.rs` (camera `RenderTarget::Image` + `IsDefaultUiCamera`, env `JX_OFFSCREEN=800x600`, chụp sau 5 s theo đồng hồ thực, bỏ điều kiện “có NPC trong tầm” vì điểm đến Thiếu Lâm không có NPC trong bán kính client nên `registry.active` rỗng), rồi **khôi phục `main.rs` bằng `git checkout` — hook không nằm trong commit**.
+- Ghi nhận ngoài phạm vi: log client có `WARN audio: no music configured for map 103` (chưa có nhạc cho world 103; không sửa trong lát này).
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 49 listed/45 có `.wor`/43 map nạp → **50/46/44**, thêm `103 Thiếu Lâm` vào danh sách map đã nạp; các câu mục 5 về world đích chưa nạp nay còn 115/131/154/183 (103 đã nạp, Thiếu Lâm warp thật), thêm Thiếu Lâm vào ghi chú tên Việt minimap. Số script Lua: đếm lại bằng `git -c core.quotepath=false ls-files data/server | grep -c '\.lua$'` = **869** = boot `lua files 869`, khớp câu HANDOFF hiện có nên **không sửa** (lưu ý: không đặt `core.quotepath=false` thì tên Hán bị git bọc dấu nháy và đếm sai thành 9).
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 130, giao thức 11, 92, 14, 10, 7, 2, 1).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thiếu Lâm/overlay/engine. Không nạp map phụ và script NPC/trap bên trong Thiếu Lâm (T2 sau); 1 ô client ngoài rect (`v_139/076`) không trích. Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
