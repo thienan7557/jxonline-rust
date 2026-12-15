@@ -30,7 +30,7 @@
 ### Số đếm sửa HANDOFF
 
 - `git ls-files data/client | wc -l` = 21.836 (toàn bộ được git theo dõi; trên đĩa 21.848 file, chênh là file bị bỏ qua như `.DS_Store`).
-- `.lua` dưới `data/server/script`: 873 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 portal/xa phu + 5 của T2-1fix + 4 của T2-3a); settings: 53 file qua `git ls-files data/server/settings`.
+- `.lua` dưới `data/server/script`: 877 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 portal/xa phu + 5 của T2-1fix + 4 của T2-3a + 4 của T2-3c); settings: 53 file qua `git ls-files data/server/settings`.
 - CI: job macOS gần đây không được GitHub cấp máy, không phải lỗi code.
 
 ## M1.1 — fix-forward sau verifier
@@ -1577,7 +1577,7 @@ Quét `Region_S` của map nhà đã nạp, liệt kê mọi instance có script
 
 - `data/server/settings/MapList.ini` và `data/client/settings/MapList.ini` (GBK) ghi: `109=中原北区\少林派\方丈禅室`, `186=江南区\五毒教\墨蛛寨`, `16=西南北区\峨嵋派\前殿`, `161=西南南区\翠烟门\主房`. `server1/settings/maplist.ini` và `Client_VLTK/settings/maplist.ini` ghi đúng bốn dòng này (đối chiếu từng id) ⇒ **repo khớp bản gốc, MapList không sửa**.
 - Cả bốn đường dẫn **có thật** trong cả hai pak: `\maps\<đường dẫn>.wor` (server `server1/pak/maps.pak`, client `Client_VLTK/data/maps.pak`) và `...\v_<yyy>\<xxx>_Region_{S,C}.dat`. Không có `<lá>24.jpg` (minimap) trong pak client cho cả bốn (đều map trong nhà; client chỉ cảnh báo `no minimap *24.jpg` rồi vẫn hiện nhãn tên, như Thiên Nhẫn world 49).
-- Các lá `方丈禅室`, `墨蛛寨`, `前殿`, `主房` chưa trùng lá của map đã nạp khác (kiểm trong `WorldSet` + MapList). Trước lát này bốn thư mục lá chưa có ở cả hai phía.
+- Đối chiếu từng lá với toàn bộ `MapList.ini` (và `WorldSet.ini`): `方丈禅室` (109), `墨蛛寨` (186) và `主房` (161) mỗi lá chỉ xuất hiện đúng một lần ở MapList nên không trùng map nào; **`前殿` trùng lá**: `16=西南北区\峨嵋派\前殿` và `60=两湖区\天王帮\前殿` (world 60 đã nạp từ trước, T2-3a trainer 王佐). Vì vậy nhãn minimap của 前殿 phải phân biệt theo thư mục cha (xem mục Test bên dưới và mục T2-3c, nơi sửa lỗi này; ở commit T2-3b gốc khoá theo lá làm world 60 hiện sai “Nga Mi Điện”). Trước lát này bốn thư mục lá chưa có ở cả hai phía.
 - `.wor` (rect lấy từ chính file của từng map; server và client giống nhau về rect):
 
 | World | Lá | Rect (x0,y0,x1,y1) | Ô trong rect | `IsInDoor` | `.wor` server/client |
@@ -1608,7 +1608,7 @@ Quét viền rộng (0,0..150,150) cả hai phía; ô ngoài rect **không tríc
 | **Tổng** | **97 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **1.522.174 B ≈ 1,5 MB** |
 
 - Sprite mới đều là nội thất (`美术图素/城市/通用/室内/...` tường, thảm, bàn ghế, bình phong), `寺庙道观/室内` (bồ đoàn, bàn thờ, tượng Phật) và 1 tranh `门派/翠烟门/室内`. Cả bốn map có đúng 1 NPC instance (xem dưới).
-- Trích 4 NPC instance thật trong Region_S: world 109 `方丈玄因` (`方丈玄因.lua`), 186 `桑珠` (`路人_桑珠.lua`), 16 `妙隐` (`emnpc07.lua`), 161 `尹含烟` (`路人_尹含烟.lua`).
+- Trích 4 NPC instance thật trong Region_S (đường dẫn script là chuỗi GBK nguyên văn trong `Region_S.dat`, đã đối chiếu lại ở T2-3c): world 109 `方丈玄因` → `\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua`, 186 `桑珠` → `\script\江南区\五毒教\墨蛛寨\npc\路人_桑珠.lua`, 16 `妙隐` → `\script\西南北区\峨嵋派\前殿\npc\emnpc07\emnpc07.lua`, 161 `尹含烟` → `\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua`.
 
 ### WorldSet / boot
 
@@ -1620,7 +1620,7 @@ Quét viền rộng (0,0..150,150) cả hai phía; ô ngoài rect **không tríc
 - `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 58 slot, 54 loaded, thêm khẳng định cả 4 world 109/186/16/161 ở trạng thái `Loaded`.
 - Test ma trận warp Ba Lăng và test giao thức TCP giữ nguyên (bốn world không phải đích warp).
 - Fail-trước: tạm dùng `WorldSet.ini` bản HEAD (54 slot, không có bốn world; dữ liệu map giữ nguyên) thì `boots_the_gameserver_tree` rớt `left: 54, right: 58`; khôi phục (`cmp` với bản lưu khớp) thì xanh.
-- `bins/client/src/minimap.rs`: `display_map_name` thêm bốn lá thư mục thật (khoá theo lá, không theo thư mục cha): `方丈禅室` → `Thiền Phòng`, `墨蛛寨` → `Mặc Chu Trại`, `前殿` → `Nga Mi Điện`, `主房` → `Thúy Yên Phòng`; test `display_map_name_covers_loaded_tier1_maps` thêm 4 ca (109, 186, 16, 161) khẳng định không còn chữ Hán. Lệch nhỏ so với gợi ý ban đầu: world 186 dùng `Mặc Chu Trại` (Hán-Việt của 墨蛛寨) thay vì `Ngũ Độc`, để nhãn không trùng nhãn world 183 `Ngũ Độc` (hai map khác nhau).
+- `bins/client/src/minimap.rs`: `display_map_name` thêm bốn lá thư mục thật: `方丈禅室` → `Thiền Phòng`, `墨蛛寨` → `Mặc Chu Trại`, `前殿` → `Nga Mi Điện`, `主房` → `Thúy Yên Phòng`; test `display_map_name_covers_loaded_tier1_maps` thêm 4 ca (109, 186, 16, 161) khẳng định không còn chữ Hán. Lệch nhỏ so với gợi ý ban đầu: world 186 dùng `Mặc Chu Trại` (Hán-Việt của 墨蛛寨) thay vì `Ngũ Độc`, để nhãn không trùng nhãn world 183 `Ngũ Độc` (hai map khác nhau). **Lỗi phát hiện sau (verifier T2-3b, sửa ở T2-3c):** khoá `前殿` theo lá làm world 60 (`两湖区\天王帮\前殿`) cũng hiện “Nga Mi Điện”; đã đổi sang phân biệt theo thư mục cha (xem mục T2-3c).
 
 ### Ảnh client thật
 
@@ -1639,3 +1639,66 @@ Quét viền rộng (0,0..150,150) cả hai phía; ô ngoài rect **không tríc
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script trainer/overlay/engine. Không nạp script NPC/trap bên trong 4 map: kiểm `git ls-files data/server/script` cho thấy script của 4 trainer (`方丈玄因`, `路人_桑珠`, `emnpc07`, `路人_尹含烟`) **chưa có trong repo** (chỉ có `trap/前殿to峨嵋派.lua`), nên bốn NPC đã có instance nhưng chưa có hội thoại; T2-3c phải viết lại script theo mẫu T2-3a (không có bản server1 trong repo để chép nguyên). Ô ngoài rect (186: 1 S + 2 C; 16: 2 C; 161: 1 C) không trích. Commit **local-only, chưa push**.
+
+## T2-3c — 4 trainer tầng 20 ở map con (world 109, 186, 16, 161) dạy nốt chiêu Req≤20 còn thiếu; sửa nhãn minimap 前殿
+
+### Script đã viết (đường dẫn = chuỗi nguyên văn trong `Region_S.dat` của từng map, quét GBK; mỗi trainer đúng 1 instance `kind 3`)
+
+| Phái | World (map) | Script mới (UTF-8+BOM, CRLF) | Trainer | Chiêu dạy (id/ReqLevel) |
+|---|---|---|---|---|
+| 少林派 Thiếu Lâm | 109 (方丈禅室) | `\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua` | 方丈玄因 (Phương Trượng Huyền Nhân) | 3, 4, 5, 6, 7, 8, 9 (/10), 11, 12, 13 (/20) |
+| 五毒教 Ngũ Độc | 186 (墨蛛寨) | `\script\江南区\五毒教\墨蛛寨\npc\路人_桑珠.lua` | 桑珠 (Tang Châu) | 60, 61, 62, 64 (/10), 66, 67 (/20) |
+| 峨嵋派 Nga Mi | 16 (前殿) | `\script\西南北区\峨嵋派\前殿\npc\emnpc07\emnpc07.lua` | 妙隐 (Diệu Ẩn) | 77, 79, 81 (/10), 83, 84 (/20) |
+| 翠烟门 Thúy Yên | 161 (主房) | `\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua` | 尹含烟 (Doãn Hàm Yên) | 95, 96, 97, 100, 101 (/10), 103, 104 (/20) |
+
+Tên và ReqLevel từng dòng lấy từ `Skills.txt` của repo (test kiểm từng dòng). Đối chiếu tên với `server1/settings/skills.txt` (TCVN3): các chiêu 5, 7 (Thiếu Lâm), 61 (Ngũ Độc), 96 (Thúy Yên) có dấu `(##)` ở server1 nhưng vẫn thuộc tập đích theo quy tắc T2-3a. Thư mục `\script\西南北区\峨嵋派\前殿\npc` chưa có trước đó (chỉ có `trap/前殿to峨嵋派.lua`), các thư mục khác cũng mới; không đụng file đã có.
+
+Cấu trúc đúng mẫu T2-3a (`twnpc02`/`trnpc02`/`emnpc09`), không comment: `main()` → nếu `GetFaction()` đúng tên Hán của phái (`少林派`/`五毒教`/`峨嵋派`/`翠烟门`) thì `LearnSkills()` rồi `Say(lời trainer, 0)`, ngược lại chỉ `Say(lời xã giao, 0)`. `LearnSkills()`: bảng `{id, ReqLevel, tên}`, nếu `GetLevel() >= ReqLevel` và `HaveMagic(id) == -1` thì `AddMagic(id)` (cấp 0, dùng điểm chiêu qua `addskill`) và `Msg2Player("学会<phái>技能："..tên)`. Không `Include`, không dùng hàm ngoài những hàm engine đã cài. Không sửa engine, dữ liệu map, script trainer/tuyển cũ.
+
+### Bảng chiêu Req≤20 sau T2-3c (cập nhật các dòng “chờ T2-3b” của T2-3a)
+
+| Phái | Chiêu Req≤20 (id/Req) | Đường học |
+|---|---|---|
+| Thiếu Lâm | 10/10 | NM Ba Lăng (cùng 14/30) |
+| | 3, 4, 5, 6, 7, 8, 9 (/10), 11, 12, 13 (/20) | **方丈玄因 world 109**, theo cấp |
+| Ngũ Độc | 63/10, 65/20 | NM |
+| | 60, 61, 62, 64 (/10), 66, 67 (/20) | **桑珠 world 186**, theo cấp |
+| Nga Mi | 80/10 | NM |
+| | 82/20 | 穆云慈 `emnpc09` world 13 (T2-3a) |
+| | 77, 79, 81 (/10), 83, 84 (/20) | **妙隐 world 16**, theo cấp |
+| Thúy Yên | 99/10, 102/20 | NM |
+| | 95, 96, 97, 100, 101 (/10), 103, 104 (/20) | **尹含烟 world 161**, theo cấp |
+
+Từ lát này cả 10 phái đều có đường học cho mọi chiêu Req≤20 trong dải của phái (test lua kiểm tính đầy đủ, xem dưới); chiêu 53 (Đường Môn, Req 0) vẫn cố ý không dạy.
+
+### Việt hoá
+
+`data/vi/overlay.tsv` thêm **39** mục (460 → **499** mục): 3 tiền tố mới `学会少林技能：`, `学会五毒技能：`, `学会翠烟技能：` (Nga Mi dùng lại `学会峨嵋技能：` của T2-3a, không thêm), 8 câu trainer (mỗi trainer: câu chào cho đúng phái, câu cho người khác), 28 tên chiêu. Tên chiêu dịch Hán-Việt theo chữ Hán của repo, đối chiếu tên TCVN3 của `server1`; khác chữ Hán nên lấy chữ Hán của repo: 13 `清心梵音` → `Thanh Tâm Phạn Âm` (server1 là “Lập Địa Thành Phật”), 67 `雷动九天` → `Lôi Động Cửu Thiên` (server1 “Cửu Thiên Cuồng Lôi”), 97 `碧烟刀法` → `Bích Yên Đao Pháp` (server1 “Thúy Yên Song đao”). Tên NPC: `玄因` theo glossary sẵn có (“Huyền Nhân đại sư”), các tên còn lại dịch theo âm Hán-Việt (Tang Châu, Diệu Ẩn, Doãn Hàm Yên) — đề xuất, không có bản đối chiếu. Mọi khoá là chuỗi nguyên văn trong script; đã kiểm các khoá ngắn (`望月`, `冰魂`, `治疗术`, `秋风叶`, `金刚护体`) không xuất hiện ở script khác (tìm cả UTF-8 và GB18030 trong `data/server/script`).
+
+### Test
+
+- `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction`: thêm 4 ca (`HOME_TRAINER_CASES` 6 → 10) với `only` là tập còn thiếu của từng phái; kiểm từng dòng bảng khớp `Skills.txt`, mọi cấp 1..22 (đúng chiêu `Req ≤ cấp`, mỗi chiêu một thông báo “Học được kỹ năng …” không chữ Hán, cấp chiêu 0), nói lại không nhân đôi, nhập môn thật + trainer ở lv10/lv20 ra hợp tập không trùng, người của 10 phái khác và người chưa có phái ở lv60 không học gì, không thông báo. Series của ca nay lấy từ ca Ba Lăng cùng phái thay vì `match` tay (cùng giá trị cho 6 ca cũ).
+- `lua_vm::tests::recruiter_plus_trainers_cover_the_whole_req_20_faction_range_at_lv20` (mới, 9 phái có trainer map nhà): `go()` nhập môn thật ở lv20 rồi mọi trainer của phái; tập học được ⊇ mọi id trong dải phái có `ReqLevel ≤ 20` (trừ `取消` và 94), và phần dư chỉ là chiêu nhập môn Req>20 (14/122/179).
+- `listen::tests::tier20_submap_trainers_teach_the_remaining_skills_by_level_over_protocol_with_real_map_npcs` (mới, giao thức `talk`/`addskill`, 4 phái): NPC dựng bằng `boot` → `load_map` → `build_npcs` trên world 109/186/16/161 (không tự insert); mỗi trainer tìm theo đường dẫn script đúng 1 instance `kind 3`; lv9 không học; lv10 đúng tập Req≤10; `addskill` cộng điểm; lv19 không thêm; lv20 học nốt; nói lại không nhân đôi; lưu qua store (kể cả điểm chiêu đã cộng); người phái khác/không phái không học; đứng xa 1000 ⇒ `fail too_far`; mọi dòng thoại/thông báo không chữ Hán.
+- `listen::tests::baling_recruit_then_shaolin_abbot_in_world_109_teaches_the_rest_and_survives_relog` (mới, giao thức): nhân vật lv20 nhập Thiếu Lâm qua NPC thật ở Ba Lăng (warp 103, có 10 và 14), đặt ở world 109 tại toạ độ NPC 方丈玄因 lấy từ dữ liệu map đã nạp, `talk` một lượt nhận đủ 3–9, 11–13 (10 thông báo, tập = 3–14), nói lại không thêm; DB có world 109, phái 少林派 và đủ chiêu; `logout` + đăng nhập lại: chiêu còn nguyên, vị trí world 109, nói lại không nhân đôi.
+- Fail-trước: tạm đổi dòng `{13, 20, …}` thành `{13, 10, …}` trong script Thiếu Lâm và `{83, 20, …}` thành `{83, 10, …}` trong `emnpc07.lua` thì hai test (lua_vm trainer theo cấp và listen 4 phái) rớt; khôi phục (`cmp` với bản lưu khớp) thì xanh. Test minimap: tạm đổi nhánh `天王帮` thành “Nga Mi Điện” thì `display_map_name_covers_loaded_tier1_maps` rớt ở world 60; khôi phục thì xanh.
+- Hồi quy: trainer T2-3a, nhập môn Ba Lăng, Đường Môn, `real_overlay_and_keys_in_repository_scripts` đều xanh.
+
+### Sửa theo verifier T2-3b (cùng commit)
+
+- **Nhãn minimap `前殿` (BLOCK)**: `bins/client/src/minimap.rs` `display_map_name` khoá `前殿` theo lá làm world 60 (`两湖区\天王帮\前殿`, `World08=60`, đã nạp) hiện sai “Nga Mi Điện”. Nay `前殿` được phân biệt theo thư mục cha: dưới `峨嵋派` → `Nga Mi Điện` (world 16), dưới `天王帮` → `Thiên Vương Điện` (world 60), thư mục cha khác giữ tên gốc. Lựa chọn tên: danh sách `display_map_name` chưa có map Thiên Vương nào (cả `天王帮` lá của world 59 chưa có nhãn, ngoài phạm vi) nên theo đúng mẫu đặt tên của “Nga Mi Điện” (tên phái + `Điện` cho 前殿) ⇒ `Thiên Vương Điện`. Test `display_map_name_covers_loaded_tier1_maps` thêm ca world 60 và khẳng định nhãn world 16 khác world 60.
+- Rà lá khác của T2-3b bằng toàn bộ `MapList.ini` + `WorldSet.ini`: `方丈禅室`, `墨蛛寨`, `主房` mỗi lá chỉ một map; và trong mọi map đã nạp, `前殿` là lá trùng duy nhất. Các khoá `五毒`, `翠烟`, `少林派`, `峨嵋派`, `昆仑派`, `丐帮`, `天忍教室内3`, `唐门`, `巴陵县` cũng chỉ ứng với đúng một map.
+- **Tài liệu (BLOCK)**: sửa câu “Các lá … chưa trùng lá của map đã nạp khác” ở mục T2-3b (nêu 前殿 trùng world 60).
+- **Tài liệu (CHECK)**: sửa đường dẫn script world 109 thành `\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua` (không phải `方丈玄因.lua`) và ghi đủ đường dẫn thật của cả 4 instance (quét lại `Region_S.dat`).
+
+### Tài liệu
+
+`HANDOFF.md`: câu chiêu Req≤20 của 4 phái đổi từ “chờ T2-3c” sang đường học thật; vì lát này đổi số nên cập nhật cùng: script Lua 873 → 877 (hai chỗ) và `overlay.tsv` 460 → 499 mục, thêm nhãn world 60; danh mục mục BAO_CAO thêm T2-3c. `BAO_CAO.md` dòng thống kê `.lua` 873 → 877.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (client 92, gameserver 136, giao thức 11, 7, 2, 1, 14, 10).
+
+### Phạm vi
+
+Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa engine, không sửa script trainer/tuyển cũ, không nạp map mới. Chiêu server1 dạy qua quest muộn hơn (xem T2-3a) vẫn là lệch có chủ ý đã chấp nhận. Commit **local-only, chưa push**.

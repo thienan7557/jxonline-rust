@@ -254,7 +254,18 @@ fn display_map_name(dir: Option<&Path>) -> String {
         "丐帮" => "Cái Bang".to_string(),
         "方丈禅室" => "Thiền Phòng".to_string(),
         "墨蛛寨" => "Mặc Chu Trại".to_string(),
-        "前殿" => "Nga Mi Điện".to_string(),
+        "前殿" => {
+            let parent = dir
+                .and_then(|d| d.parent())
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            match parent.as_str() {
+                "峨嵋派" => "Nga Mi Điện".to_string(),
+                "天王帮" => "Thiên Vương Điện".to_string(),
+                _ => raw.clone(),
+            }
+        }
         "主房" => "Thúy Yên Phòng".to_string(),
         other => other.to_string(),
     }
@@ -1041,6 +1052,7 @@ mod tests {
             ("109", "中原北区/少林派/方丈禅室", "Thiền Phòng"),
             ("186", "江南区/五毒教/墨蛛寨", "Mặc Chu Trại"),
             ("16", "西南北区/峨嵋派/前殿", "Nga Mi Điện"),
+            ("60", "两湖区/天王帮/前殿", "Thiên Vương Điện"),
             ("161", "西南南区/翠烟门/主房", "Thúy Yên Phòng"),
         ];
         for (world, rel, want) in cases {
@@ -1052,6 +1064,9 @@ mod tests {
                 "world {world} ({rel}) still contains Han characters: {got}"
             );
         }
+        let nga_mi = display_map_name(Some(&Path::new("data/client/maps").join("西南北区/峨嵋派/前殿")));
+        let thien_vuong = display_map_name(Some(&Path::new("data/client/maps").join("两湖区/天王帮/前殿")));
+        assert_ne!(nga_mi, thien_vuong, "the two 前殿 maps (world 16 and 60) need different labels");
     }
 
     #[test]

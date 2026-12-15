@@ -2578,6 +2578,30 @@ mod tests {
             id_range: (77, 94),
             only: Some(&[82]),
         },
+        HomeTrainerCase {
+            faction: "少林派",
+            script: r"\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua",
+            id_range: (3, 21),
+            only: Some(&[3, 4, 5, 6, 7, 8, 9, 11, 12, 13]),
+        },
+        HomeTrainerCase {
+            faction: "五毒教",
+            script: r"\script\江南区\五毒教\墨蛛寨\npc\路人_桑珠.lua",
+            id_range: (60, 76),
+            only: Some(&[60, 61, 62, 64, 66, 67]),
+        },
+        HomeTrainerCase {
+            faction: "峨嵋派",
+            script: r"\script\西南北区\峨嵋派\前殿\npc\emnpc07\emnpc07.lua",
+            id_range: (77, 94),
+            only: Some(&[77, 79, 81, 83, 84]),
+        },
+        HomeTrainerCase {
+            faction: "翠烟门",
+            script: r"\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua",
+            id_range: (95, 114),
+            only: Some(&[95, 96, 97, 100, 101, 103, 104]),
+        },
     ];
 
     const ALL_FACTION_NAMES: &[&str] = &["少林派", "天王帮", "唐门", "五毒教", "峨嵋派", "翠烟门", "丐帮", "天忍教", "武当派", "昆仑派"];
@@ -2613,13 +2637,7 @@ mod tests {
             assert_eq!(src.matches("AddMagic(").count(), 1, "{label}: single dedup'd AddMagic call site");
             assert!(src.contains("HaveMagic(") && src.contains(&format!("GetFaction() == \"{}\"", case.faction)), "{label}");
 
-            let series = match case.faction {
-                "天王帮" => 0,
-                "天忍教" => 3,
-                "武当派" | "昆仑派" => 4,
-                "峨嵋派" => 2,
-                _ => 3,
-            };
+            let series = BALING_FACTION_CASES.iter().find(|c| c.faction == case.faction).unwrap().series;
             for level in 1..=22 {
                 let mut pv = baling_view(&tables, series, 1, level);
                 pv.stats.faction = case.faction.to_string();
@@ -2675,6 +2693,46 @@ mod tests {
                 assert!(learned_non_basic(&po).is_empty(), "{label}/{other:?}");
                 assert!(out.messages.is_empty(), "{label}/{other:?}: {:?}", out.messages);
                 assert!(matches!(out.dialog, Some(LuaDialog::Select { ref options, .. }) if options.is_empty()), "{label}/{other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recruiter_plus_trainers_cover_the_whole_req_20_faction_range_at_lv20() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let skills_txt = skills_txt_rows(&root);
+        let only_baling: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864))]);
+
+        let mut factions: Vec<&str> = HOME_TRAINER_CASES.iter().map(|c| c.faction).collect();
+        factions.sort_unstable();
+        factions.dedup();
+        assert_eq!(factions.len(), 9);
+        for faction in factions {
+            let range = HOME_TRAINER_CASES.iter().find(|c| c.faction == faction).unwrap().id_range;
+            let full: Vec<u16> = (range.0..=range.1)
+                .filter_map(|id| skills_txt.get(&id).map(|(n, r)| (id, *r, n.clone())))
+                .filter(|(id, r, n)| *r <= 20 && !n.contains("取消") && *id != 94)
+                .map(|(id, _, _)| id)
+                .collect();
+            let recruiter = BALING_FACTION_CASES.iter().find(|c| c.faction == faction).unwrap();
+            let recruiter_script = format!(r"\script\两湖区\巴陵县\npc\{}", recruiter.file);
+            let mut pv = baling_view(&tables, recruiter.series, 1, 20);
+            run_script(&root, &tables, &only_baling, &recruiter_script, "go", &mut pv).unwrap();
+            assert_eq!(pv.stats.faction, faction);
+            for case in HOME_TRAINER_CASES.iter().filter(|c| c.faction == faction) {
+                run_script(&root, &tables, &only_baling, case.script, "main", &mut pv).unwrap();
+            }
+            let learned = learned_non_basic(&pv);
+            for id in &full {
+                assert!(learned.contains(id), "{faction}: skill {id} has no way to be learned by lv20 (learned {learned:?})");
+            }
+            let late: Vec<u16> = recruiter.skills.iter().filter(|s| s.2 > 20).map(|s| s.0).collect();
+            for id in &learned {
+                assert!(
+                    full.contains(id) || late.contains(id),
+                    "{faction}: skill {id} is outside the faction's Req<=20 range and not a join skill"
+                );
             }
         }
     }
