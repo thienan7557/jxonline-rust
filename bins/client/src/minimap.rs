@@ -245,6 +245,8 @@ fn display_map_name(dir: Option<&Path>) -> String {
         "朱仙镇" => "Chu Tiên Trấn".to_string(),
         "扬州" => "Dương Châu".to_string(),
         "襄阳" => "Tương Dương".to_string(),
+        "峨嵋派" => "Nga Mi".to_string(),
+        "天忍教室内3" => "Thiên Nhẫn".to_string(),
         other => other.to_string(),
     }
 }
@@ -1020,6 +1022,8 @@ mod tests {
             ("70", "两湖区/武陵山/武陵山", "Vũ Lăng Sơn"),
             ("71", "两湖区/武陵山/白水洞迷宫", "Bạch Thủy Động Mê Cung"),
             ("73", "两湖区/武陵山/伏流洞迷宫", "Phục Lưu Động Mê Cung"),
+            ("13", "西南北区/峨嵋派/峨嵋派", "Nga Mi"),
+            ("49", "中原北区/天忍教/天忍教室内3", "Thiên Nhẫn"),
         ];
         for (world, rel, want) in cases {
             let dir = Path::new("data/client/maps").join(rel);

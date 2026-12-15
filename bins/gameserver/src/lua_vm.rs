@@ -2151,7 +2151,7 @@ mod tests {
             rank: 55,
             fight_state: 0,
             join_messages: 2,
-            repo_loaded: false,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵县_天王帮众对话.lua",

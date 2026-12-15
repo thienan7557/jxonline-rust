@@ -30,7 +30,7 @@
 ### Số đếm sửa HANDOFF
 
 - `git ls-files data/client | wc -l` = 21.836 (toàn bộ được git theo dõi; trên đĩa 21.848 file, chênh là file bị bỏ qua như `.DS_Store`).
-- `.lua` dưới `data/server/script`: 864 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 thêm ở các lát portal/xa phu); settings: 53 file qua `git ls-files data/server/settings`.
+- `.lua` dưới `data/server/script`: 869 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 portal/xa phu + 5 của T2-1fix); settings: 53 file qua `git ls-files data/server/settings`.
 - CI: job macOS gần đây không được GitHub cấp máy, không phải lỗi code.
 
 ## M1.1 — fix-forward sau verifier
@@ -1007,7 +1007,7 @@ Tool: crate cargo phụ `ext2` ở thư mục tạm, phụ thuộc `crates/jx-pa
 | **Tổng** | | | **1906 file** (+1 sửa `WorldSet.ini`) | **14.587.031 B ≈ 14,6 MB** |
 
 - Dưới ngưỡng ~2500 file. Mỗi phía riêng: server 848 file, client 1009 file mới (gồm 1 `.wor`, chưa tính sprite).
-- Quét viền ngoài rect (90,135..180,185) cả hai phía cho **thêm đúng 16 ô giống nhau ở cả server lẫn client** nằm ngoài rect: `(x,y)` = (147,173) (148,173) (149,173) (151,173) (151,174) (152,173) (152,174) và (170,164..168) (171,164..167). **Không trích**: nằm ngoài rect `.wor` nên `load_map` (chỉ nạp theo thư mục/rect) và client không dùng; nêu để người duyệt biết nếu muốn mở rộng.
+- Quét viền ngoài rect (90,135..180,185) cả hai phía cho **thêm đúng 16 ô giống nhau ở cả server lẫn client** nằm ngoài rect: `(x,y)` = (147,173) (148,173) (149,173) (151,173) (151,174) (152,173) (152,174) và (170,164..168) (171,164..167). **Không trích**: nằm ngoài rect `.wor` nên không được trích. Chính xác hơn: `region.rs` đọc mọi `_Region_S.dat` dưới thư mục map, **không lọc theo rect**; các ô ngoài rect không bị loader đọc chỉ vì chúng không được trích vào repo (không có file), còn client dùng rect của `.wor`. Nêu để người duyệt biết nếu muốn mở rộng.
 - Điểm đến `NewWorld(13, 1898, 4978)` → `(60736, 159296)` nằm ở Region `(118, 155)`: có `v_155/118_Region_S.dat` và `v_155/118_Region_C.dat`; ô đích đi được (`jx_data::is_blocked` = false, xác nhận trong test).
 - Thư mục client `西南北区/峨嵋派/` trước đó chỉ có 2 minimap jpg (`峨嵋派24.jpg`, `猛虎洞穴迷宫24.jpg`, giữ nguyên); phía server chưa có gì.
 
@@ -1028,3 +1028,57 @@ Tool: crate cargo phụ `ext2` ở thư mục tạm, phụ thuộc `crates/jx-pa
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Nga Mi/overlay/engine. Chưa nạp map phụ và script NPC/trap bên trong Nga Mi (T2 sau). Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
+
+
+## T2-2b — nạp world 49 (天忍教室内3 / Thiên Nhẫn) cho NPC tuyển Thiên Nhẫn ở Ba Lăng
+
+- Vấn đề: script đóng băng ở T2-1 `巴陵县_天忍教徒对话.lua` gọi `NewWorld(49, 1644, 3215)` + `SetRevPos(49,28)`, nhưng world 49 không có trong `WorldSet.ini` nên `warped=None`. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, tên Việt minimap và test.
+- Đường dẫn world 49 (kiểm bằng `data/{server,client}/settings/MapList.ini`, GBK): `49=中原北区\天忍教\天忍教室内3`, `49_name=天忍教室内第三层` (tầng 3 trong nhà của Thiên Nhẫn, **không** có map lá tên `天忍教`; các tầng khác là world 45/46/47/48/50/51/52/102 chưa nạp). `.wor` có ở cả hai pak: `\maps\中原北区\天忍教\天忍教室内3.wor` (server1 `pak/maps.pak`: 328 B; `Client_VLTK/data/maps.pak`: 330 B). `MapList.ini` đã có `49=`, giữ nguyên.
+- `data/server/maps/WorldSet.ini`: thêm `World48=49`, `Count=49` (slot 48 ngay sau `World47=13`, CRLF giữ nguyên).
+
+### Kê khai nguồn (chỉ đọc; cùng tool `ext2` dựa trên `jx-pak` như T2-2a, dựng lại ngoài repo)
+
+`.wor` (cả hai phía giống nhau về rect): `IsInDoor=1`, `rect=99,93,114,102` (16×10 = 160 ô). Quét lưới rect rồi quét viền (80,80..130,120) cho kết quả **y hệt** (không có ô nào ngoài rect, cả hai phía).
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/中原北区/天忍教/天忍教室内3.wor` | 1 | 328 B |
+| Server Region_S | `server1/pak/maps.pak`, pak có 94/160 ô | `.../天忍教室内3/v_<y>/<x>_Region_S.dat` | 94 | 199.146 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` | `data/client/maps/中原北区/天忍教/天忍教室内3.wor` | 1 | 330 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, pak có 95/160 ô | `.../天忍教室内3/v_<y>/<x>_Region_C.dat` | 95 | 841.168 B |
+| Client sprite | `pak-export ground`: 82 tên sprite từ Region_C, cả 82 có trong pak (0 thiếu) | `data/client/游戏资源/...` | 39 file **mới** (1 đã có và giống hệt; 42 đã có nhưng khác nội dung → giữ bản repo, không ghi đè) | 853.565 B |
+| **Tổng** | | | **230 file** (+1 sửa `WorldSet.ini`) | **1.894.537 B ≈ 1,9 MB** |
+
+- Dưới ngưỡng ~2500 file và không bất thường dung lượng (rút gọn hơn nhiều so với world 13). Mỗi phía riêng: server 95 file, client 96 file mới (gồm `.wor`, chưa tính sprite).
+- Vì map ở tầng trong nhà, 66 ô rect trống ở server / 65 ở client là ô không có Region (cùng kiểu M2.2-exit); loader chỉ đọc file có sẵn.
+- Điểm đến `NewWorld(49, 1644, 3215)` → `(52608, 102880)` nằm ở Region `(102, 100)`: có `v_100/102_Region_S.dat` và `v_100/102_Region_C.dat`; ô đích đi được (`jx_data::is_blocked` = false, xác nhận trong test).
+- Thư mục client `中原北区/天忍教/` trước đó chỉ có các minimap jpg của Thiên Nhẫn (giữ nguyên, trong đó `天忍教室内324.jpg` dùng cho minimap world 49); phía server chưa có gì.
+
+### Boot / test
+
+- Boot server (DB tạm `JX_DB_PATH`, cổng 0): `worlds 49 listed, 45 loaded`; `ok  world  49  slot 48  160 regions  indoor=true  中原北区\天忍教\天忍教室内3`; map nạp `world  49  94 cells  9 npcs`; `loaded 43 maps, 12630 cells, 13661 npcs`; `lua files 869`. Số 45 = 49 slot trừ 4 world thiếu `.wor` (63, 64, 88, 89); 43 map nạp thật (trước là 42); suy từ log boot thật, không cộng nhẩm.
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 49 slot, 45 loaded, thêm khẳng định world 49 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Thiên Nhẫn đổi sang `repo_loaded: true` (cùng nhánh Nga Mi từ T2-2a): `go()` thật trên dữ liệu repo ⇒ `warped == Some((49, 1644*32, 3215*32))`, Region_S đích tồn tại, ô đích đi được, vẫn kiểm phái/chiêu 135/rank 55/rev (49,28)/số thông báo. Các phái chưa nạp khác giữ kỳ vọng cũ (`warped=None` + “Bản đồ N chưa được tải”).
+- Đã kiểm fail-trước: tạm gỡ `World48=49`/`Count=49` (giữ nguyên dữ liệu map) thì cả hai test rớt — boot `left: 48, right: 49`, ma trận `天忍教: world 49 missing from WorldSet`; khôi phục entry (so với bản lưu) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `峨嵋派` → `Nga Mi` (world 13) và `天忍教室内3` → `Thiên Nhẫn` (world 49). Khoá theo đúng lá thư mục thật (không có lá `天忍教`); không đụng lá `天忍教室外`/`天忍教室内1`… nên các tầng khác chưa nạp không bị đổi tên. Test `display_map_name_covers_loaded_tier1_maps` thêm hai ca `13` và `49`, cùng khẳng định không còn chữ Hán.
+- Test hiện có không đổi vẫn xanh.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0): tạo tài khoản + nhân vật `TianHero`, đặt trong DB tạm `level=10, series=3, sex=1` và đặt cạnh NPC `天忍死士` (id 483 ở Ba Lăng `(51831,101223)`), `talk 483` → `choose 0` → `choose 0`: server trả `msg Gia nhập Thiên Nhẫn giáo, trở thành một sát thủ.`, `skill 135 0 20 10`, `warp 49 52608 102880`; DB sau đó `world=49, x=52608, y=102880, faction=天忍教, rev_world=49, rev_index=28`.
+- Ảnh: `out/shots/m2-tianren.png` (local, `out/` đã gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT`, không hook offscreen, không sửa `bins/client` ngoài `minimap.rs`) thấy nhân vật đứng ở điểm đến trong sảnh đá có thảm đỏ, đèn đá, trụ lam; minimap nhãn **`Thiên Nhẫn`** (tên Việt), toạ độ `526, 1028`; terrain không vỡ hình; log client 0 dòng `missing sprite`, minimap jpg nạp `512x384`, pathfind nạp 95 lưới vật cản.
+- Ghi nhận: nhãn Nga Mi ở ảnh `m2-emei.png` (T2-2a) là chữ Hán vì chụp trước khi có tên Việt; hiện đã có `Nga Mi`.
+
+### Sửa chữ theo verifier T2-2a
+
+- `HANDOFF.md` dòng cấu trúc `data/server` và mục 7.1: “864 script Lua (861 gốc + 3 thêm…)” → “869 script Lua (861 gốc + 3 portal/xa phu + 5 của T2-1fix)”, khớp `git ls-files` (869 `.lua`) và boot `lua files 869`. `BAO_CAO.md:33` đổi cùng diễn đạt. Các dòng lịch sử ở mục M-trước ghi số 864 đúng thời điểm đó nên giữ nguyên.
+- Mục T2-2a (viền 16 ô) sửa câu kỹ thuật: `region.rs` đọc mọi `_Region_S.dat` dưới thư mục map, **không lọc theo rect**; các ô ngoài rect không được trích nên loader không đọc chúng, còn client dùng rect của `.wor`.
+- `HANDOFF.md`: số world 48 listed/44 slot/42 map → 49/45/43 (đã xác nhận bằng boot thật), thêm 49 Thiên Nhẫn vào danh sách map đã nạp, sửa hai câu nói world 49 chưa nạp (mục T2-1) và thêm Nga Mi/Thiên Nhẫn vào ghi chú tên Việt minimap.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q` trực tiếp (exit 0, mọi nhóm test `ok`, 0 failed; gameserver 125).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thiên Nhẫn/overlay/engine. Chưa nạp các tầng khác của Thiên Nhẫn (world 45–48, 50–52, 102) và script NPC/trap bên trong. Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
