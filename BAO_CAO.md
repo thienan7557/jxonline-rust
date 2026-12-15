@@ -2371,3 +2371,11 @@ Trích `original-jxonline-minhphung/server/LINUX/Core/`. Không có `KPlayer::Re
 - Giữ nguyên hành vi cũ: trúng đòn ra 0 damage vẫn bật người chơi khỏi trạng thái ngồi (gốc chỉ `DoHurt` khi `nDamage > 0`); ngưỡng chết `life <= 0` (gốc `< 0`).
 
 Commit local-only, chưa push.
+
+
+## M-combat4-fix — hạ cận dưới tỉ lệ trúng từ 30 về 5 theo C++
+
+- Đối chiếu `original-jxonline-minhphung/server/LINUX/Core/GameDataDef.h:129-130`: `MAX_HIT_PERCENT 95`, `MIN_HIT_PERCENT 5`; `KNpc.cpp:4515-4533` `CheckHitTarget` tính `nAR * 100 / (nAR + nDefense)` (riêng `nAR + nDefense == 0` thì gốc cho 50) rồi kẹp `[MIN_HIT_PERCENT, MAX_HIT_PERCENT]`, tung xúc xắc `g_RandPercent` = `g_Random(100) < nPercent` (`KMath.h:121-124`) — khớp `rng_percent(seed) < pct` của Rust.
+- `bins/gameserver/src/combat.rs`: thêm hằng `MIN_HIT_PERCENT = 5`, `MAX_HIT_PERCENT = 95`; tách `hit_percent(ar, def)` (clamp `[5, 95]`, thay `clamp(30, 95)` cũ) và `check_hit_target` gọi lại helper đó. Không đổi công thức tỉ lệ, seed RNG, hay đường damage. AR/DV từng chiều giữ nguyên: người chơi → quái `role.stats.attack_rating()` vs `npc.def` (`listen.rs:2324`), quái → người chơi `npc.ar` vs `role.stats.defense()` (`combat.rs:733`).
+- Mới `combat::tests::hit_percent_clamps_to_cpp_min_max_and_check_hit_target_uses_it`: thô <5 (0/100, 4/96) kẹp 5; 5/95 và 6/94 giữ 5/6; vùng cũ bị kẹp 30 (15/85, 29/71) nay đúng thô; 30/70, 40/60 không đổi; trần 95; đối chiếu `check_hit_target` theo seed có `rng_percent` đúng biên (4 trúng/5 trượt ở 5%, 14 trúng/15+20 trượt ở 15%, 39/40 ở 40%, 94/95 ở 95%).
+- Không phải đổi setup test cũ nào: toàn bộ `cargo test --workspace` xanh (186 test gameserver, 0 fail). Ghi chú lệch còn lại ngoài phạm vi: ca `ar + def == 0` gốc cho 50%, Rust hiện cho 0 → kẹp 5%, chưa sửa ở lát này.

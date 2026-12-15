@@ -11,6 +11,8 @@ use crate::player::{DamageRange, PlayerTables, PoisonPacket, SkillLevelEffect};
 use crate::region::LoadedMap;
 
 pub const MAX_RESIST: i32 = 95;
+pub const MIN_HIT_PERCENT: i32 = 5;
+pub const MAX_HIT_PERCENT: i32 = 95;
 
 #[derive(Clone, Debug, Default)]
 pub struct ResistColumn {
@@ -553,9 +555,12 @@ pub fn rng_percent(seed: u64) -> i32 {
     (z % 100) as i32
 }
 
+pub fn hit_percent(ar: i32, def: i32) -> i32 {
+    (ar * 100 / (ar + def).max(1)).clamp(MIN_HIT_PERCENT, MAX_HIT_PERCENT)
+}
+
 pub fn check_hit_target(ar: i32, def: i32, seed: u64) -> bool {
-    let pct = (ar * 100 / (ar + def).max(1)).clamp(30, 95);
-    rng_percent(seed) < pct
+    rng_percent(seed) < hit_percent(ar, def)
 }
 
 pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
@@ -1049,6 +1054,41 @@ mod tests {
         }
         assert_eq!(losses, [10, 25, 40, 55, 70, 85, 100].map(|t| (t, 8)));
         assert!(npcs[0].poison.is_none());
+    }
+
+    #[test]
+    fn hit_percent_clamps_to_cpp_min_max_and_check_hit_target_uses_it() {
+        assert_eq!(hit_percent(0, 100), 5);
+        assert_eq!(hit_percent(4, 96), 5);
+        assert_eq!(hit_percent(5, 95), 5);
+        assert_eq!(hit_percent(6, 94), 6);
+        assert_eq!(hit_percent(15, 85), 15);
+        assert_eq!(hit_percent(29, 71), 29);
+        assert_eq!(hit_percent(30, 70), 30);
+        assert_eq!(hit_percent(40, 60), 40);
+        assert_eq!(hit_percent(95, 5), 95);
+        assert_eq!(hit_percent(100, 0), 95);
+        let seed_with = |want: i32| (0..10_000u64).find(|&s| rng_percent(s) == want).unwrap();
+        let below5 = seed_with(4);
+        let at5 = seed_with(5);
+        assert!(check_hit_target(0, 100, below5));
+        assert!(!check_hit_target(0, 100, at5));
+        let below15 = seed_with(14);
+        let at15 = seed_with(15);
+        let between = seed_with(20);
+        assert!(check_hit_target(15, 85, below15));
+        assert!(!check_hit_target(15, 85, at15));
+        assert!(!check_hit_target(15, 85, between));
+        let below40 = seed_with(39);
+        let at40 = seed_with(40);
+        assert!(check_hit_target(40, 60, below40));
+        assert!(!check_hit_target(40, 60, at40));
+        let below95 = seed_with(94);
+        let at95 = seed_with(95);
+        assert!(check_hit_target(100, 0, below95));
+        assert!(!check_hit_target(100, 0, at95));
+        assert_eq!(MIN_HIT_PERCENT, 5);
+        assert_eq!(MAX_HIT_PERCENT, 95);
     }
 
     #[test]
