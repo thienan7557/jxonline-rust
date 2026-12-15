@@ -1009,7 +1009,7 @@ Slot task `7/10/6/9/8` = `nt_getTask(7/10/6/9/8)` của template (`UTask_sl/wu/c
 
 ### Đã cắt khỏi template (hook/event/hoạt động, không nằm trong lõi enroll_select/go/menu)
 
-`default_talk` kiểm `ThoiGianHetHanDiemTP`/`ThoiGianOpenStr` (khoá giờ mở máy); nhánh `Uworld1000` + `GetLastFactionNumber` (giáo dục tân thủ “Long Ngũ”); `nt_getTask(75)==255` (野球拳); nhánh xuất sư `>=70*256` có nút `return_yes` (đưa về phái), `map_help`, `skill_help`, `tt_learn` (Thất Truyền), `Uworld1000_knowmagic`; `defection_get/defection_no` (chuyển phái, cả phần comment); `*_check_yes` (phục hồi biến nhiệm vụ; chỉ lấy câu “khác hệ” làm lời từ chối sai hệ — template im lặng khi sai hệ, repo có lời từ chối rõ); `nt_setTask(1000,260)`, `nt_setTask(137,…)`, `SetLastFactionNumber`, `Msg2Faction`, `AddNote`; các nhánh `CFG_SkillNhapMon` 1–3 (`(70)` và nhiều phái). Không đưa vào: kiểm chéo quest nhập môn của phái anh em (`UTask_tw/tm/em/wd/tr` trong khoảng quest) và `GetCamp()==0` — mã hoá `*256` không có trong repo và người chưa có phái luôn camp 0; ghi nhận là khác biệt có chủ ý. Sửa lỗi gõ `Họcđược` → `Học được` ở lời chào Thúy Yên.
+`default_talk` kiểm `ThoiGianHetHanDiemTP`/`ThoiGianOpenStr` (khoá giờ mở máy); nhánh `Uworld1000` + `GetLastFactionNumber` (giáo dục tân thủ “Long Ngũ”); `nt_getTask(75)==255` (野球拳); nhánh xuất sư `>=70*256` (và menu nhánh cùng phái) có các nút `return_yes` (đưa về phái), `map_help`, `skill_help`, `tt_learn` (Thất Truyền) — đều bị cắt; nút thứ 3 `Uworld1000_knowmagic` cũng bị cắt nhưng thuộc hộp thoại xác nhận `enroll_select` (`Say(…, 3, "…/go", "…/no", "…/Uworld1000_knowmagic")`), không phải nhánh xuất sư; `defection_get/defection_no` (chuyển phái, cả phần comment); `*_check_yes` (phục hồi biến nhiệm vụ; chỉ lấy câu “khác hệ” làm lời từ chối sai hệ — template im lặng khi sai hệ, repo có lời từ chối rõ); `nt_setTask(1000,260)`, `nt_setTask(137,…)`, `SetLastFactionNumber`, `Msg2Faction`, `AddNote`; các nhánh `CFG_SkillNhapMon` 1–3 (`(70)` và nhiều phái). Không đưa vào: kiểm chéo quest nhập môn của phái anh em (`UTask_tw/tm/em/wd/tr` trong khoảng quest) và `GetCamp()==0` — mã hoá `*256` không có trong repo và người chưa có phái luôn camp 0; ghi nhận là khác biệt có chủ ý. Sửa lỗi gõ `Họcđược` → `Học được` ở lời chào Thúy Yên.
 
 ### Chữ hiển thị và overlay
 
@@ -1028,6 +1028,8 @@ Quét chuỗi đường dẫn GBK `\script\…\巴陵_职能_*.lua` trong toàn 
 ### Gate
 
 `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q` trực tiếp: mọi nhóm test `ok`, 0 failed (gameserver 125, jx-data 92, giao thức 10, còn lại 7/2/1/14/10).
+
+- Sửa chữ T2-1fix-doc: chỉ lại vị trí nút `Uworld1000_knowmagic` (nút thứ 3 hộp thoại xác nhận `enroll_select`, không phải nhánh xuất sư); đổi `血刀毒杀` → `血手毒杀` (tên chiêu 65 đúng theo `data/server/settings/Skills.txt`, Req 20) trong `巴陵_职能_五毒散人.lua` và khoá overlay tương ứng (bản dịch giữ nguyên).
 
 ## T2-2a — nạp world 13 (峨嵋派 / Nga Mi) cho NPC tuyển Nga Mi ở Ba Lăng
 

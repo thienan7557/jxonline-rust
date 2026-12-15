@@ -75,6 +75,6 @@ SetCurCamp(2)
 SetRank(49)
 AddMagic(63)
 AddMagic(65)
-Msg2Player("欢迎你加入五毒教，成为五毒童子！学会毒砂掌、血刀毒杀。")
+Msg2Player("欢迎你加入五毒教，成为五毒童子！学会毒砂掌、血手毒杀。")
 NewWorld(183, 1746, 2673)
 end;
