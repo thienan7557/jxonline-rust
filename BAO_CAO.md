@@ -109,8 +109,9 @@
 
 - Điểm quay về = `CharacterStats.return_pos` `(world, x, y)` (toạ độ đơn vị engine) mô phỏng `m_sPortalPos` của TownPortal. **Chỉ** đường dùng 土地符 mới ghi điểm này (chưa cài, thuộc M4.2/item-use). `NewWorld` (talk/choose/trap/script) không ghi cũng không xoá `return_pos`; `SetPos` và `pending_warp` hồi sinh cũng không đụng tới.
 - `ReturnFromPortal()` (`lua_vm.rs`, `cb_return_from_portal`): nếu có điểm hợp lệ (world ≠ 0) và world đó đã nạp (`loaded_worlds`): đổi world/x/y tới điểm, đặt `outcome.warped`, xoá điểm về `(0,0,0)` ngay (dùng MỘT lần), đặt `fight_state = 1` (tương đương `SetFightMode(TRUE)`), trả 1. Ngược lại (chưa có điểm hoặc world chưa nạp) trả 0, không đổi vị trí, không xoá điểm stale, không đổi `fight_state`. Gọi lần nữa sau khi dùng là no-op.
+- Ghi chú `fight_state`: `fight_state = 1` do `ReturnFromPortal` đặt bị `sync_zone_fight_state` ghi đè ngay trong CÙNG lệnh (`listen.rs` nhánh `move`/trap và nhánh `talk`/`choose`) khi điểm đến nằm trong safe zone, nên trong game thật `fight_state` về 0 ngay nếu đích là safe zone. Mức ảnh hưởng thấp: hiện chưa có đường nào ghi điểm town-portal, xử lý ở M4.2 nếu cần; lát này không sửa code sync.
 - Lệch nhỏ so với gốc (đã chấp nhận): gốc không lưu `m_sPortalPos` xuống DB, bản này lưu qua relog (schema v5) nên điểm còn sau đăng nhập lại.
-- Chưa cài đường ghi điểm nên trong game thật `return_pos` luôn `(0,0,0)` và hai obj 传送门 là no-op cho đến khi M4.2 nối 土地符/`TownPortalFun` (`Global/Station.lua:139`).
+- Chưa cài đường ghi điểm nên trong game thật `return_pos` luôn `(0,0,0)` và hai obj 传送门 là no-op cho đến khi M4.2 nối 土地符/`TownPortalFun` (`Global/Station.lua:140`).
 
 ### Schema v5
 
@@ -120,7 +121,7 @@
 ### Kích hoạt trong game
 
 - Port 2 script obj vào repo (UTF-8 BOM, nội dung y nguyên bản gốc): `data/server/script/西南北区/唐门/唐门/obj/西南北区-唐门-传送门{1,2}.lua`.
-- **Chưa kích hoạt được trong game**: server chưa có cơ chế tương tác vật thể (obj) — không có lệnh giao thức chạy script obj, và client không gửi click lên obj; NPC trạm không tồn tại ở Đường Môn (cửa ra là obj, không phải NPC). Mục tiêu “nói chuyện NPC trạm → về Ba Lăng” không áp dụng; cửa ra thật của Đường Môn là trap tới Thành Đô (world 11, lát riêng). Kích hoạt qua obj (và menu 驿站车夫 dùng `TownPortalFun`) thuộc M4.2.
+- **Chưa kích hoạt được trong game**: server chưa có cơ chế tương tác vật thể (obj) — không có lệnh giao thức chạy script obj, và client không gửi click lên obj; obj 传送门 là vật thể trên bản đồ, không phải NPC. Mục tiêu “nói chuyện NPC trạm → về Ba Lăng” không áp dụng; cửa ra thật của Đường Môn là trap tới Thành Đô (world 11, lát riêng). Kích hoạt qua obj (và menu 驿站车夫 dùng `TownPortalFun`) thuộc M4.2.
 - Bằng chứng bằng script thật:
   - `lua_vm::tests::return_from_portal_uses_only_stored_town_portal_point_once` (cả hai obj): (1) `return_pos == (0,0,0)` → portal không làm gì (`warped == None`, vị trí giữ nguyên) kể cả sau `go()`; (2) `go()` tới world 25 không ghi đè `return_pos` (role có sẵn `(77,11,22)` vẫn giữ nguyên qua NewWorld); (3) có điểm hợp lệ → portal warp đúng một lần tới điểm, `return_pos` về `(0,0,0)`, `fight_state == 1`, gọi lần nữa không đổi vị trí; điểm trỏ world chưa nạp (99) → no-op, giữ điểm và `fight_state`.
   - `listen::tests::return_from_portal_over_protocol_returns_to_baling_and_survives_relog` (lệnh `talk`/`choose`/`move`/`logout`/`login`/`selectchar`): `talk`/`choose` 唐门侍卫 → `warp 25 127424 167520`, `return_pos` (cả online lẫn DB) vẫn `(0,0,0)`; script portal gắn vào ô trap giả ở world 25 (chỉ để test) khi `return_pos == 0` → `move` không warp; đặt sẵn `return_pos = (53,50432,100864)` → `move` ra `warp 53 50432 100864`, `return_pos` xoá về `(0,0,0)` (online + DB), `fight_state == 1`; đặt `return_pos` rồi logout + login + `selectchar` → điểm còn nguyên (lưu qua relog).
@@ -372,3 +373,41 @@ Chiêu học ở cấp 0 và phải cộng điểm kỹ năng (`addskill <id>` �
 - `lua_vm::tests::tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10` (giữ nguyên các khẳng định cũ, thêm): lv10 nhập phái → có {43,44,45,46}, chưa có {47,48}; nói chuyện lặp ở lv10/lv15 → không đổi kỹ năng, không trùng; lv20 nói lại → thêm đúng {47,48} (2 thông báo), giữ cấp 45 đã cộng, nói tiếp lần nữa không có gì mới; nhập thẳng ở lv20 (`go`) → đủ 6 chiêu; người đã thuộc phái khác (少林派) lv30 không được chiêu 唐门.
 - `listen::tests::tangmen_disciple_learns_all_skills_over_protocol_and_can_attack_with_them` (giao thức thật `talk`/`choose`/`addskill`/`attack`, World mẫu, NPC thật 唐门侍卫 + mục tiêu hostile hp lớn): chưa học → `attack ... 47` = `fail skill_not_learned`; nhập phái lv10 qua 5 bước hội thoại → đủ {43,44,45,46}, `faction=唐门`; lv19 chưa có 47; lv20 nói lại → phản hồi chứa `skills_end` (client nhận danh sách), đủ 6 chiêu, mỗi chiêu 1 bản, nói lặp không đổi; `addskill` từng chiêu → mỗi chiêu cấp 1; `attack` bằng cả 6 chiêu không trả `skill_not_learned`, và chiêu chủ động 45, 47 trả `ok attack 9101`. Đã kiểm: khôi phục script gốc thì cả hai test fail.
 - Giới hạn: đường `attack` của server hiện KHÔNG phân biệt chiêu bị động/bẫy — mọi chiêu đã học (trừ 210) đều đánh được và gây `base_dmg + cấp*8` với 4 mana. Nên 43/44/46/48 “đánh được” chỉ theo nghĩa server không từ chối; chiêu thật sự tấn công là 45 và 47 (kiểm bằng `ok attack`). Chưa sửa (ngoài phạm vi: cần phân loại SkillStyle/hệ chiêu ở bước combat), không có kiểm tra `EqtLimit`/`HorseLimit` của 47. Cấu hình `Skills.txt` của chiêu 43–48 và công thức cấp (`script/skill/tangmeng`) không đổi.
+
+## M2.2-exit — nạp world 11 (成都 / Thành Đô) cho trap `唐门to成都.lua`
+
+- Vấn đề: trap cửa ra Đường Môn `西南北区/唐门/唐门/Trap/唐门to成都.lua` gọi `NewWorld(11, 3224, 5433)`, nhưng world 11 không có trong `WorldSet.ini` và không có dữ liệu map nên không warp (nhân vật đứng lại).
+- Đường dẫn world 11 (kiểm bằng `MapList.ini` server và client của repo: `11=西南北区\成都\成都`; **không** ở `两湖区` như planner phỏng đoán). `.wor` có trong cả hai pak: `\maps\西南北区\成都\成都.wor`.
+- `data/server/maps/WorldSet.ini`: thêm `World46=11`, `Count=47` (slot 46). `MapList.ini` (server/client) đã có sẵn `11=`, giữ nguyên. Phạm vi chỉ dữ liệu bản đồ world 11; không port script NPC/hệ thống Thành Đô (T2). Các map phụ của Thành Đô (vd. 成都信相寺后院地道迷宫, đã có sẵn minimap jpg trong repo) không nạp.
+
+### Kê khai nguồn (chỉ đọc; trích bằng tool nhỏ dựa trên `jx-pak` của repo, quét toàn bộ lưới rect `.wor`, tên đường dẫn GBK + `file_name_to_id`; tool được kiểm trước trên world 25: 845 Region_S giống hệt bản đã commit ở M2.1)
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server clone/server1/pak/maps.pak`, `rect=165,142,215,172` | `data/server/maps/西南北区/成都/成都.wor` | 1 | 294 B |
+| Server Region_S | `server1/pak/maps.pak`, lưới rect 51×31 = 1581 ô, pak có 827 ô | `data/server/maps/西南北区/成都/成都/v_<y>/<x>_Region_S.dat` | 827 | 1.798.412 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak`, `rect=165,141,215,172` | `data/client/maps/西南北区/成都/成都.wor` | 1 | 305 B |
+| Client Region_C | `Client_VLTK/data/maps.pak` (các pak theo `package.ini`), lưới rect 51×32 = 1632 ô, pak có 968 ô | `data/client/maps/西南北区/成都/成都/v_<y>/<x>_Region_C.dat` | 968 | 7.792.744 B |
+| Client sprite địa hình/vật thể | pak của `Client_VLTK` (`pak-export ground`, 303 tên sprite đọc từ Region_C; 302 có trong pak, thiếu `\system\spr\RegionTileDefault.spr` như M2.1) | `data/client/游戏资源/...` | 67 file **mới** (11 đã có và giống hệt, 224 đã có nhưng nội dung khác → giữ bản repo, không ghi đè) | 13.281.163 B |
+| **Tổng** | | | **1864 file** | **22.872.918 B (≈ 22,9 MB)** |
+
+- Quét thêm viền ngoài rect (160,135..225,180) cho kết quả y hệt (827 server / 968 client), không có ô nằm ngoài rect. Thư mục đích trước đó chỉ có 2 ảnh minimap `成都24.jpg`, `成都信相寺后院地道迷宫24.jpg` (giữ nguyên); phía server chưa có gì.
+- Dưới ngưỡng 2500 file; dung lượng lớn hơn M2.1 (15,4 MB) chủ yếu do 67 sprite mới (13,3 MB) cho cảnh thành phố. Nêu rõ để người duyệt cân nhắc.
+- Điểm đến trap `(3224, 5433) × 32 = (103168, 173856)` nằm trong Region_S `(201, 169)` có trong dữ liệu, ô đi được.
+
+### Boot / test
+
+- Boot server (DB tạm `JX_DB_PATH`, cổng 0): `worlds 47 listed, 43 loaded`; `ok  world  11  slot 46  1581 regions  indoor=false  西南北区\成都\成都`; map nạp `world  11  827 cells  760 npcs`. Còn 4 world thiếu `.wor` như cũ (63, 64, 88, 89).
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 47 slot, 43 loaded, thêm khẳng định world 11 `Loaded`.
+- Test warp tầng lệnh giao thức, chạy script thật: `listen::tests::tangmen_to_chengdu_trap_warps_into_loaded_world_11_over_protocol` — nạp thật world 25 và 11 từ dữ liệu repo (`boot` + `load_map`), gắn script thật `唐门to成都.lua` vào đúng ô trap thật của world 25 (tìm bằng tid trong dữ liệu map), `move` vào ô → phản hồi chứa `warp 11 103168 173856`, role ở `(11, 103168, 173856)`; khẳng định `map11.cells == 827` và ô đích không bị chặn. Đã kiểm: bỏ `World46=11` khỏi `WorldSet.ini` thì test fail (không có slot world 11).
+
+### Ảnh client
+
+- `out/shots/m2-chengdu.png` (local, `out/` đã gitignore): nhân vật đứng ở Thành Đô tại điểm đến của trap (world 11, `103168,173856`), thấy terrain (đất, cây), minimap hiện toạ độ `1031, 1738` và nhãn `成都`. Nhãn vẫn là **chữ Hán** vì danh sách tên Việt của minimap chưa có Thành Đô; không mở rộng trong lát này. Nhãn `唐门` trên minimap là điểm trap về Đường Môn.
+- Cách làm: server `JX_DB_PATH=<file tạm>` cổng 0; tạo tài khoản + nhân vật qua giao thức, rồi đặt trực tiếp trong DB tạm `characters.world=11, x=103168, y=173856` (không dùng warp giao thức); `JX_AUTOLOGIN` + `JX_SHOT`. Log client không có `missing sprite`. Màn hình máy khoá nên `JX_SHOT` mặc định ra ảnh đen; dùng lại hook offscreen tạm thời trong `bins/client/src/main.rs` (đã khôi phục, không commit).
+
+### Sửa chữ mục M2.2 (theo verifier)
+
+- Số dòng `Global/Station.lua`: thống nhất `:140` (dòng gọi `ReturnFromPortal()`; `TownPortalFun` định nghĩa ở :139) ở mọi chỗ nhắc trong mục M2.2 (trước đó có chỗ ghi :139).
+- “NPC trạm không tồn tại ở Đường Môn (cửa ra là obj, không phải NPC)” → “obj 传送门 là vật thể trên bản đồ, không phải NPC” (ý giữ nguyên: chưa có cơ chế tương tác obj nên chưa kích hoạt được trong game).
+- Ghi chú `fight_state`: thêm vào mục M2.2 đoạn nêu đúng việc `fight_state = 1` bị `sync_zone_fight_state` ghi đè ngay trong cùng lệnh (`listen.rs:1392` nhánh `move`/trap, `:1615` nhánh `talk`/`choose`) khi đích là safe zone; mức ảnh hưởng thấp, xử lý ở M4.2 nếu cần. (Câu “ghi đè ở lệnh sau” không có trong `BAO_CAO.md` hiện tại — chỉ thêm câu đúng, không có câu sai để thay.)

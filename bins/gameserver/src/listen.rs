@@ -3197,6 +3197,80 @@ mod tests {
         assert_eq!(role.stats.bag.len(), 1);
     }
 
+    #[test]
+    fn tangmen_to_chengdu_trap_warps_into_loaded_world_11_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        let (slot25, slot11) = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            let find = |id: i32| report.worlds.iter().find(|s| s.id == id).cloned();
+            (find(25).expect("world 25 slot"), find(11).expect("world 11 slot"))
+        };
+        let (map25, map11) = {
+            let root = world.root.lock().expect("root");
+            (
+                crate::region::load_map(&root, &slot25).expect("world 25 map"),
+                crate::region::load_map(&root, &slot11).expect("world 11 map"),
+            )
+        };
+        assert_eq!(map11.cells, 827);
+        for map in [&map25, &map11] {
+            world.loaded_worlds.insert(map.id, (map.spawn_x, map.spawn_y));
+            for (k, g) in &map.obstacles {
+                world.obstacles.insert((map.id, k.0, k.1), g.clone());
+            }
+        }
+        let scripts = index_trap_scripts(&world.root.lock().expect("root"));
+        let (tid, vpath) = scripts
+            .iter()
+            .find(|(_, v)| v.ends_with("唐门to成都.lua"))
+            .map(|(t, v)| (*t, v.clone()))
+            .expect("real 唐门to成都 trap script");
+        let (&(gx, gy), _) = map25
+            .traps
+            .iter()
+            .find(|(_, t)| **t == tid)
+            .expect("real trap cell in world 25");
+        world.trap_scripts.insert(tid, vpath);
+        for (&(cx, cy), &t) in &map25.traps {
+            world.traps.insert((25, cx, cy), t);
+        }
+
+        let dest = (3224 * 32, 5433 * 32);
+        let ((rx, ry), cell) = jx_data::locate(dest.0, dest.1);
+        let grid = world.obstacles.get(&(11, rx, ry)).expect("destination region_s");
+        assert!(!jx_data::is_blocked(grid, cell), "destination cell must be walkable");
+
+        let mut session = Session::default();
+        assert_eq!(command("register chengdu pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login chengdu pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Chengdu", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert!(command("selectchar Chengdu", &mut session, &world).starts_with("ok Chengdu 53 "));
+        let (tx, ty) = (gx * 32 + 16, gy * 32 + 16);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("chengdu")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.world = 25;
+            role.x = tx - 32;
+            role.y = ty;
+            role.last_trap_id = 0;
+        }
+        let out = command(&format!("move {tx} {ty}"), &mut session, &world);
+        assert!(
+            out.contains(&format!("warp 11 {} {}\n", dest.0, dest.1)),
+            "{out}"
+        );
+        let accounts = world.accounts.lock().expect("accounts");
+        let role = accounts
+            .get("chengdu")
+            .and_then(|a| a.role.as_ref())
+            .expect("online role");
+        assert_eq!((role.world, role.x, role.y), (11, dest.0, dest.1));
+    }
+
     fn script_npc(id: u32, script: &str) -> NpcInstance {
         NpcInstance {
             id,
