@@ -1935,10 +1935,12 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             if let Some(hidden) = outcome.prop_hidden {
                 if let Some(obj) = world.objs.iter().find(|o| o.id == hide_after) {
-                    if hidden {
-                        obj.hide_from(now);
-                    } else {
-                        obj.show();
+                    if obj.kind == crate::objects::ObjKind::Prop {
+                        if hidden {
+                            obj.hide_from(now);
+                        } else {
+                            obj.show();
+                        }
                     }
                 }
             }
@@ -6504,6 +6506,38 @@ end\n",
         let out = command(&format!("obj {jade}"), &mut s, &world);
         assert!(out.ends_with("ok obj\n"), "{out}");
         with_role(&world, "jade", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&2)));
+    }
+
+    #[test]
+    fn box_obj_with_set_prop_state_script_stays_visible() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53]);
+        let (jade, jx, jy) = obj_by_script_in(&world, 53, r"\obj\玉佩.lua");
+        let script = world.objs.iter().find(|o| o.id == jade).expect("jade").script.clone();
+        let box_id = world.objs.iter().map(|o| o.id).max().expect("objs") + 1;
+        world.objs.push(ObjInstance {
+            id: box_id,
+            world: 53,
+            template: 6,
+            name: "box".into(),
+            kind: crate::objects::ObjKind::Box,
+            x: jx + 100,
+            y: jy,
+            script,
+            life_time: 2400,
+            hidden_until: AtomicU64::new(0),
+        });
+        let mut s = enter_game(&world, "boxprop", "Boxprop");
+        with_role(&world, "boxprop", |r| (r.x, r.y) = (jx + 50, jy));
+        let out = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        let obj = world.objs.iter().find(|o| o.id == box_id).expect("box");
+        assert_eq!(obj.hidden_until.load(Ordering::Relaxed), 0, "SetPropState must not hide a Box");
+        assert!(obj.visible_at(world.frames.load(Ordering::Relaxed)));
+        let lines = visible_obj_lines(&world, &mut s, jx + 100, jy);
+        assert!(lines.iter().any(|l| l.starts_with(&format!("obj {box_id} "))), "{lines:?}");
+        let again = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(again.ends_with("ok obj\n"), "{again}");
     }
 
     #[test]

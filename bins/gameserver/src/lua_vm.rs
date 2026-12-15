@@ -1396,11 +1396,6 @@ lua_cb!(cb_set_prop_state, |ctx, lib, l| {
     0
 });
 
-lua_cb!(cb_noop_zero, |_ctx, lib, l| {
-    (lib.pushinteger)(l, 0);
-    1
-});
-
 lua_cb!(cb_set_timer, |ctx, lib, l| {
     if (lib.gettop)(l) < 2 {
         return 0;

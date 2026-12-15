@@ -123,9 +123,10 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
     })
 }
 
-/// Section 3 of `Region_S`: `u32 count`, 8 reserved bytes, then `count` records of
-/// `KSPObj` (`i32 template, i32 state, i32 x, i32 y, i32 reserved, i16 dir, u16 script_len`)
-/// each followed by `script_len` bytes of GBK script path.
+/// Section 3 of `Region_S`: `KObjFileHead` (`u32 count`, 8 reserved bytes), then `count`
+/// records of `KSPObj` (24 fixed bytes): `i32 template` (`nTemplateID`, 0), `i16 state` (4),
+/// `u16 bioIndex` (6), `i32 x, y, z` (`Pos`, 8/12/16), `char dir` (20), `bool skipPaint` (21),
+/// `u16 script_len` (`nScriptNameLen`, 22); each followed by `script_len` bytes of GBK script path.
 pub fn objs_in_region(bytes: &[u8]) -> Vec<ObjSpawn> {
     let Some(blob) = section(bytes, OBJ_SECTION) else {
         return Vec::new();
