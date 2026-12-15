@@ -388,6 +388,156 @@ impl WayPointFares {
     }
 }
 
+/// Task id đầu tiên lưu danh sách waypoint đã qua (`TASKVALUE_SAVEWAYPOINT_BEGIN` của C++ gốc);
+/// 3 ô liên tiếp, mỗi ô một `WayPoint.ID`, cũ nhất ở ô đầu.
+pub const WAYPOINT_TASK_BASE: i32 = 201;
+pub const WAYPOINT_LIST_MAX: usize = 3;
+/// Task id đầu tiên lưu danh sách trạm đã đến (`TASKVALUE_SAVESTATION_BEGIN`); mỗi task chứa hai
+/// `Station.ID` (16 bit thấp = trạm đến trước, 16 bit cao = trạm đến sau). Giới hạn 16 trạm để không
+/// chạm task 220/221 (`TASKVALUE_TIMERTASK_*`) của gốc; `Station.txt` chỉ có 15 trạm.
+pub const STATION_TASK_BASE: i32 = 210;
+pub const STATION_LIST_MAX: usize = 16;
+
+pub fn visited_stations(tasks: &std::collections::HashMap<i32, i32>) -> Vec<i32> {
+    let mut list = Vec::new();
+    for pair in 0..(STATION_LIST_MAX / 2) as i32 {
+        let packed = tasks.get(&(STATION_TASK_BASE + pair)).copied().unwrap_or(0) as u32;
+        for id in [packed & 0xFFFF, packed >> 16] {
+            if id != 0 {
+                list.push(id as i32);
+            }
+        }
+    }
+    list
+}
+
+/// `AddStation`: thêm cuối danh sách nếu chưa có; id phải là một trạm trong `Station.txt`.
+/// Trả `true` khi danh sách thay đổi.
+pub fn record_station(
+    tasks: &mut std::collections::HashMap<i32, i32>,
+    known: &TravelTables,
+    station_id: i32,
+) -> bool {
+    if known.station(station_id).is_none() {
+        return false;
+    }
+    let mut list = visited_stations(tasks);
+    if list.contains(&station_id) || list.len() >= STATION_LIST_MAX {
+        return false;
+    }
+    list.push(station_id);
+    for pair in 0..(STATION_LIST_MAX / 2) {
+        let low = list.get(pair * 2).copied().unwrap_or(0) as u32;
+        let high = list.get(pair * 2 + 1).copied().unwrap_or(0) as u32;
+        let key = STATION_TASK_BASE + pair as i32;
+        let packed = (low | (high << 16)) as i32;
+        if packed == 0 {
+            tasks.remove(&key);
+        } else {
+            tasks.insert(key, packed);
+        }
+    }
+    true
+}
+
+pub fn visited_waypoints(tasks: &std::collections::HashMap<i32, i32>) -> Vec<i32> {
+    (0..WAYPOINT_LIST_MAX as i32)
+        .filter_map(|slot| tasks.get(&(WAYPOINT_TASK_BASE + slot)).copied())
+        .filter(|&id| id > 0)
+        .collect()
+}
+
+/// `AddTermini`: thêm cuối danh sách nếu chưa có, giữ tối đa 3 waypoint gần nhất (đầy thì bỏ cũ nhất,
+/// đúng `LuaAddPlayerWayPoint`). Id phải là một waypoint trong `WayPoint.txt`.
+pub fn record_waypoint(
+    tasks: &mut std::collections::HashMap<i32, i32>,
+    known: &TravelTables,
+    waypoint_id: i32,
+) -> bool {
+    if known.waypoint(waypoint_id).is_none() {
+        return false;
+    }
+    let mut list = visited_waypoints(tasks);
+    if list.contains(&waypoint_id) {
+        return false;
+    }
+    list.push(waypoint_id);
+    while list.len() > WAYPOINT_LIST_MAX {
+        list.remove(0);
+    }
+    for slot in 0..WAYPOINT_LIST_MAX {
+        let key = WAYPOINT_TASK_BASE + slot as i32;
+        match list.get(slot) {
+            Some(&id) => {
+                tasks.insert(key, id);
+            }
+            None => {
+                tasks.remove(&key);
+            }
+        }
+    }
+    true
+}
+
+/// Giá và tra cứu theo `ScriptFuns.cpp`/`KTaskFuns.cpp` của C++ gốc.
+impl TravelTables {
+    /// `g_GetPriceToStation`: cùng trạm hoặc id lạ = 0; ô `-1` (không có tuyến) trả `-đơn vị` (âm,
+    /// `GetStation` lọc bằng `> 0`); còn lại = đơn vị giá (ô góc ma trận) × ô giá.
+    pub fn station_price(&self, from_id: i32, to_id: i32) -> i32 {
+        if from_id == to_id || self.station(from_id).is_none() || self.station(to_id).is_none() {
+            return 0;
+        }
+        let unit = self.station_prices.corner;
+        unit * self.station_fare(from_id, to_id).unwrap_or(-1)
+    }
+
+    /// `g_GetPriceToDock`, cùng quy ước với `station_price`.
+    pub fn wharf_price(&self, from_id: i32, to_id: i32) -> i32 {
+        if from_id == to_id || self.wharf(from_id).is_none() || self.wharf(to_id).is_none() {
+            return 0;
+        }
+        let unit = self.wharf_prices.corner;
+        unit * self.wharf_fare(from_id, to_id).unwrap_or(-1)
+    }
+
+    pub fn station_name(&self, id: i32) -> String {
+        self.station(id).map_or("无名城".to_string(), |s| s.name.clone())
+    }
+
+    pub fn wharf_name(&self, id: i32) -> String {
+        self.wharf(id).map_or("未知码头".to_string(), |s| s.name.clone())
+    }
+
+    pub fn waypoint_name(&self, id: i32) -> String {
+        self.waypoint(id).map_or("未记录".to_string(), |w| w.name.clone())
+    }
+
+    /// `GetStationPos`: một trong `COUNT` điểm đầu (`pick` chọn, lấy modulo); `None` khi `COUNT <= 0`.
+    pub fn station_pos(&self, id: i32, pick: usize) -> Option<MapPoint> {
+        pick_point(self.station(id)?, pick)
+    }
+
+    pub fn wharf_pos(&self, id: i32, pick: usize) -> Option<MapPoint> {
+        pick_point(self.wharf(id)?, pick)
+    }
+
+    /// `GetWharfCount(cur)`: số bến có giá `> 0` từ `cur` (duyệt `1..=số dòng bảng giá`).
+    pub fn wharf_destinations(&self, from_id: i32) -> Vec<i32> {
+        (1..=self.wharf_prices.rows.len() as i32)
+            .filter(|&to| self.wharf_price(from_id, to) > 0)
+            .collect()
+    }
+}
+
+fn pick_point(landing: &Landing, pick: usize) -> Option<MapPoint> {
+    let active = landing.active_points();
+    if active.is_empty() {
+        None
+    } else {
+        Some(active[pick % active.len()])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +815,85 @@ mod tests {
         assert_eq!(broken.stats.station_prices.errors, 1);
         assert_eq!(broken.stats.waypoint_prices.errors, 1);
         assert_eq!(broken.station_fare(1, 2), None);
+    }
+
+
+    #[test]
+    fn real_station_list_round_trips_in_tasks_210_to_217_and_rejects_unknown_ids() {
+        let Some(root) = server_data() else { return };
+        let tables = TravelTables::load(&root);
+        let mut tasks = HashMap::new();
+        assert!(visited_stations(&tasks).is_empty());
+        for id in [5, 1, 5, 99, 0, -3] {
+            record_station(&mut tasks, &tables, id);
+        }
+        assert_eq!(visited_stations(&tasks), vec![5, 1]);
+        assert_eq!(tasks.get(&210), Some(&(5 | (1 << 16))));
+        for id in 1..=15 {
+            record_station(&mut tasks, &tables, id);
+        }
+        assert_eq!(visited_stations(&tasks), vec![5, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        assert!(tasks.keys().all(|k| (210..218).contains(k)), "{tasks:?}");
+        assert!(!record_station(&mut tasks, &tables, 15));
+    }
+
+    #[test]
+    fn real_waypoint_list_is_a_three_slot_fifo_in_tasks_201_to_203() {
+        let Some(root) = server_data() else { return };
+        let tables = TravelTables::load(&root);
+        let mut tasks = HashMap::new();
+        for id in [3, 7, 3, 9999, 0] {
+            record_waypoint(&mut tasks, &tables, id);
+        }
+        assert_eq!(visited_waypoints(&tasks), vec![3, 7]);
+        assert_eq!(tasks.get(&203), None);
+        assert!(record_waypoint(&mut tasks, &tables, 11));
+        assert!(record_waypoint(&mut tasks, &tables, 12));
+        assert_eq!(visited_waypoints(&tasks), vec![7, 11, 12]);
+        assert!(!record_waypoint(&mut tasks, &tables, 11));
+        assert_eq!(
+            (201..=203).map(|k| tasks[&k]).collect::<Vec<_>>(),
+            vec![7, 11, 12]
+        );
+    }
+
+    #[test]
+    fn real_prices_multiply_the_corner_unit_and_mark_missing_routes_negative() {
+        let Some(root) = server_data() else { return };
+        let tables = TravelTables::load(&root);
+        assert_eq!(tables.station_prices.corner, 10);
+        assert_eq!(tables.wharf_prices.corner, 10);
+        assert_eq!(tables.station_price(10, 11), 100);
+        assert_eq!(tables.station_price(10, 12), 300);
+        assert_eq!(tables.station_price(10, 2), -10);
+        assert_eq!(tables.station_price(8, 2), 100);
+        assert_eq!(tables.station_price(2, 8), 100);
+        assert_eq!(tables.station_price(13, 8), 400);
+        assert_eq!(tables.station_price(8, 13), -10);
+        assert_eq!(tables.station_price(10, 10), 0);
+        assert_eq!(tables.station_price(10, 99), 0);
+        assert_eq!(tables.wharf_price(5, 4), 100);
+        assert_eq!(tables.wharf_price(5, 7), -10);
+        assert_eq!(tables.wharf_destinations(5), vec![2, 4, 6]);
+        assert_eq!(tables.wharf_destinations(7), Vec::<i32>::new());
+        assert_eq!(tables.wharf_destinations(0), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn real_landing_positions_use_only_the_counted_points() {
+        let Some(root) = server_data() else { return };
+        let tables = TravelTables::load(&root);
+        let chengdu: Vec<_> = (0..4).filter_map(|n| tables.station_pos(2, n)).collect();
+        assert_eq!(chengdu.len(), 4);
+        assert_eq!((chengdu[0].map_id, chengdu[0].x, chengdu[0].y), (11, 3193, 5192));
+        assert_eq!((chengdu[1].map_id, chengdu[1].x, chengdu[1].y), (11, 3266, 5004));
+        assert_eq!(chengdu[2], chengdu[0]);
+        assert_eq!(tables.station_pos(12, 0), None);
+        assert_eq!(tables.station_pos(99, 0), None);
+        assert_eq!(tables.wharf_pos(3, 1), tables.wharf_pos(3, 0));
+        assert_eq!(tables.station_name(10), "巴陵县");
+        assert_eq!(tables.station_name(99), "无名城");
+        assert_eq!(tables.wharf_name(99), "未知码头");
+        assert_eq!(tables.waypoint_name(0), "未记录");
     }
 }

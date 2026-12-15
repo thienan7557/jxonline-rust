@@ -15,6 +15,7 @@ use libloading::{Library, Symbol};
 
 use crate::item::{ItemCatalog, BAG_CAPACITY};
 use crate::player::{CharacterStats, PlayerTables};
+use crate::travel_tables::{record_station, record_waypoint, visited_stations, visited_waypoints, MapPoint};
 
 const LUA_TNUMBER: c_int = 3;
 const LUA_TSTRING: c_int = 4;
@@ -474,6 +475,7 @@ struct ScriptCtx<'a> {
     included: HashSet<String>,
     player: &'a mut ScriptPlayerView,
     outcome: ScriptOutcome,
+    prepaid: i32,
 }
 
 unsafe fn get_ctx<'a>(l: *mut c_void) -> Option<&'a mut ScriptCtx<'a>> {
@@ -729,9 +731,17 @@ lua_cb!(cb_add_magic_point, |ctx, lib, l| {
     0
 });
 
+fn refund_prepaid(ctx: &mut ScriptCtx<'_>) {
+    if ctx.prepaid > 0 {
+        ctx.player.stats.cash = ctx.player.stats.cash.saturating_add(ctx.prepaid);
+    }
+    ctx.prepaid = 0;
+}
+
 lua_cb!(cb_new_world, |ctx, lib, l| {
     let top = (lib.gettop)(l);
-    if top < 3 {
+    if top < 3 || (1..=3).any(|i| (lib.lua_type)(l, i) != LUA_TNUMBER) {
+        refund_prepaid(ctx);
         (lib.pushinteger)(l, 0);
         return 1;
     }
@@ -741,12 +751,14 @@ lua_cb!(cb_new_world, |ctx, lib, l| {
     let mps_x = tx.saturating_mul(32);
     let mps_y = ty.saturating_mul(32);
     if ctx.loaded_worlds.contains_key(&wid) {
+        ctx.prepaid = 0;
         ctx.player.world = wid;
         ctx.player.x = mps_x;
         ctx.player.y = mps_y;
         ctx.outcome.warped = Some((wid, mps_x, mps_y));
         (lib.pushinteger)(l, 1);
     } else {
+        refund_prepaid(ctx);
         ctx.outcome
             .messages
             .push(format!("Bản đồ {wid} chưa được tải, tạm ở lại bản đồ hiện tại."));
@@ -806,7 +818,169 @@ lua_cb!(cb_set_fight_state, |ctx, lib, l| {
     0
 });
 
-lua_cb!(cb_add_station, |_ctx, _lib, _l| { 0 });
+lua_cb!(cb_add_station, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    record_station(&mut ctx.player.stats.tasks, &ctx.tables.travel, id);
+    0
+});
+
+lua_cb!(cb_add_termini, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    record_waypoint(&mut ctx.player.stats.tasks, &ctx.tables.travel, id);
+    0
+});
+
+lua_cb!(cb_get_station_count, |ctx, lib, l| {
+    (lib.pushinteger)(l, visited_stations(&ctx.player.stats.tasks).len() as i64);
+    1
+});
+
+lua_cb!(cb_get_station, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let nth = (lib.tointegerx)(l, 1, ptr::null_mut());
+    let cur = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
+    let travel = &ctx.tables.travel;
+    let found = usize::try_from(nth - 1)
+        .ok()
+        .and_then(|skip| {
+            visited_stations(&ctx.player.stats.tasks)
+                .into_iter()
+                .filter(|&id| id != cur && travel.station_price(cur, id) > 0)
+                .nth(skip)
+        })
+        .unwrap_or(0);
+    (lib.pushinteger)(l, found as i64);
+    1
+});
+
+lua_cb!(cb_get_station_name, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    push_str(lib, l, &ctx.tables.travel.station_name(id));
+    1
+});
+
+lua_cb!(cb_get_price_to_station, |ctx, lib, l| {
+    let from = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let to = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
+    (lib.pushinteger)(l, ctx.tables.travel.station_price(from, to) as i64);
+    1
+});
+
+fn random_pick() -> usize {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    (nanos ^ SEQ.fetch_add(0x9E37_79B9, Ordering::Relaxed)) as usize >> 3
+}
+
+unsafe fn push_point(lib: &LuaLib, l: *mut c_void, point: Option<MapPoint>) -> c_int {
+    let Some(p) = point else {
+        return 0;
+    };
+    (lib.pushinteger)(l, p.map_id as i64);
+    (lib.pushinteger)(l, p.x as i64);
+    (lib.pushinteger)(l, p.y as i64);
+    3
+}
+
+lua_cb!(cb_get_station_pos, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    push_point(lib, l, ctx.tables.travel.station_pos(id, random_pick()))
+});
+
+lua_cb!(cb_get_way_point, |ctx, lib, l| {
+    let nth = (lib.tointegerx)(l, 1, ptr::null_mut());
+    let id = usize::try_from(nth - 1)
+        .ok()
+        .and_then(|i| visited_waypoints(&ctx.player.stats.tasks).get(i).copied())
+        .unwrap_or(0);
+    (lib.pushinteger)(l, id as i64);
+    1
+});
+
+lua_cb!(cb_get_way_point_name, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    push_str(lib, l, &ctx.tables.travel.waypoint_name(id));
+    1
+});
+
+lua_cb!(cb_get_way_point_pos, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let point = ctx
+        .tables
+        .travel
+        .waypoint(id)
+        .map(|w| w.point)
+        .unwrap_or(MapPoint { map_id: 0, x: 0, y: 0 });
+    push_point(lib, l, Some(point))
+});
+
+lua_cb!(cb_get_termini_fstate, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let state = ctx.tables.travel.waypoint(id).map_or(0, |w| w.fight_state);
+    (lib.pushinteger)(l, state as i64);
+    1
+});
+
+lua_cb!(cb_get_wharf_count, |ctx, lib, l| {
+    let cur = if (lib.gettop)(l) >= 1 {
+        (lib.tointegerx)(l, 1, ptr::null_mut()) as i32
+    } else {
+        0
+    };
+    (lib.pushinteger)(l, ctx.tables.travel.wharf_destinations(cur).len() as i64);
+    1
+});
+
+lua_cb!(cb_get_wharf, |ctx, lib, l| {
+    let cur = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let nth = (lib.tointegerx)(l, 2, ptr::null_mut());
+    let id = usize::try_from(nth - 1)
+        .ok()
+        .and_then(|i| ctx.tables.travel.wharf_destinations(cur).get(i).copied())
+        .unwrap_or(0);
+    (lib.pushinteger)(l, id as i64);
+    1
+});
+
+lua_cb!(cb_get_wharf_price, |ctx, lib, l| {
+    let from = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let to = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
+    (lib.pushinteger)(l, ctx.tables.travel.wharf_price(from, to) as i64);
+    1
+});
+
+lua_cb!(cb_get_wharf_name, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    push_str(lib, l, &ctx.tables.travel.wharf_name(id));
+    1
+});
+
+lua_cb!(cb_get_wharf_pos, |ctx, lib, l| {
+    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    push_point(lib, l, ctx.tables.travel.wharf_pos(id, random_pick()))
+});
+
+lua_cb!(cb_pre_pay, |ctx, lib, l| {
+    let amt = (lib.tointegerx)(l, 1, ptr::null_mut());
+    if amt <= 0 || amt > i32::MAX as i64 {
+        return 0;
+    }
+    let amt = amt as i32;
+    if ctx.player.stats.cash >= amt {
+        ctx.player.stats.cash -= amt;
+        ctx.prepaid = ctx.prepaid.saturating_add(amt);
+        (lib.pushinteger)(l, 1);
+    } else {
+        (lib.pushinteger)(l, 0);
+    }
+    1
+});
 
 lua_cb!(cb_add_event_item, |ctx, lib, l| {
     if let Some(name) = read_str(lib, l, 1) {
@@ -960,7 +1134,22 @@ fn register_jx_api(st: &LuaState) {
         ("GetFightState", cb_get_fight_state),
         ("SetFightState", cb_set_fight_state),
         ("AddStation", cb_add_station),
-        ("AddTermini", cb_noop_zero),
+        ("AddTermini", cb_add_termini),
+        ("GetStationCount", cb_get_station_count),
+        ("GetStation", cb_get_station),
+        ("GetStationName", cb_get_station_name),
+        ("GetPrice2Station", cb_get_price_to_station),
+        ("GetStationPos", cb_get_station_pos),
+        ("GetWayPoint", cb_get_way_point),
+        ("GetWayPointName", cb_get_way_point_name),
+        ("GetWayPointPos", cb_get_way_point_pos),
+        ("GetTerminiFState", cb_get_termini_fstate),
+        ("GetWharfCount", cb_get_wharf_count),
+        ("GetWharf", cb_get_wharf),
+        ("GetWharfPrice", cb_get_wharf_price),
+        ("GetWharfName", cb_get_wharf_name),
+        ("GetWharfPos", cb_get_wharf_pos),
+        ("PrePay", cb_pre_pay),
         ("AddEventItem", cb_add_event_item),
         ("AddItem", cb_add_item),
         ("DelItem", cb_del_item),
@@ -985,7 +1174,7 @@ pub fn run_script(
     func_name: &str,
     player: &mut ScriptPlayerView,
 ) -> Result<ScriptOutcome, String> {
-    run_script_with_items(root, tables, loaded_worlds, script_vpath, func_name, player, None)
+    run_script_with_items(root, tables, loaded_worlds, script_vpath, func_name, None, player, None)
 }
 
 pub fn run_script_with_items(
@@ -994,6 +1183,7 @@ pub fn run_script_with_items(
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     script_vpath: &str,
     func_name: &str,
+    sel: Option<i32>,
     player: &mut ScriptPlayerView,
     items: Option<ItemGrantEnv<'_>>,
 ) -> Result<ScriptOutcome, String> {
@@ -1012,6 +1202,7 @@ pub fn run_script_with_items(
         included: HashSet::new(),
         player,
         outcome: ScriptOutcome::default(),
+        prepaid: 0,
     };
     ctx.included
         .insert(script_vpath.trim().replace('/', "\\").to_ascii_lowercase());
@@ -1027,7 +1218,10 @@ pub fn run_script_with_items(
         unsafe {
             let ty = (st.lib.getglobal)(st.ptr, cfn.as_ptr());
             if ty == LUA_TFUNCTION {
-                let nargs = if func_name == "main" {
+                let nargs = if let Some(sel) = sel {
+                    (st.lib.pushinteger)(st.ptr, i64::from(sel));
+                    1
+                } else if func_name == "main" {
                     (st.lib.pushinteger)(st.ptr, 0);
                     1
                 } else {
@@ -1052,6 +1246,7 @@ pub fn run_script_with_items(
         (st.lib.setglobal)(st.ptr, CTX_GLOBAL.as_ptr() as *const c_char);
     }
 
+    refund_prepaid(&mut ctx);
     exec_res?;
     call_res?;
     Ok(ctx.outcome)
@@ -1434,6 +1629,7 @@ mod tests {
             &worlds,
             script,
             func,
+            None,
             pv,
             Some(ItemGrantEnv {
                 catalog: cat,
@@ -1549,5 +1745,255 @@ mod tests {
         assert!(!bare.stats.event_items.contains_key("0"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    const BALING_DRIVER: &str = r"\script\两湖区\巴陵县\npc\巴陵县_驿站车夫对话.lua";
+    const BALING_FERRY: &str = r"\script\两湖区\巴陵县\npc\巴陵县_长江码头船夫对话.lua";
+    const JIANGJIN_DRIVER: &str = r"\script\西南北区\江津村\职能npc\西南北区--江津村-驿站车夫对话.lua";
+
+    fn travel_view(tables: &PlayerTables, cash: i32) -> ScriptPlayerView {
+        let mut pv = grant_view(tables, 0, cash);
+        pv.stats.level = 10;
+        pv
+    }
+
+    fn travel_worlds(ids: &[i32]) -> HashMap<i32, (i32, i32)> {
+        ids.iter().map(|&id| (id, (50432, 100864))).collect()
+    }
+
+    fn call(
+        root: &DataRoot,
+        tables: &PlayerTables,
+        worlds: &HashMap<i32, (i32, i32)>,
+        script: &str,
+        func: &str,
+        sel: Option<i32>,
+        pv: &mut ScriptPlayerView,
+    ) -> ScriptOutcome {
+        run_script_with_items(root, tables, worlds, script, func, sel, pv, None).unwrap()
+    }
+
+    fn select_options(out: &ScriptOutcome) -> Vec<String> {
+        match &out.dialog {
+            Some(LuaDialog::Select { options, .. }) => options.iter().map(|(l, _)| l.clone()).collect(),
+            other => panic!("expected select dialog, got {other:?}"),
+        }
+    }
+
+    fn inline_root(tag: &str, code: &str) -> (DataRoot, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("jx_travel_{tag}_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(script_dir.join("t.lua"), code).unwrap();
+        (DataRoot::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn station_api_lists_only_recorded_stations_with_a_priced_route() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let code = "function probe()\n\
+            Msg2Player(\"c0=\"..GetStationCount()..\" s1=\"..GetStation(1,10))\n\
+            AddStation(11) AddStation(2) AddStation(11) AddStation(99) AddStation(0)\n\
+            Msg2Player(\"c1=\"..GetStationCount()..\" s1=\"..GetStation(1,10)..\" s2=\"..GetStation(2,10)..\" s0=\"..GetStation(0,10)..\" sx=\"..GetStation(1))\n\
+            Msg2Player(\"p=\"..GetPrice2Station(10,11)..\" \"..GetPrice2Station(10,2)..\" \"..GetPrice2Station(10,10)..\" \"..GetPrice2Station(8,2)..\" \"..GetPrice2Station(13,8)..\" \"..GetPrice2Station(8,13)..\" \"..GetPrice2Station(10,99))\n\
+            Msg2Player(\"n=\"..GetStationName(2)..\"|\"..GetStationName(99))\n\
+            end\n";
+        let (troot, dir) = inline_root("stations", code);
+        let mut pv = travel_view(&tables, 0);
+        let out = call(&troot, &tables, &travel_worlds(&[53]), r"\script\t.lua", "probe", None, &mut pv);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            out.messages,
+            vec![
+                "c0=0 s1=0",
+                "c1=2 s1=11 s2=0 s0=0 sx=0",
+                "p=100 -10 0 100 400 -10 0",
+                "n=成都府|无名城",
+            ]
+        );
+        assert_eq!(pv.stats.tasks.get(&210), Some(&(11 | (2 << 16))));
+    }
+
+    #[test]
+    fn waypoint_api_keeps_the_three_latest_and_reads_table_rows() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let code = "function probe()\n\
+            AddTermini(125) AddTermini(128) AddTermini(125) AddTermini(130) AddTermini(1) AddTermini(9999)\n\
+            Msg2Player(GetWayPoint(1)..\" \"..GetWayPoint(2)..\" \"..GetWayPoint(3)..\" \"..GetWayPoint(4)..\" \"..GetWayPoint(0))\n\
+            w,x,y = GetWayPointPos(125)\n\
+            Msg2Player(GetWayPointName(125)..\" \"..w..\" \"..x..\" \"..y..\" \"..GetTerminiFState(125))\n\
+            w,x,y = GetWayPointPos(9999)\n\
+            Msg2Player(GetWayPointName(9999)..\" \"..w..\" \"..x..\" \"..y..\" \"..GetTerminiFState(9999))\n\
+            end\n";
+        let (troot, dir) = inline_root("waypoints", code);
+        let mut pv = travel_view(&tables, 0);
+        let out = call(&troot, &tables, &travel_worlds(&[53]), r"\script\t.lua", "probe", None, &mut pv);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            out.messages,
+            vec!["128 130 1 0 0", "鸡冠洞洞口 90 1629 3062 1", "未记录 0 0 0 0"]
+        );
+        let ids: Vec<i32> = (201..=203).map(|k| pv.stats.tasks.get(&k).copied().unwrap_or(0)).collect();
+        assert_eq!(ids, vec![128, 130, 1]);
+    }
+
+    #[test]
+    fn prepay_is_refunded_unless_a_warp_happens_and_rejects_non_positive() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let code = "function none()\nr0 = PrePay(0)\nr1 = PrePay(-5)\nr2 = PrePay(100)\nMsg2Player(\"r=\"..tostring(r0)..tostring(r1)..tostring(r2))\nend\n\
+            function warp()\nPrePay(100)\nPrePay(50)\nNewWorld(53, 10, 10)\nend\n\
+            function lost()\nPrePay(100)\nNewWorld(77, 10, 10)\nend\n\
+            function bad()\nPrePay(100)\nNewWorld(nil, nil, nil)\nend\n\
+            function broke()\nMsg2Player(\"p=\"..PrePay(1000))\nNewWorld(53, 10, 10)\nend\n";
+        let (troot, dir) = inline_root("prepay", code);
+        let worlds = travel_worlds(&[53]);
+        let script = r"\script\t.lua";
+
+        let mut pv = travel_view(&tables, 300);
+        let out = call(&troot, &tables, &worlds, script, "none", None, &mut pv);
+        assert_eq!(out.messages, vec!["r=nilnil1"]);
+        assert_eq!(pv.stats.cash, 300, "unspent PrePay returns the money at script end");
+
+        let mut pv = travel_view(&tables, 300);
+        let out = call(&troot, &tables, &worlds, script, "warp", None, &mut pv);
+        assert!(out.warped.is_some());
+        assert_eq!(pv.stats.cash, 150, "both PrePay amounts are kept when NewWorld succeeds");
+
+        let mut pv = travel_view(&tables, 300);
+        let out = call(&troot, &tables, &worlds, script, "lost", None, &mut pv);
+        assert!(out.warped.is_none());
+        assert_eq!(pv.stats.cash, 300, "failed NewWorld refunds");
+
+        let mut pv = travel_view(&tables, 300);
+        call(&troot, &tables, &worlds, script, "bad", None, &mut pv);
+        assert_eq!(pv.stats.cash, 300, "NewWorld with nil arguments refunds");
+
+        let mut pv = travel_view(&tables, 300);
+        let out = call(&troot, &tables, &worlds, script, "broke", None, &mut pv);
+        assert_eq!(out.messages, vec!["p=0"]);
+        assert_eq!(pv.stats.cash, 300);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn baling_driver_station_menu_prices_and_pays_through_the_real_script() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[53, 54]);
+
+        let mut pv = travel_view(&tables, 500);
+        let main = call(&root, &tables, &worlds, BALING_DRIVER, "main", None, &mut pv);
+        assert_eq!(select_options(&main).len(), 5);
+
+        let list = call(&root, &tables, &worlds, BALING_DRIVER, "StationFun", None, &mut pv);
+        let labels = select_options(&list);
+        assert_eq!(labels.len(), 3, "{labels:?}");
+        assert_eq!(&labels[..2], ["南岳镇[100两]", "龙泉村[300两]"]);
+        let visited = crate::travel_tables::visited_stations(&pv.stats.tasks);
+        assert_eq!(visited, vec![1, 2, 4, 5, 6, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+
+        let go = call(&root, &tables, &worlds, BALING_DRIVER, "SelStation", Some(0), &mut pv);
+        assert_eq!(go.warped, Some((54, 1588 * 32, 3098 * 32)));
+        assert_eq!((pv.world, pv.x, pv.y), (54, 1588 * 32, 3098 * 32));
+        assert_eq!(pv.stats.cash, 400);
+
+        let mut poor = travel_view(&tables, 99);
+        let no = call(&root, &tables, &worlds, BALING_DRIVER, "SelStation", Some(0), &mut poor);
+        assert!(no.warped.is_none());
+        assert_eq!((poor.world, poor.stats.cash), (53, 99));
+        assert!(matches!(no.dialog, Some(LuaDialog::Select { ref text, .. }) if text == "13969"));
+
+        let mut nowhere = travel_view(&tables, 500);
+        let none = call(&root, &tables, &worlds, BALING_DRIVER, "SelStation", Some(1), &mut nowhere);
+        assert!(none.warped.is_none(), "龙泉村 has no landing point in Station.txt");
+        assert_eq!((nowhere.world, nowhere.stats.cash), (53, 500));
+
+        let mut unloaded = travel_view(&tables, 500);
+        let off = call(&root, &tables, &travel_worlds(&[53]), BALING_DRIVER, "SelStation", Some(0), &mut unloaded);
+        assert!(off.warped.is_none());
+        assert_eq!((unloaded.world, unloaded.stats.cash), (53, 500));
+    }
+
+    #[test]
+    fn jiangjin_driver_reaches_chengdu_for_100_and_lists_only_priced_routes() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[20, 11]);
+        let mut pv = travel_view(&tables, 150);
+        pv.world = 20;
+        let list = call(&root, &tables, &worlds, JIANGJIN_DRIVER, "StationFun", None, &mut pv);
+        assert_eq!(
+            select_options(&list)[..5],
+            ["凤翔府[300两]", "成都府[100两]", "汴京府[400两]", "襄阳府[400两]", "扬州府[500两]"]
+        );
+        let go = call(&root, &tables, &worlds, JIANGJIN_DRIVER, "SelStation", Some(1), &mut pv);
+        let (w, x, y) = go.warped.expect("warp to Chengdu");
+        assert_eq!(w, 11);
+        assert!([(3193, 5192), (3266, 5004)].contains(&(x / 32, y / 32)), "{x} {y}");
+        assert_eq!(pv.stats.cash, 50);
+
+        let mut far = travel_view(&tables, 150);
+        far.world = 20;
+        let off = call(&root, &tables, &worlds, JIANGJIN_DRIVER, "SelStation", Some(0), &mut far);
+        assert!(off.warped.is_none(), "凤翔 (world 1) is not loaded");
+        assert_eq!(far.stats.cash, 150);
+    }
+
+    #[test]
+    fn baling_ferry_lists_wharf_routes_and_charges_the_fare() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[53, 78]);
+        let mut pv = travel_view(&tables, 120);
+        let list = call(&root, &tables, &worlds, BALING_FERRY, "WharfFun", None, &mut pv);
+        assert_eq!(&select_options(&list)[..3], ["江津村[400两]", "襄阳府[100两]", "扬州府[400两]"]);
+        let go = call(&root, &tables, &worlds, BALING_FERRY, "SelWharf", Some(1), &mut pv);
+        assert_eq!(go.warped, Some((78, 1299 * 32, 3483 * 32)));
+        assert_eq!(pv.stats.cash, 20);
+
+        let mut poor = travel_view(&tables, 99);
+        let no = call(&root, &tables, &worlds, BALING_FERRY, "SelWharf", Some(1), &mut poor);
+        assert!(no.warped.is_none());
+        assert_eq!(poor.stats.cash, 99);
+    }
+
+    #[test]
+    fn baling_driver_waypoint_menu_is_free_and_sets_the_table_fight_state() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[53, 90]);
+        let mut pv = travel_view(&tables, 0);
+        let empty = call(&root, &tables, &worlds, BALING_DRIVER, "WayPointFun", None, &mut pv);
+        assert!(matches!(empty.dialog, Some(LuaDialog::Select { ref text, .. }) if text == "13962"));
+
+        assert!(crate::travel_tables::record_waypoint(&mut pv.stats.tasks, &tables.travel, 125));
+        let list = call(&root, &tables, &worlds, BALING_DRIVER, "WayPointFun", None, &mut pv);
+        assert_eq!(select_options(&list)[0], "鸡冠洞洞口");
+        pv.stats.fight_state = 0;
+        let go = call(&root, &tables, &worlds, BALING_DRIVER, "SelWayPoint", Some(0), &mut pv);
+        assert_eq!(go.warped, Some((90, 1629 * 32, 3062 * 32)));
+        assert_eq!((pv.stats.cash, pv.stats.fight_state), (0, 1));
+    }
+
+    #[test]
+    fn town_portal_menu_uses_the_stored_point_once_without_charging() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[53, 11]);
+        let mut pv = travel_view(&tables, 40);
+        let none = call(&root, &tables, &worlds, BALING_DRIVER, "TownPortalFun", None, &mut pv);
+        assert!(none.warped.is_none());
+        pv.stats.return_pos = (11, 103168, 173856);
+        let back = call(&root, &tables, &worlds, BALING_DRIVER, "TownPortalFun", None, &mut pv);
+        assert_eq!(back.warped, Some((11, 103168, 173856)));
+        assert_eq!(pv.stats.return_pos, (0, 0, 0));
+        pv.world = 53;
+        let again = call(&root, &tables, &worlds, BALING_DRIVER, "TownPortalFun", None, &mut pv);
+        assert!(again.warped.is_none());
+        assert_eq!((pv.world, pv.stats.cash), (53, 40));
     }
 }

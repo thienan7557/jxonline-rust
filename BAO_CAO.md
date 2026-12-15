@@ -209,7 +209,7 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 ### Chưa làm (thuộc M4.2)
 
 - Không có hàm Lua nào (`AddStation`/`Station`/`Wharf`/`WayPoint`… giữ nguyên hiện trạng), không có luồng dịch chuyển, trừ tiền hay lưu trạm đã mở.
-- Chưa rõ nghĩa ô góc của ma trận giá và `FightState` ngoài giá trị lưu thô.
+- Chưa rõ nghĩa ô góc của ma trận giá và `FightState` ngoài giá trị lưu thô. (M4.2 đã làm rõ: ô góc = đơn vị giá, giá = ô góc × ô giá; `FightState` = tham số `SetFightState` sau khi tới điểm waypoint.)
 
 ## M4.1-fix — sửa chiều ma trận giá, placeholder WayPointPrice
 
@@ -411,3 +411,82 @@ Chiêu học ở cấp 0 và phải cộng điểm kỹ năng (`addskill <id>` �
 - Số dòng `Global/Station.lua`: thống nhất `:140` (dòng gọi `ReturnFromPortal()`; `TownPortalFun` định nghĩa ở :139) ở mọi chỗ nhắc trong mục M2.2 (trước đó có chỗ ghi :139).
 - “NPC trạm không tồn tại ở Đường Môn (cửa ra là obj, không phải NPC)” → “obj 传送门 là vật thể trên bản đồ, không phải NPC” (ý giữ nguyên: chưa có cơ chế tương tác obj nên chưa kích hoạt được trong game).
 - Ghi chú `fight_state`: thêm vào mục M2.2 đoạn nêu đúng việc `fight_state = 1` bị `sync_zone_fight_state` ghi đè ngay trong cùng lệnh (`listen.rs:1392` nhánh `move`/trap, `:1615` nhánh `talk`/`choose`) khi đích là safe zone; mức ảnh hưởng thấp, xử lý ở M4.2 nếu cần. (Câu “ghi đè ở lệnh sau” không có trong `BAO_CAO.md` hiện tại — chỉ thêm câu đúng, không có câu sai để thay.)
+
+## M4.2 — hệ Station (xe, thuyền, waypoint, PrePay) nối vào Lua
+
+### Kết quả kiểm kê (nguồn: `Global/Station.lua`, script xa phu/trạm trong repo, C++ gốc `original-jxonline-minhphung/server/LINUX/Engine/ScriptFuns.cpp` + `Core/KTaskFuns.cpp`/`KPlayer.cpp`)
+
+Script repo thật sự gọi các hàm sau (đã cài hết trong `lua_vm.rs`, đăng ký cạnh `NewWorld`):
+
+| Hàm | Ai gọi trong repo | Cách dùng giá trị |
+|---|---|---|
+| `AddStation(n)` | `StationFun` (vòng `1..15` mỗi lần mở danh sách), đầu file 2 xa phu (Ba Lăng/Giang Tân: 1,2,4,5,6), 32 trap cổng thành (`AddStation(10)` v.v.) | không dùng trả về; thêm cuối danh sách nếu chưa có |
+| `AddTermini(n)` | 129 trap hầm/mê cung (`鸡冠洞2to伏牛山东2.lua`: `AddTermini(125)`) | không dùng trả về |
+| `GetStationCount()` | `StationFun`, `SelStation` | `Num = min(Count, 6)` làm cận vòng `for` |
+| `GetStation(i, CurStation)` | `StationFun`, `SelStation` | `0` ⇒ bỏ qua; khác 0 ⇒ thêm mục “tên[giá两]/SelStation” |
+| `GetStationName(id)` | nhãn menu, `Msg2Player` | chuỗi nối |
+| `GetPrice2Station(cur, to)` | nhãn menu, `SelStation` | số nối vào nhãn và đối số `PrePay` |
+| `GetStationPos(id)` | `SelStation` (+ `GMScript.lua`) | 3 giá trị `world, x, y` → `NewWorld` |
+| `GetWayPoint(n)` | `WayPointFun`, `SelWayPoint` | `~= 0` mới thêm mục; `SelWayPoint` dùng `nSel+1` |
+| `GetWayPointName/Pos(id)`, `GetTerminiFState(id)` | `WayPointFun`, `SelWayPoint` | tên; `world,x,y`; `SetFightState(nFightState)` sau `NewWorld` |
+| `GetWharfCount(cur)`, `GetWharf(cur,i)`, `GetWharfPrice(cur,to)`, `GetWharfName(id)`, `GetWharfPos(id)` | `WharfFun`, `SelWharf` (5 script thuyền phu) | như trạm xe |
+| `PrePay(n)` | `SelStation`, `SelWharf` | `== 1` ⇒ đi, ngược lại `Say` “không đủ tiền” |
+| `NewWorld`, `ReturnFromPortal`, `SetFightState`, `Msg2Player`, `Say` | đã có | `NewWorld` nay biết `PrePay` (xem dưới) |
+
+Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount`/`GetCity`. `SetLogoutRV`: duy nhất `missions/宋金战场pk战/宋金战场pk大战.lua:47` (`SetLogoutRV(0)`), C++ `LuaSetPlayerRevivalOptionWhenLogout` = `SetLoginType(0/1)` (kiểu hồi sinh khi đăng nhập lại); repo chưa có trạng thái login-type và script đó thuộc chiến trường Tống–Kim, không phải Station ⇒ không cài, để lát chiến trường.
+
+### Quy tắc theo C++ gốc (đã bám sát)
+
+- Giá = **đơn vị giá (ô góc ma trận, `10` cho Station/Wharf) × ô giá** (`g_StationPriceUnit`, `KCore.cpp:340`), hàng = đích, cột = đi. Cùng trạm hoặc id lạ = 0; ô `-1` trả `-đơn vị` (âm). Ví dụ Ba Lăng→Nam Nhạc `100`, Giang Tân→Thành Đô `100`, Ba Lăng→Thành Đô không có tuyến (âm).
+- `GetStation(n, cur)` = trạm thứ n **đã ghi** (thứ tự thêm) loại trừ `cur` và chỉ lấy trạm có giá từ `cur` > 0 (`LuaGetPlayerStation`). `GetStationCount()` = số trạm đã ghi (gồm cả trạm hiện tại).
+- `AddTermini` giữ tối đa 3 waypoint gần nhất (đầy thì bỏ cũ nhất, trùng thì bỏ qua, `LuaAddPlayerWayPoint`); `GetWayPoint(n>3)` = 0.
+- `GetStationPos`/`GetWharfPos`: chọn ngẫu nhiên một trong `COUNT` điểm đầu; `COUNT<=0` (龙泉村, 大理府, 临安府, 龙门镇) **không trả giá trị** (script gọi `NewWorld(nil,nil,nil)`).
+- Tên mặc định khi id lạ: `无名城` / `未知码头` / `未记录`.
+
+### Lưu trữ “đã đến” (không đổi schema, vẫn schema v5)
+
+- Dùng đúng task id của C++ gốc (`KTaskFuns.h`): **201–203** = 3 waypoint (mỗi ô một `WayPoint.ID`, cũ nhất trước); **210–217** = danh sách trạm, mỗi task hai trạm (16 bit thấp = đến trước, 16 bit cao = đến sau), tối đa 16 trạm (`Station.txt` chỉ có 15) để không chạm 220/221 (`TASKVALUE_TIMERTASK_*`). Kiểm bằng grep: script trong repo chỉ dùng task id số ≤ 63 và không có id biến ⇒ không trùng; lưu qua `tasks` JSON sẵn có (state_sig/`commit_change` đã bao `tasks`).
+- Lệch nhỏ so với gốc: gốc khi nạp lại đọc cặp trạm theo thứ tự cao→thấp (làm đảo thứ tự từng cặp sau khi đăng nhập lại); bản này đọc thấp→cao nên thứ tự thêm được giữ nguyên qua relog. Id không có trong `Station.txt`/`WayPoint.txt` bị bỏ qua (gốc lưu rác).
+- Truy cập bảng: `PlayerTables.travel: TravelTables` (nạp trong `PlayerTables::load`, thêm 1 trường; không đổi chữ ký `run_script*`/test cũ). Hai chữ ký có đổi: `run_script_with_items(..., func_name, sel: Option<i32>, player, items)` và `run_role_script(..., func, sel)` — `choose` của hội thoại `Say` nay **truyền chỉ số mục chọn (0-based) làm đối số** vào callback (trước đây không truyền nên `SelStation(nSel)`/`SelWharf(nSel)`/`SelWayPoint(nSel)` sẽ lỗi `nil + 1`). Callback của `Talk` vẫn không có đối số. Các callback cũ (`yes`, `go`, ...) không đọc đối số nên không đổi hành vi.
+
+### Luồng PrePay (không tạo lỗ hổng tiền)
+
+- `PrePay(n)`: `n <= 0` không trả giá trị (như gốc); đủ `stats.cash` thì trừ ngay và ghi vào “tiền ứng” của lần chạy script, trả 1; thiếu tiền trả 0, tiền không đổi. Mọi thay đổi `stats.cash` chỉ nằm trong `ScriptPlayerView` và chỉ được áp vào role rồi `commit_change` (cùng snap/rollback hiện có) nên lưu lỗi thì tiền, vị trí và danh sách trạm cùng rollback (test chèn lỗi lưu).
+- `NewWorld` thành công ⇒ tiền ứng được giữ (tương đương `m_nPrePayMoney = 0` trong `KNpc.cpp:5559`). `NewWorld` thất bại (world chưa nạp, đối số nil/không phải số, ví dụ 龙泉村 không có điểm đến) hoặc script kết thúc mà không còn `NewWorld` thì **hoàn lại đúng số tiền ứng** (gốc hoàn qua `RecoverPlayerExchange` khi đổi server thất bại). Hai `PrePay` liên tiếp được cộng dồn (gốc ghi đè rồi mất tiền lần đầu). Kết quả: Station.lua theo luồng gốc, “thiếu tiền” = không trừ, không warp, `Say` đường dẫn gốc; “không có đích” = không mất tiền.
+- Lưu ý hiển thị: `Say(13969, 0)`… trong `Station.lua` dùng id chuỗi (`StringResource.txt`) mà bảng chuỗi repo lệch (13969 = lời thoại khác), hội thoại vẫn hiện số `13969` như mọi `Say(<số>)` hiện tại; chưa nối `translate` (lát M2.5-wiring).
+
+### Câu hỏi “trạm chưa đến / trạm world chưa nạp” (từ script, không tự quyết)
+
+- `StationFun` của repo (và của server1: vòng `1..16`) **tự `AddStation` cả 15 trạm mỗi lần mở danh sách**, nên với xa phu thật mọi trạm có giá (> 0) từ trạm hiện tại đều hiện ra và trả tiền đi thẳng được, kể cả chưa từng đến. Quy tắc “chưa đến thì không liệt kê” chỉ còn ở cấp API (`GetStation` chỉ xét trạm đã ghi — test inline `station_api_lists_only_recorded_stations_with_a_priced_route`).
+- Danh sách còn bị cắt ở 6 mục (`Num = min(Count, 6)` với `Count = 15`, vòng duyệt 6 lượt `GetStation(i)`).
+- Đích thuộc world chưa nạp: `GetStation` vẫn liệt kê (không lọc theo world); chọn thì `NewWorld` trả 0, hiện “Bản đồ N chưa được tải…” và tiền ứng được hoàn.
+- Bảng đã dựng từ dữ liệu thật (giá đã nhân 10; “nạp” = world có trong `WorldSet.ini` và có `.wor`):
+
+| Xa phu (script repo) | Đi được (đích world đã nạp) | Hoàn tiền (world chưa nạp / không có điểm) |
+|---|---|---|
+| 巴陵县 (id 10, world 53) | 南岳镇 100 (world 54) | 龙泉村 300 (không có điểm) |
+| 南岳镇 (11, world 54) | 巴陵县 100 | — |
+| 江津村 (8, world 20) | 成都府 100 (11), 襄阳府 400 (78), 扬州府 500 (80) | 凤翔府 300 (1), 汴京府 400 (37) |
+| 襄阳府 (5, world 78) | 成都府 300, 扬州府 100, 江津村 400, 稻香村 100 (101), 朱仙镇 300 (100) | 凤翔府 (1), 汴京府 (37), 永乐镇 (99) |
+| 扬州府 (6, world 80) | 成都府 400, 襄阳府 100, 江津村 500, 稻香村 100, 朱仙镇 400 | 凤翔府, 汴京府, 永乐镇 |
+
+- **Phát hiện mâu thuẫn với kỳ vọng “Ba Lăng ↔ Thành Đô”**: `StationPrice.txt` không có tuyến xe giữa 巴陵县 (id 10) và 成都府 (id 2) (cả hai chiều là `-1`); Thành Đô chỉ nối với 凤翔/汴京/襄阳/扬州/江津村/稻香村/永乐/朱仙镇. Thành Đô cũng không có script xa phu trong repo (chỉ trap `连接Trap`). Nên test Thành Đô dùng xa phu 江津村 (`西南北区--江津村-驿站车夫对话.lua`, id 8 → 成都府 100); chiều từ Thành Đô đi các trạm khác chờ script xa phu Thành Đô (không có trong repo). Ba Lăng đi thuyền (`WharfFun`) tới 江津村/襄阳/扬州 (400/100/400).
+
+### Đường 土地符 (TownPortal)
+
+- `TownPortalFun` = `ReturnFromPortal()` giữ nguyên ngữ nghĩa M2.2-fix (dùng MỘT lần, xoá điểm, không tính tiền). **Chưa nối đường ghi điểm**: `data/server/settings/item/TownPortal.txt` có 土地符 (`道具种类 5`) nhưng `ItemCatalog` không nạp file này (không có template) và server **không có lệnh dùng vật phẩm** trong giao thức (không có `use`/item script) — thuộc lát item-use sau. Chưa ai ghi `return_pos` trong game thật nên menu “返回的地点” là no-op an toàn cho tới lúc đó; test đặt trực tiếp `return_pos` như M2.2-fix. Đi xe trả tiền (`NewWorld`) không ghi điểm quay về (đã có khẳng định trong test).
+
+### Test (đều đã thử phá để chắc chúng bắt lỗi)
+
+- `travel_tables.rs`: `real_station_list_round_trips_in_tasks_210_to_217_and_rejects_unknown_ids`, `real_waypoint_list_is_a_three_slot_fifo_in_tasks_201_to_203`, `real_prices_multiply_the_corner_unit_and_mark_missing_routes_negative`, `real_landing_positions_use_only_the_counted_points`.
+- `lua_vm.rs` (script thật): `station_api_lists_only_recorded_stations_with_a_priced_route`, `waypoint_api_keeps_the_three_latest_and_reads_table_rows`, `prepay_is_refunded_unless_a_warp_happens_and_rejects_non_positive`, `baling_driver_station_menu_prices_and_pays_through_the_real_script` (danh sách “南岳镇[100两]”, “龙泉村[300两]”, 15 trạm ghi theo đúng thứ tự, trừ 100, warp `54 1588 3098`, thiếu tiền, không có điểm đến, world chưa nạp), `jiangjin_driver_reaches_chengdu_for_100_and_lists_only_priced_routes`, `baling_ferry_lists_wharf_routes_and_charges_the_fare`, `baling_driver_waypoint_menu_is_free_and_sets_the_table_fight_state`, `town_portal_menu_uses_the_stored_point_once_without_charging`.
+- `listen.rs` (giao thức `talk`/`choose`, map thật world 54/20/11 nạp từ dữ liệu repo): `baling_driver_trip_over_protocol_pays_once_records_stations_and_rolls_back_on_save_failure` (store chèn lỗi lưu ⇒ `fail save_failed`, tiền/vị trí không đổi; thử lại ⇒ `warp 54 50816 99136`, tiền 500→400 cả bộ nhớ lẫn DB, `tasks[210]` đúng, `return_pos` vẫn 0), `baling_driver_without_money_or_landing_neither_charges_nor_moves_over_protocol`, `jiangjin_driver_takes_the_player_to_chengdu_over_protocol` (cash 150→50, warp tới một trong hai điểm thật của Thành Đô), `town_portal_menu_returns_to_the_stored_point_once_and_never_again_over_protocol` (điểm dùng một lần, lần hai không đổi vị trí, tiền không đổi).
+- Phá thử (rồi hoàn lại): bỏ trừ tiền trong `PrePay` ⇒ 7 test fail; bỏ hoàn tiền ⇒ test thiếu-điểm-đến và prepay fail; bỏ truyền `sel` ⇒ 3 test giao thức fail; đảo chiều giá ⇒ 2 test fail.
+- Sửa kèm: `tangmen_to_chengdu_trap_warps_into_loaded_world_11_over_protocol` (M2.2-exit) là test **chập chờn sẵn có** (5/40 lần fail ở HEAD `1506556a` do lấy ô trap đầu tiên theo thứ tự `HashMap`, có ô trap nằm trên ô bị chặn ⇒ `fail blocked`). Chọn ô trap đi được theo thứ tự cố định; sau sửa 0/60 lần fail. Chỉ đổi đoạn chọn ô trong test, không đổi code chạy.
+
+### Giới hạn còn lại
+
+- Chưa có đường ghi `return_pos` (土地符/item-use), chưa có xa phu Thành Đô và các thành khác trong repo (凤翔/汴京/永乐/朱仙镇/稻香村 chưa có script và world chưa nạp).
+- Giá `WayPointPrice` (`GetPrice2WayPoint`) chưa cài vì script repo không gọi; `WayPointFun` miễn phí đúng như script.
+- `Say(<id chuỗi>)` còn hiện số (chưa nối translate); `SetLogoutRV` chưa cài (chiến trường Tống–Kim).
+- `GetStationPos`/`GetWharfPos` chọn ngẫu nhiên giống gốc nên test chấp nhận tập điểm hợp lệ, không cố định.

@@ -839,6 +839,7 @@ fn run_role_script(
     acct_name: &str,
     script: &str,
     func: &str,
+    sel: Option<i32>,
 ) -> Result<(ScriptOutcome, RoleSnapshot), String> {
     let mut pv = {
         let accounts = world.accounts.lock().expect("accounts");
@@ -861,6 +862,7 @@ fn run_role_script(
             &world.loaded_worlds,
             script,
             func,
+            sel,
             &mut pv,
             Some(ItemGrantEnv {
                 catalog: &world.item_catalog,
@@ -1356,7 +1358,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
 
             let trap_result = trap_vpath
                 .as_ref()
-                .and_then(|vp| run_role_script(world, &name, vp, "main").ok());
+                .and_then(|vp| run_role_script(world, &name, vp, "main", None).ok());
 
             let mut accounts = world.accounts.lock().expect("accounts");
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
@@ -1596,7 +1598,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 }
                 (npc.script.clone(), state_sig(role))
             };
-            let (outcome, snap) = match run_role_script(world, &name, &script, "main") {
+            let (outcome, snap) = match run_role_script(world, &name, &script, "main", None) {
                 Ok(r) => r,
                 Err(e) => return format!("fail lua {}\n", clean_line(&e)),
             };
@@ -1664,7 +1666,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                                 escape_dlg_text(&text)
                             );
                         } else if !callback.is_empty() {
-                            Some((script, callback))
+                            Some((script, callback, None))
                         } else {
                             None
                         }
@@ -1672,7 +1674,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     Some(ActiveDialog::Select { script, options }) => {
                         if let Some((_, cb)) = options.get(idx) {
                             if !cb.is_empty() {
-                                Some((script, cb.clone()))
+                                Some((script, cb.clone(), i32::try_from(idx).ok()))
                             } else {
                                 None
                             }
@@ -1686,7 +1688,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 }
                 action
             };
-            let Some((script, cb)) = action else {
+            let Some((script, cb, sel)) = action else {
                 return "dlg_close\nok choose\n".to_string();
             };
             let pre_choose_tuple = {
@@ -1696,7 +1698,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 };
                 state_sig(role)
             };
-            let (outcome, snap) = match run_role_script(world, &name, &script, &cb) {
+            let (outcome, snap) = match run_role_script(world, &name, &script, &cb, sel) {
                 Ok(r) => r,
                 Err(e) => return format!("fail lua {}\n", clean_line(&e)),
             };
@@ -1885,7 +1887,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             } = step
             {
                 if !script.is_empty() {
-                    if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath") {
+                    if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath", None) {
                         death_msgs = outcome.messages;
                         death_skills_changed = outcome.skills_changed;
                         death_bag_changed = outcome.bag_changed;
@@ -3226,11 +3228,23 @@ mod tests {
             .find(|(_, v)| v.ends_with("唐门to成都.lua"))
             .map(|(t, v)| (*t, v.clone()))
             .expect("real 唐门to成都 trap script");
-        let (&(gx, gy), _) = map25
+        let mut trap_cells: Vec<(i32, i32)> = map25
             .traps
             .iter()
-            .find(|(_, t)| **t == tid)
-            .expect("real trap cell in world 25");
+            .filter(|(_, t)| **t == tid)
+            .map(|(&cell, _)| cell)
+            .collect();
+        trap_cells.sort_unstable();
+        let (gx, gy) = trap_cells
+            .into_iter()
+            .find(|&(gx, gy)| {
+                let ((rx, ry), cell) = jx_data::locate(gx * 32 + 16, gy * 32 + 16);
+                world
+                    .obstacles
+                    .get(&(25, rx, ry))
+                    .is_some_and(|g| !jx_data::is_blocked(g, cell))
+            })
+            .expect("walkable real trap cell in world 25");
         world.trap_scripts.insert(tid, vpath);
         for (&(cx, cy), &t) in &map25.traps {
             world.traps.insert((25, cx, cy), t);
@@ -3573,6 +3587,264 @@ mod tests {
             .and_then(|a| a.role.as_ref())
             .expect("online role");
         assert_eq!(role.stats.return_pos, (25, 127424, 167520));
+    }
+
+    const BALING_DRIVER_SCRIPT: &str = r"\script\两湖区\巴陵县\npc\巴陵县_驿站车夫对话.lua";
+    const JIANGJIN_DRIVER_SCRIPT: &str = r"\script\西南北区\江津村\职能npc\西南北区--江津村-驿站车夫对话.lua";
+
+    fn load_real_worlds(world: &mut World, ids: &[i32]) {
+        let maps: Vec<_> = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            ids.iter()
+                .map(|&id| {
+                    let slot = report.worlds.iter().find(|s| s.id == id).cloned().expect("world slot");
+                    crate::region::load_map(&root, &slot).expect("real map")
+                })
+                .collect()
+        };
+        for map in &maps {
+            world.loaded_worlds.insert(map.id, (map.spawn_x, map.spawn_y));
+            for (k, g) in &map.obstacles {
+                world.obstacles.insert((map.id, k.0, k.1), g.clone());
+            }
+        }
+    }
+
+    fn enter_game(world: &World, acct: &str, name: &str) -> Session {
+        let mut session = Session::default();
+        assert_eq!(command(&format!("register {acct} pw"), &mut session, world), "ok register\n");
+        assert_eq!(command(&format!("login {acct} pw"), &mut session, world), "ok\n");
+        let created = command(&format!("createchar {name}"), &mut session, world);
+        assert!(created.contains("ok createchar"), "{created}");
+        let sel = command(&format!("selectchar {name}"), &mut session, world);
+        assert!(sel.starts_with("ok "), "{sel}");
+        session
+    }
+
+    fn with_role<R>(world: &World, acct: &str, f: impl FnOnce(&mut Role) -> R) -> R {
+        let mut accounts = world.accounts.lock().expect("accounts");
+        f(accounts
+            .get_mut(acct)
+            .and_then(|a| a.role.as_mut())
+            .expect("online role"))
+    }
+
+    struct FlakySaveStore {
+        inner: crate::store::InMemoryStore,
+        fail: std::sync::atomic::AtomicBool,
+    }
+
+    impl Store for FlakySaveStore {
+        fn create_account(&self, name: &str, password: &str) -> Result<i64, crate::store::StoreError> {
+            self.inner.create_account(name, password)
+        }
+        fn authenticate(&self, name: &str, password: &str) -> Result<Option<i64>, crate::store::StoreError> {
+            self.inner.authenticate(name, password)
+        }
+        fn account_exists(&self, name: &str) -> Result<bool, crate::store::StoreError> {
+            self.inner.account_exists(name)
+        }
+        fn list_characters(&self, account_id: i64) -> Result<Vec<crate::store::CharacterSummary>, crate::store::StoreError> {
+            self.inner.list_characters(account_id)
+        }
+        fn create_character(&self, account_id: i64, snap: &PersistedCharacter) -> Result<i64, crate::store::StoreError> {
+            self.inner.create_character(account_id, snap)
+        }
+        fn load_character(&self, character_id: i64) -> Result<Option<PersistedCharacter>, crate::store::StoreError> {
+            self.inner.load_character(character_id)
+        }
+        fn delete_character(&self, account_id: i64, character_id: i64) -> Result<bool, crate::store::StoreError> {
+            self.inner.delete_character(account_id, character_id)
+        }
+        fn get_personal_notes(&self, character_id: i64) -> Result<String, crate::store::StoreError> {
+            self.inner.get_personal_notes(character_id)
+        }
+        fn set_personal_notes(&self, character_id: i64, text: &str) -> Result<(), crate::store::StoreError> {
+            self.inner.set_personal_notes(character_id, text)
+        }
+        fn save_core(&self, snap: &PersistedCharacter) -> Result<(), crate::store::StoreError> {
+            if self.fail.load(Ordering::SeqCst) {
+                return Err(crate::store::StoreError::Db("injected save failure".into()));
+            }
+            self.inner.save_core(snap)
+        }
+    }
+
+    #[test]
+    fn baling_driver_trip_over_protocol_pays_once_records_stations_and_rolls_back_on_save_failure() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[54]);
+        let flaky = Arc::new(FlakySaveStore {
+            inner: crate::store::InMemoryStore::new(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        world.store = flaky.clone();
+        world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .push(script_npc(9201, BALING_DRIVER_SCRIPT));
+        let mut session = enter_game(&world, "trip", "Trip");
+        with_role(&world, "trip", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 500;
+        });
+
+        let out = command("talk 9201", &mut session, &world);
+        assert!(out.contains("dlg_opt 1 路经的城市\n"), "{out}");
+        assert!(!out.contains("warp "), "{out}");
+        let out = command("choose 1", &mut session, &world);
+        assert!(out.contains("dlg_opt 0 南岳镇[100两]\ndlg_opt 1 龙泉村[300两]\n"), "{out}");
+        assert!(!out.contains("warp "), "{out}");
+        with_role(&world, "trip", |r| {
+            assert_eq!(r.stats.cash, 500);
+            assert_eq!(
+                crate::travel_tables::visited_stations(&r.stats.tasks),
+                vec![1, 2, 4, 5, 6, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            );
+        });
+
+        flaky.fail.store(true, Ordering::SeqCst);
+        let out = command("choose 0", &mut session, &world);
+        assert_eq!(out, "fail save_failed\n");
+        with_role(&world, "trip", |r| {
+            assert_eq!((r.world, r.stats.cash), (53, 500));
+        });
+        let saved = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!(saved.cash, 500);
+
+        flaky.fail.store(false, Ordering::SeqCst);
+        let out = command("choose 0", &mut session, &world);
+        assert!(out.contains("warp 54 50816 99136\n"), "{out}");
+        assert!(out.ends_with("ok choose\n"), "{out}");
+        with_role(&world, "trip", |r| {
+            assert_eq!((r.world, r.x, r.y, r.stats.cash), (54, 50816, 99136, 400));
+            assert_eq!(r.stats.return_pos, (0, 0, 0), "a paid trip must not write the town-portal point");
+        });
+        let saved = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.cash), (54, 400));
+        assert_eq!(saved.return_world, 0);
+        assert_eq!(saved.tasks.get(&210), Some(&(1 | (2 << 16))));
+        let again = command("choose 0", &mut session, &world);
+        assert_eq!(again, "dlg_close\nok choose\n", "{again}");
+        with_role(&world, "trip", |r| assert_eq!(r.stats.cash, 400));
+    }
+
+    #[test]
+    fn baling_driver_without_money_or_landing_neither_charges_nor_moves_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[54]);
+        world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .push(script_npc(9201, BALING_DRIVER_SCRIPT));
+
+        let mut poor = enter_game(&world, "poor", "Poor");
+        with_role(&world, "poor", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 99;
+        });
+        command("talk 9201", &mut poor, &world);
+        command("choose 1", &mut poor, &world);
+        let out = command("choose 0", &mut poor, &world);
+        assert!(!out.contains("warp "), "{out}");
+        assert!(out.contains("dlg_text 13969\n"), "{out}");
+        with_role(&world, "poor", |r| assert_eq!((r.world, r.stats.cash), (53, 99)));
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.cash), (53, 99));
+
+        let mut rich = enter_game(&world, "rich", "Rich");
+        with_role(&world, "rich", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 500;
+        });
+        command("talk 9201", &mut rich, &world);
+        command("choose 1", &mut rich, &world);
+        let out = command("choose 1", &mut rich, &world);
+        assert!(!out.contains("warp "), "龙泉村 has no landing point: {out}");
+        with_role(&world, "rich", |r| assert_eq!((r.world, r.stats.cash), (53, 500)));
+        let saved = world.store.load_character(2).expect("load").expect("row");
+        assert_eq!((saved.world, saved.cash), (53, 500));
+    }
+
+    #[test]
+    fn jiangjin_driver_takes_the_player_to_chengdu_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[20, 11]);
+        let mut npc = script_npc(9202, JIANGJIN_DRIVER_SCRIPT);
+        npc.world = 20;
+        world.npcs.lock().expect("npcs").push(npc);
+        let mut session = enter_game(&world, "jj", "Jiang");
+        with_role(&world, "jj", |r| {
+            r.world = 20;
+            r.stats.level = 10;
+            r.stats.cash = 150;
+        });
+
+        let out = command("talk 9202", &mut session, &world);
+        assert!(out.contains("dlg_opt 1 路经的城市\n"), "{out}");
+        let out = command("choose 1", &mut session, &world);
+        assert!(out.contains("dlg_opt 1 成都府[100两]\n"), "{out}");
+        let out = command("choose 1", &mut session, &world);
+        let warp = out
+            .lines()
+            .find(|l| l.starts_with("warp "))
+            .unwrap_or_else(|| panic!("no warp: {out}"))
+            .to_string();
+        assert!(
+            warp == format!("warp 11 {} {}", 3193 * 32, 5192 * 32)
+                || warp == format!("warp 11 {} {}", 3266 * 32, 5004 * 32),
+            "{warp}"
+        );
+        with_role(&world, "jj", |r| {
+            assert_eq!((r.world, r.stats.cash), (11, 50));
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.cash), (11, 50));
+        assert!(crate::travel_tables::visited_stations(&saved.tasks).contains(&2));
+    }
+
+    #[test]
+    fn town_portal_menu_returns_to_the_stored_point_once_and_never_again_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[11]);
+        world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .push(script_npc(9201, BALING_DRIVER_SCRIPT));
+        let mut session = enter_game(&world, "portal2", "Portal2");
+        let dest = (3224 * 32, 5433 * 32);
+        with_role(&world, "portal2", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 40;
+            r.stats.return_pos = (11, dest.0, dest.1);
+        });
+
+        let out = command("talk 9201", &mut session, &world);
+        assert!(out.contains("dlg_opt 3 返回的地点\n"), "{out}");
+        let out = command("choose 3", &mut session, &world);
+        assert!(out.contains(&format!("warp 11 {} {}\n", dest.0, dest.1)), "{out}");
+        with_role(&world, "portal2", |r| {
+            assert_eq!((r.world, r.x, r.y), (11, dest.0, dest.1));
+            assert_eq!((r.stats.return_pos, r.stats.cash), ((0, 0, 0), 40));
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.return_world, saved.return_x, saved.return_y), (11, 0, 0, 0));
+
+        with_role(&world, "portal2", |r| {
+            r.world = 53;
+            r.x = 50432;
+            r.y = 100864;
+        });
+        command("talk 9201", &mut session, &world);
+        let out = command("choose 3", &mut session, &world);
+        assert!(!out.contains("warp "), "{out}");
+        with_role(&world, "portal2", |r| {
+            assert_eq!((r.world, r.x, r.y, r.stats.cash), (53, 50432, 100864, 40));
+        });
     }
 
     #[test]

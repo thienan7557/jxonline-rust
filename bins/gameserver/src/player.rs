@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::item::{accrues, equip_slots_for_detail, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
+use crate::travel_tables::TravelTables;
 
 #[derive(Clone, Debug)]
 pub struct SeriesGrowth {
@@ -55,6 +56,7 @@ pub struct PlayerTables {
     pub series: [SeriesGrowth; 5],
     pub skills: HashMap<u16, SkillDef>,
     pub skill_by_name: HashMap<String, u16>,
+    pub travel: TravelTables,
 }
 
 impl PlayerTables {
@@ -133,6 +135,7 @@ impl PlayerTables {
             series,
             skills,
             skill_by_name,
+            travel: TravelTables::load(root),
         }
     }
 
