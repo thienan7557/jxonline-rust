@@ -216,7 +216,7 @@ pub fn revive_point(rev_pos: (i32, i32)) -> Option<(i32, i32)> {
 }
 
 /// Saved revive point if its world is loaded and the point is walkable; `None` means use the old fallback.
-fn resolve_revive_target(
+pub(crate) fn resolve_revive_target(
     rev_pos: (i32, i32),
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     obstacles: &HashMap<(i32, i32, i32), Obstacles>,

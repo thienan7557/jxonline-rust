@@ -111,6 +111,11 @@ pub fn accrued_by(dst: u8) -> u8 {
     }
 }
 
+/// Equipment details are 0..=9; anything above (e.g. `TownPortal.txt` rows) is used, not worn.
+pub fn is_equippable_detail(detail: u8) -> bool {
+    detail <= 9
+}
+
 pub fn equip_slot_for_detail(detail: u8) -> usize {
     match detail {
         0 | 1 => 2,
@@ -306,6 +311,7 @@ pub struct InventoryState {
     pub hovered: Option<InvSlotRef>,
     pub selected_bag_uid: Option<u32>,
     pub pending_equip: Option<u32>,
+    pub pending_use: Option<u32>,
     pub pending_unequip: Option<usize>,
     pub pending_drop: Option<u32>,
 }
@@ -764,8 +770,13 @@ pub fn update_inventory_ui(
             Some(InvSlotRef::Bag(idx)) => {
                 if let Some(item) = inv.bag.get(idx) {
                     let uid = item.uid;
+                    let equippable = is_equippable_detail(item.detail);
                     inv.selected_bag_uid = Some(uid);
-                    inv.pending_equip = Some(uid);
+                    if equippable {
+                        inv.pending_equip = Some(uid);
+                    } else {
+                        inv.pending_use = Some(uid);
+                    }
                     audio.play_ui(UiSound::PickPutItem);
                 }
             }
@@ -1093,6 +1104,12 @@ pub fn sync_inventory_tooltip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_equippable_detail_splits_gear_from_usable_items() {
+        assert!((0..=9).all(is_equippable_detail));
+        assert!(!is_equippable_detail(100));
+    }
 
     #[test]
     fn inventory_layout_matches_original_ini() {

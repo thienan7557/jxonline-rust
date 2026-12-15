@@ -510,7 +510,7 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 
 ### Đường 土地符 (TownPortal)
 
-- `TownPortalFun` = `ReturnFromPortal()` giữ nguyên ngữ nghĩa M2.2-fix (dùng MỘT lần, xoá điểm, không tính tiền). **Chưa nối đường ghi điểm**: `data/server/settings/item/TownPortal.txt` có 土地符 (`道具种类 5`) nhưng `ItemCatalog` không nạp file này (không có template) và server **không có lệnh dùng vật phẩm** trong giao thức (không có `use`/item script) — thuộc lát item-use sau. Chưa ai ghi `return_pos` trong game thật nên menu “返回的地点” là no-op an toàn cho tới lúc đó; test đặt trực tiếp `return_pos` như M2.2-fix. Đi xe trả tiền (`NewWorld`) không ghi điểm quay về (đã có khẳng định trong test).
+- `TownPortalFun` = `ReturnFromPortal()` giữ nguyên ngữ nghĩa M2.2-fix (dùng MỘT lần, xoá điểm, không tính tiền). Đường ghi điểm đã nối ở M2.6d (lệnh `use <uid>`, xem mục M2.6d cuối file); các test lúc đó đặt trực tiếp `return_pos` như M2.2-fix vẫn giữ nguyên. Đi xe trả tiền (`NewWorld`) không ghi điểm quay về (đã có khẳng định trong test).
 
 ### Test (đều đã thử phá để chắc chúng bắt lỗi)
 
@@ -1702,3 +1702,38 @@ Từ lát này cả 10 phái đều có đường học cho mọi chiêu Req≤2
 ### Phạm vi
 
 Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa engine, không sửa script trainer/tuyển cũ, không nạp map mới. Chiêu server1 dạy qua quest muộn hơn (xem T2-3a) vẫn là lệch có chủ ý đã chấp nhận. Commit **local-only, chưa push**.
+
+## M2.6d — dùng vật phẩm về thành 土地符 (`use <uid>`) ghi điểm quay về; xa phu “Nơi trở về” đưa về đúng điểm đó một lần
+
+### Ngữ nghĩa chốt từ C++ (`original-jxonline-minhphung/shared/Core/Src`, chỉ đọc)
+
+- `KItemList::EatMecidine` (`KItemList.cpp:1055-1085`), nhánh `item_townportal` (genre 5 trong `KItem.h`): nếu `Npc.m_FightMode == FALSE` thì **trả FALSE** — client báo “无法在这里使用土地符！”, **vật phẩm không bị trừ**; ngược lại (server) gọi `Player.UseTownPortal()` rồi **luôn** `Remove(nIdx)` — tiêu hao đúng 1 vật phẩm ở tầng item, và nếu đang ngồi (`do_sit`) thì đứng dậy.
+- `KPlayer::UseTownPortal` (`KPlayer.cpp:4460-4480`): ghi `m_sPortalPos = {subworld hiện tại, GetMpsPos(), m_nTime = TOWN_PORTAL_TIME(1800)}` (**ghi đè** điểm cũ, không kiểm gì thêm), rồi **`ChangeWorld(m_sDeathRevivalPos)` và `SetFightMode(0)`** — tức dùng 土地符 chính nó đưa người chơi về điểm hồi sinh (thành). `m_nTime` chỉ được so `<= 0` ở `BackToTownPortal`, không nơi nào giảm nó nên điểm không hết hạn.
+- `BackToTownPortal` (đã cài ở M2.2-fix qua `ReturnFromPortal`): dịch chuyển tới điểm đã ghi, xoá điểm, bật fight; menu `TownPortalFun` gọi nó.
+- Điều kiện duy nhất: **đang ở chế độ chiến đấu** (`fight_state != 0`); ở khu an toàn thì từ chối, không trừ vật phẩm. Không có điều kiện cấp/phái.
+
+### Dữ liệu `TownPortal.txt`
+
+- Đã nằm sẵn trong repo, **không port gì thêm**: `data/server/settings/item/TownPortal.txt` (bản `data/client/settings/item/` giống hệt, đã `cmp`). Một dòng: `土地符`, `道具种类 5`, `\spr\item\special\Obj_TownPortal.spr`, `对应物件索引 38`, giá 500. `boot.rs` đã liệt kê file này sẵn.
+- `ItemCatalog.town_portals` (`item.rs`) nạp các dòng có `道具种类 == 5` bằng `DataRoot` như các bảng khác; file thiếu → tập rỗng, không lỗi boot. Vật phẩm mang `detail = TOWN_PORTAL_DETAIL (100)` (ngoài dải trang bị 0..=9) và `particular = chỉ số dòng`; `is_town_portal` kiểm cả tên khớp dòng nên item bị làm giả không qua. Dạng này vẫn lưu/đọc qua JSON bag hiện có, không đổi schema, không đổi định dạng dây `bag/eq`.
+
+### Server (`listen.rs`, lệnh `use <uid>`)
+
+Trước đây **không có** lệnh dùng vật phẩm (chỉ `equip/unequip/dropitem/sell`), nên thêm lệnh tối thiểu. Thứ tự: không có uid trong túi → `fail no_item`; không phải vật phẩm về thành → `fail not_usable` (không đổi gì; vật phẩm khác chưa có cơ chế dùng); `fight_state == 0` → `msg …` + `fail town_portal_peace` (không trừ); không tìm được điểm hồi sinh → `fail no_revive_point`. Hợp lệ: ghi `return_pos = (world, x, y)` hiện tại (ghi đè nếu đã có), xoá 1 vật phẩm khỏi túi, chuyển tới điểm hồi sinh `rev_pos` (dùng lại `resolve_revive_target` của đường chết, nếu không phân giải được thì rơi về điểm xuất phát server), `fight_state = 0`, đứng dậy nếu đang ngồi, huỷ shop/hội thoại, `commit_change` (lưu lỗi → hoàn nguyên toàn bộ, trả `fail save_failed`). Trả `msg`, `stat`, `inv`, `warp w x y`, `ok use <uid>`.
+
+### Client
+
+`inv_ui.rs`: client **chưa có** đường dùng vật phẩm — mọi click trái lên ô túi đều gửi `equip`. Thêm `is_equippable_detail` (detail ≤ 9) và `pending_use`: click ô túi có detail > 9 gửi `use <uid>` (`main.rs`), vật phẩm trang bị giữ nguyên `equip`. Hiện UI chỉ có click đơn (không có nhấp đúp), nên dùng cùng thao tác click đã dùng để mặc đồ.
+
+### Test (giao thức thật qua `command`, store trong bộ nhớ; vật phẩm đặt thẳng vào túi qua `Role` vì chưa có shop/rơi 土地符 — như các test túi khác)
+
+- `use_town_portal_records_the_field_point_then_the_driver_menu_returns_once_over_protocol`: nhân vật ở world 11 (3224,5433)·32, đang ngồi, cầm 土地符 + 1 trang bị; lưu lỗi → hoàn nguyên đủ (túi, điểm, vị trí, trạng thái ngồi); lưu ổn → `warp 53 50432 100864`, DB có `return_*` đúng toạ độ, túi còn 1 món, fight 0, đứng dậy; xa phu 9201 chọn “Nơi trở về” → `warp 11 …` đúng điểm, điểm xoá (DB `return_world = 0`), tiền không đổi; chọn lần hai không warp, vị trí và tiền giữ nguyên. Đây là vòng kín dùng → xa phu → về.
+- `use_town_portal_overwrites_an_older_point`: điểm cũ bị ghi đè.
+- `use_rejects_unusable_missing_and_peaceful_cases_without_changing_anything`: trang bị (`not_usable`), uid sai, thiếu/sai đối số, chưa đăng nhập, người khác không sở hữu, khu an toàn (`town_portal_peace`) — mọi trường hợp trạng thái và bản lưu DB không đổi.
+- `town_portal_catalog_loads_the_real_row_and_is_empty_without_the_file`: nạp đúng 1 dòng thật; thư mục dữ liệu rỗng → tập rỗng; item làm giả bị loại.
+- Client: `is_equippable_detail_splits_gear_from_usable_items`.
+- Hồi quy: toàn bộ test nhặt/mặc/lưu túi/xa phu/ReturnFromPortal hiện có xanh (chạy trọn workspace).
+
+### Phạm vi / chưa làm
+
+Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thuộc lát khác; chưa có vật phẩm dùng được nào khác (thuốc…). Không sửa data map/script tuyển phái/overlay, không nạp map. Commit **local-only, chưa push**.

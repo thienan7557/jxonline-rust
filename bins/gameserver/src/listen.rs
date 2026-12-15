@@ -2489,6 +2489,62 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 Err(reason) => format!("fail {reason}\n"),
             }
         }
+        "use" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                return "fail use <uid>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            let Some(item) = role.stats.bag.iter().find(|i| i.uid == uid) else {
+                return "fail no_item\n".to_string();
+            };
+            if !world.item_catalog.is_town_portal(item) {
+                return "fail not_usable\n".to_string();
+            }
+            if role.stats.fight_state == 0 {
+                return "msg Không thể dùng Thổ Địa Phù ở đây!\nfail town_portal_peace\n".to_string();
+            }
+            let Some((dw, dx, dy)) = crate::combat::resolve_revive_target(
+                role.stats.rev_pos,
+                &world.loaded_worlds,
+                &world.obstacles,
+            )
+            .or_else(|| {
+                world
+                    .loaded_worlds
+                    .contains_key(&world.spawn_world)
+                    .then_some((world.spawn_world, world.spawn_x, world.spawn_y))
+            }) else {
+                return "fail no_revive_point\n".to_string();
+            };
+            let before = role.clone();
+            role.stats.return_pos = (role.world, role.x, role.y);
+            role.stats.bag.retain(|i| i.uid != uid);
+            role.world = dw;
+            role.x = dx;
+            role.y = dy;
+            role.stats.fight_state = 0;
+            if role.stats.move_state == MoveState::Sit {
+                role.stats.move_state = MoveState::Stand;
+            }
+            role.active_sale = None;
+            role.dialog = None;
+            let _ = sync_zone_fight_state(&world.safe_zones, role);
+            role.stat_dirty = false;
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            format!(
+                "msg Đã ghi lại vị trí hiện tại, trở về thành!\n{}{}warp {dw} {dx} {dy}\nok use {uid}\n",
+                role.stats.stat_line(&world.player_tables),
+                role.stats.inv_lines()
+            )
+        }
         "dropitem" => {
             let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
@@ -4517,6 +4573,179 @@ mod tests {
         with_role(&world, "portal2", |r| {
             assert_eq!((r.world, r.x, r.y, r.stats.cash), (53, 50432, 100864, 40));
         });
+    }
+
+    const PORTAL_REVIVE_KEY: (i32, i32) = (53, 9001);
+
+    fn arm_portal_role(world: &World, acct: &str, uid: u32, field: (i32, i32, i32)) {
+        crate::combat::register_revive_points(HashMap::from([(PORTAL_REVIVE_KEY, (50432, 100864))]));
+        let portal = world.item_catalog.make_town_portal(0, uid).expect("TownPortal.txt row 0");
+        with_role(world, acct, |r| {
+            r.stats.level = 10;
+            r.stats.cash = 40;
+            r.stats.fight_state = 1;
+            r.stats.rev_pos = PORTAL_REVIVE_KEY;
+            r.stats.bag.push(portal);
+            r.world = field.0;
+            r.x = field.1;
+            r.y = field.2;
+        });
+    }
+
+    #[test]
+    fn town_portal_catalog_loads_the_real_row_and_is_empty_without_the_file() {
+        let Some(world) = test_world() else { return };
+        assert_eq!(world.item_catalog.town_portals.len(), 1);
+        let item = world.item_catalog.make_town_portal(0, 7).expect("row 0");
+        assert_eq!(item.name, "土地符");
+        assert_eq!((item.detail, item.price), (crate::item::TOWN_PORTAL_DETAIL, 500));
+        assert!(world.item_catalog.is_town_portal(&item));
+        let mut forged = item.clone();
+        forged.particular = 9;
+        assert!(!world.item_catalog.is_town_portal(&forged));
+        assert!(world.item_catalog.make_town_portal(1, 8).is_none());
+        let dir = std::env::temp_dir().join(format!("jx-empty-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let empty = ItemCatalog::load(&DataRoot::open(dir.clone()).expect("empty root"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(empty.town_portals.is_empty());
+        assert!(!empty.is_town_portal(&item));
+    }
+
+    #[test]
+    fn use_town_portal_records_the_field_point_then_the_driver_menu_returns_once_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[11]);
+        let flaky = Arc::new(FlakySaveStore {
+            inner: crate::store::InMemoryStore::new(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        world.store = flaky.clone();
+        world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .push(script_npc(9201, BALING_DRIVER_SCRIPT));
+        let mut session = enter_game(&world, "tp", "Tp");
+        let field = (11, 3224 * 32, 5433 * 32);
+        arm_portal_role(&world, "tp", 500, field);
+        with_role(&world, "tp", |r| {
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 501, 0).expect("equip template"));
+            r.stats.move_state = MoveState::Sit;
+        });
+
+        flaky.fail.store(true, Ordering::SeqCst);
+        let out = command("use 500", &mut session, &world);
+        assert_eq!(out, SAVE_FAILED, "{out}");
+        with_role(&world, "tp", |r| {
+            assert_eq!((r.world, r.x, r.y), field);
+            assert_eq!(r.stats.return_pos, (0, 0, 0));
+            assert!(r.stats.bag.iter().any(|i| i.uid == 500));
+            assert_eq!((r.stats.fight_state, r.stats.move_state), (1, MoveState::Sit));
+        });
+        flaky.fail.store(false, Ordering::SeqCst);
+
+        let out = command("use 500", &mut session, &world);
+        assert!(out.contains("warp 53 50432 100864\n"), "{out}");
+        assert!(out.ends_with("ok use 500\n"), "{out}");
+        assert!(!out.contains("bag 0 500 "), "{out}");
+        with_role(&world, "tp", |r| {
+            assert_eq!(r.stats.return_pos, field);
+            assert_eq!((r.world, r.x, r.y), (53, 50432, 100864));
+            assert_eq!((r.stats.fight_state, r.stats.move_state), (0, MoveState::Stand));
+            assert!(r.stats.bag.iter().all(|i| i.uid != 500));
+            assert_eq!(r.stats.bag.len(), 1);
+        });
+        let saved = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.return_world, saved.return_x, saved.return_y), field);
+        assert_eq!((saved.world, saved.x, saved.y), (53, 50432, 100864));
+        assert_eq!(saved.bag.len(), 1);
+
+        let out = command("talk 9201", &mut session, &world);
+        assert!(out.contains("dlg_opt 3 Nơi trở về\n"), "{out}");
+        let out = command("choose 3", &mut session, &world);
+        assert!(out.contains(&format!("warp {} {} {}\n", field.0, field.1, field.2)), "{out}");
+        with_role(&world, "tp", |r| {
+            assert_eq!((r.world, r.x, r.y), field);
+            assert_eq!((r.stats.return_pos, r.stats.cash, r.stats.fight_state), ((0, 0, 0), 40, 1));
+        });
+        let saved = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.return_world), (11, 0));
+
+        with_role(&world, "tp", |r| {
+            r.world = 53;
+            r.x = 50432;
+            r.y = 100864;
+        });
+        command("talk 9201", &mut session, &world);
+        let out = command("choose 3", &mut session, &world);
+        assert!(!out.contains("warp "), "{out}");
+        with_role(&world, "tp", |r| {
+            assert_eq!((r.world, r.x, r.y, r.stats.cash), (53, 50432, 100864, 40));
+        });
+    }
+
+    #[test]
+    fn use_town_portal_overwrites_an_older_point() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[11]);
+        let mut session = enter_game(&world, "tpo", "Tpo");
+        let field = (11, 3200 * 32, 5400 * 32);
+        arm_portal_role(&world, "tpo", 510, field);
+        with_role(&world, "tpo", |r| r.stats.return_pos = (25, 127424, 167520));
+        let out = command("use 510", &mut session, &world);
+        assert!(out.ends_with("ok use 510\n"), "{out}");
+        with_role(&world, "tpo", |r| assert_eq!(r.stats.return_pos, field));
+    }
+
+    #[test]
+    fn use_rejects_unusable_missing_and_peaceful_cases_without_changing_anything() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[11]);
+        let flaky = Arc::new(FlakySaveStore {
+            inner: crate::store::InMemoryStore::new(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        world.store = flaky.clone();
+        let mut session = enter_game(&world, "tpx", "Tpx");
+        let field = (11, 3224 * 32, 5433 * 32);
+        arm_portal_role(&world, "tpx", 520, field);
+        with_role(&world, "tpx", |r| {
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 521, 0).expect("equip template"));
+        });
+        let snap = |w: &World| {
+            with_role(w, "tpx", |r| {
+                (r.world, r.x, r.y, r.stats.return_pos, r.stats.fight_state, r.stats.bag.clone(), r.stats.cash)
+            })
+        };
+        let base = snap(&world);
+        let saved_before = flaky.load_character(1).expect("load").expect("row");
+
+        assert_eq!(command("use 521", &mut session, &world), "fail not_usable\n");
+        assert_eq!(command("use 999", &mut session, &world), "fail no_item\n");
+        assert_eq!(command("use abc", &mut session, &world), "fail use <uid>\n");
+        assert_eq!(command("use", &mut session, &world), "fail use <uid>\n");
+        assert_eq!(snap(&world), base);
+
+        with_role(&world, "tpx", |r| r.stats.fight_state = 0);
+        let out = command("use 520", &mut session, &world);
+        assert!(out.ends_with("fail town_portal_peace\n") && !out.contains("warp "), "{out}");
+        with_role(&world, "tpx", |r| {
+            assert_eq!(r.stats.return_pos, (0, 0, 0));
+            assert!(r.stats.bag.iter().any(|i| i.uid == 520));
+            r.stats.fight_state = 1;
+        });
+        assert_eq!(snap(&world), base);
+
+        let saved_after = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!(saved_after.bag, saved_before.bag);
+        assert_eq!(saved_after.return_world, 0);
+
+        let mut other = Session::default();
+        assert_eq!(command("use 520", &mut other, &world), "fail login first\n");
+        let mut stranger = enter_game(&world, "tpy", "Tpy");
+        assert_eq!(command("use 520", &mut stranger, &world), "fail no_item\n");
+        assert_eq!(snap(&world), base);
     }
 
     fn is_han(c: char) -> bool {

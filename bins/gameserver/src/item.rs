@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 pub const EQUIP_SLOT_COUNT: usize = 10;
 pub const BAG_CAPACITY: usize = 30;
 
+/// `ItemInstance::detail` sentinel for `item_townportal` (genre 5) rows of `TownPortal.txt`; never an equip detail (0..=9).
+pub const TOWN_PORTAL_DETAIL: u8 = 100;
+/// `ITEMGENRE::item_townportal` in `KItem.h`.
+const GENRE_TOWN_PORTAL: i32 = 5;
+
 #[allow(dead_code)]
 pub const EQUIP_SLOT_NAMES: [&str; EQUIP_SLOT_COUNT] = [
     "Mũ",
@@ -224,9 +229,19 @@ pub struct MagicAttrRow {
     pub drop_rates: [i32; 10],
 }
 
+#[derive(Clone, Debug)]
+pub struct TownPortalTemplate {
+    pub name: String,
+    pub price: i32,
+    pub icon: String,
+    pub obj_idx: i32,
+}
+
 #[derive(Clone, Default)]
 pub struct ItemCatalog {
     pub templates: Vec<ItemTemplate>,
+    /// Rows of `\settings\item\TownPortal.txt` whose `道具种类` is `item_townportal`; an empty set when the file is missing.
+    pub town_portals: Vec<TownPortalTemplate>,
     pub magic_rows: Vec<MagicAttrRow>,
     pub buy_rows: Vec<Vec<i32>>,
 }
@@ -387,11 +402,60 @@ impl ItemCatalog {
             }
         }
 
+        let mut town_portals = Vec::new();
+        if let Ok(txt) = root.read_text(r"\settings\item\TownPortal.txt") {
+            let tab = TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                let name = tab.get(row, "名称").unwrap_or("").trim().to_string();
+                if name.is_empty() || tab.get_int(row, "道具种类", -1) != GENRE_TOWN_PORTAL {
+                    continue;
+                }
+                town_portals.push(TownPortalTemplate {
+                    name,
+                    price: tab.get_int(row, "价格", 1).max(1),
+                    icon: tab.get(row, "动画文件名").unwrap_or("").trim().to_string(),
+                    obj_idx: tab.get_int(row, "对应物件索引", 22).max(1),
+                });
+            }
+        }
+
         Self {
             templates,
+            town_portals,
             magic_rows,
             buy_rows,
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn make_town_portal(&self, idx: usize, uid: u32) -> Option<ItemInstance> {
+        let tpl = self.town_portals.get(idx)?;
+        Some(ItemInstance {
+            uid,
+            name: tpl.name.clone(),
+            detail: TOWN_PORTAL_DETAIL,
+            particular: u8::try_from(idx).ok()?,
+            series: 0,
+            level: 1,
+            req_level: 1,
+            req_sex: None,
+            quality: 0,
+            price: tpl.price,
+            icon: tpl.icon.clone(),
+            obj_idx: tpl.obj_idx,
+            min_dmg: 0,
+            max_dmg: 0,
+            defense: 0,
+            magic: Vec::new(),
+        })
+    }
+
+    pub fn is_town_portal(&self, item: &ItemInstance) -> bool {
+        item.detail == TOWN_PORTAL_DETAIL
+            && self
+                .town_portals
+                .get(item.particular as usize)
+                .is_some_and(|t| t.name == item.name)
     }
 
     pub fn shop_goods(&self, sale_id: i32) -> Vec<usize> {

@@ -2002,6 +2002,9 @@ fn send_actions(
     if let Some(uid) = inv.pending_equip.take() {
         let _ = net.tx.send(format!("equip {uid}"));
     }
+    if let Some(uid) = inv.pending_use.take() {
+        let _ = net.tx.send(format!("use {uid}"));
+    }
     if let Some(slot) = inv.pending_unequip.take() {
         let _ = net.tx.send(format!("unequip {slot}"));
     }
