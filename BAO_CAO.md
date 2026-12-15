@@ -1844,4 +1844,5 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 - **Giới hạn**: nhãn `传送点` (và `告示牌3` cạnh đó) là **chữ Hán**: tên obj gửi qua dòng `obj … <name>` lấy thẳng từ `ObjData.txt`, đường này không qua overlay Việt. Không mở rộng dịch tên template trong lát này.
 
 ### Gate
-- Xem commit/báo cáo worker; commit **local-only, chưa push**.
+- `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì gate lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 150, jx-data 96, giao thức 11, còn lại 7/2/1/14/10).
+- Commit **local-only, chưa push**.
