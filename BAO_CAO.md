@@ -1737,3 +1737,10 @@ Trước đây **không có** lệnh dùng vật phẩm (chỉ `equip/unequip/dr
 ### Phạm vi / chưa làm
 
 Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thuộc lát khác; chưa có vật phẩm dùng được nào khác (thuốc…). Không sửa data map/script tuyển phái/overlay, không nạp map. Commit **local-only, chưa push**.
+
+## M2.6d-fix — client giữ đúng `detail=100` của 土地符 khi parse `bag` (không clamp về 9)
+
+- **Lỗi (BLOCK verifier)**: `bins/client/src/inv_ui.rs:211` trong `ClientItem::parse_fields` clamp `detail` về `0..=9`, nên dòng `bag … 100 …` của server (土地符, `TOWN_PORTAL_DETAIL = 100`) bị client đọc thành `detail = 9`. Hệ quả `is_equippable_detail(item.detail)` luôn true, click ô 土地符 gửi `equip <uid>` thay vì `use <uid>`, server trả `fail invalid_slot` — đường dùng 土地符 phía client chết; test cũ chỉ test hàm thuần nên không bắt được.
+- **Sửa**: đổi clamp `detail` thành `clamp(0, 255)` (đủ dải `u8`, giữ nguyên cách parse các trường khác). Thêm test `parse_fields_preserves_town_portal_detail_above_equip_range`: dòng `bag` đúng định dạng server cho 土地符 (`500 100 0 0 1 1 -1 0 0 0 0 0 500 none \spr\item\special\Obj_TownPortal.spr 土地符`) parse ra `detail == 100` và `!is_equippable_detail(detail)`; dòng trang bị `detail = 9` vẫn parse ra `detail == 9` và `is_equippable_detail(detail)`.
+- **Rà soát giả định `detail ≤ 9` phía client**: chỉ còn `equip_slot_for_detail` (nhánh `_ => 0`), `ACTIVATED_BY[slot_idx]` (slot luôn 0..=9), `EQUIP_SLOT_LABELS` và `npcres::weapon_res` (nhánh `_ => default`) — mọi chỗ đều có fallback an toàn, không có clamp/index/slice theo `detail` gây panic hay hiển thị sai với `detail = 100`.
+- **Gate**: xem kết quả ở báo cáo worker; commit **local-only, chưa push**.

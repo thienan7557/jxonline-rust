@@ -208,7 +208,7 @@ impl ClientItem {
         }
         let n = |i: usize| p[i].parse::<i32>().ok();
         let uid = p[0].parse::<u32>().ok()?;
-        let detail = n(1)?.clamp(0, 9) as u8;
+        let detail = n(1)?.clamp(0, 255) as u8;
         let particular = n(2)?.clamp(0, 255) as u8;
         let series = n(3)?.clamp(0, 4) as u8;
         let req_sex = match n(6)? {
@@ -1109,6 +1109,30 @@ mod tests {
     fn is_equippable_detail_splits_gear_from_usable_items() {
         assert!((0..=9).all(is_equippable_detail));
         assert!(!is_equippable_detail(100));
+    }
+
+    #[test]
+    fn parse_fields_preserves_town_portal_detail_above_equip_range() {
+        let line = "500 100 0 0 1 1 -1 0 0 0 0 0 500 none \\spr\\item\\special\\Obj_TownPortal.spr 土地符";
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let item = ClientItem::parse_fields(&fields).expect("parse town portal");
+        assert_eq!(item.uid, 500);
+        assert_eq!(item.detail, 100);
+        assert_eq!(item.particular, 0);
+        assert_eq!(item.level, 1);
+        assert_eq!(item.req_level, 1);
+        assert_eq!(item.req_sex, None);
+        assert_eq!(item.price, 500);
+        assert!(item.magic.is_empty());
+        assert_eq!(item.icon, "\\spr\\item\\special\\Obj_TownPortal.spr");
+        assert_eq!(item.name, "土地符");
+        assert!(!is_equippable_detail(item.detail));
+
+        let gear = "42 9 3 0 1 1 0 1 1 0 0 36 100 none none Vòng";
+        let fields: Vec<&str> = gear.split_whitespace().collect();
+        let item = ClientItem::parse_fields(&fields).expect("parse gear detail 9");
+        assert_eq!(item.detail, 9);
+        assert!(is_equippable_detail(item.detail));
     }
 
     #[test]
