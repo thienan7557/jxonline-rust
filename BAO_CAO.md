@@ -2527,7 +2527,7 @@ Tổng 29 chiêu trong khoảng, 1 đã có từ nhập môn (179), 28 chiêu th
 
 ### Tập đích (suy từ `data/server/settings/Skills.txt` của repo, lập trước khi sửa script)
 
-Quy tắc như T2-3a/T3-1/T3-2: id trong dải liên tục của phái, nay lấy `41 ≤ ReqLevel ≤ 50`. Loại trừ cũ không chạm khoảng này (mọi chiêu `取消` có Req 10, id 94 và 53 có Req 0). Trong cả 10 dải, mọi chiêu rơi vào 41..50 đều có Req đúng 50. Các chiêu Req 60 của dải (21, 42, 76, 92, 111, 128, 150, 166, 182) ngoài khoảng.
+Quy tắc như T2-3a/T3-1/T3-2: id trong dải liên tục của phái, nay lấy `41 ≤ ReqLevel ≤ 50`. Loại trừ cũ không chạm khoảng này (mọi chiêu `取消` có Req 10, id 94 và 53 có Req 0); thêm một loại trừ: id được dòng khác trỏ tới ở cột `VanishedSkillId` (chiêu con phát sinh). Trong cả 10 dải, mọi chiêu đích rơi vào 41..50 đều có Req đúng 50. Các chiêu Req 60 của dải (21, 42, 76, 92, 111, 128, 150, 166, 182) ngoài khoảng.
 
 | Phái (dải) | Chiêu Req 41..50: id tên (Req, SkillStyle) | Đã có từ nhập môn | Trainer dạy thêm ở lát này |
 |---|---|---|---|
@@ -2536,26 +2536,26 @@ Quy tắc như T2-3a/T3-1/T3-2: id trong dải liên tục của phái, nay lấ
 | Đường Môn (43–59) | 57 冰魄寒光 (50, 2); 58 天罗地网 (50, 0, EqtLimit 102); 59 九宫地煞 (50, 4) | — | 57, 58, 59 — đệ tử Ba Lăng `巴陵县_唐门弟子对话.lua` |
 | Ngũ Độc (60–76) | 74 朱蛤青冥 (50, 0, HorseLimit 1); 75 五毒奇经 (50, 3) | — | 74, 75 — 桑珠 world 186 `路人_桑珠.lua` |
 | Nga Mi (77–94) | 91 佛光普照 (50, 0, HorseLimit 1); 93 慈航普渡 (50, 0) | — (94 cùng tên, Req 0, vẫn loại) | 91, 93 — 妙隐 world 16 `emnpc07.lua` (`emnpc09` giữ nguyên, chỉ dạy 82) |
-| Thúy Yên (95–114) | 112 碧海潮生b (50, 0); 113 浮云散雪 (50, 0, HorseLimit 1); 114 冰骨雪心 (50, 3) | — | 112, 113, 114 — 尹含烟 world 161 `路人_尹含烟.lua` |
+| Thúy Yên (95–114) | 113 浮云散雪 (50, 0, HorseLimit 1); 114 冰骨雪心 (50, 3) | — | 113, 114 — 尹含烟 world 161 `路人_尹含烟.lua` |
 | Cái Bang (115–130) | 129 化险为夷 (50, 0); 130 醉蝶狂舞 (50, 2) | — | 129, 130 — 何人我 world 115 `路人_何人我.lua` |
 | Thiên Nhẫn (131–150) | 148 七杀神拳 (50, 0, EqtLimit -1, HorseLimit 1); 149 蚀骨血刃 (50, 2) | — | 148, 149 — 火堂堂主 world 49 `trnpc02.lua` |
 | Võ Đang (151–166) | 164 剥及而复 (50, 0, HorseLimit 1); 165 无我无剑 (50, 0, HorseLimit 1) | — | 164, 165 — 道一真人 world 84 `wdnpc02.lua` |
 | Côn Lôn (167–184) | 183 岁月无情符 (50, 0); 184 金蝉脱壳 (50, 2) | — (nhập môn 179 là Req 40, không thuộc khoảng này) | 183, 184 — 小寒 world 131 `路人_小寒.lua` |
 
-Tổng 22 chiêu trong khoảng, không chiêu nào đã có từ nhập môn, cả 22 thêm vào bảng trainer. Chiêu không ghi `EqtLimit` trong bảng có `EqtLimit -2`, không ghi `HorseLimit` có `HorseLimit 0`.
+Tổng 21 chiêu trong khoảng, không chiêu nào đã có từ nhập môn, cả 21 thêm vào bảng trainer. Chiêu không ghi `EqtLimit` trong bảng có `EqtLimit -2`, không ghi `HorseLimit` có `HorseLimit 0`.
 
-Ghi nhận id 112 `碧海潮生b`: trong `Skills.txt` nó là chiêu phát sinh của 111 `碧海潮生` (Req 60; `VanishedEvent=1`, `VanishedSkillId=112`), `SkillDesc=0`, tên có hậu tố `b`. Nó nằm trong dải, Req 50 và không thuộc hai ngoại lệ của quy tắc (`取消`, 94) nên được dạy ở lát này; nếu muốn coi là chiêu con không cho học thì cần thêm một ngoại lệ vào quy tắc.
+Loại id 112 `碧海潮生b`: trong `Skills.txt` nó là chiêu con phát sinh của 111 `碧海潮生` (`VanishedEvent=1`, `VanishedSkillId=112`), `SkillDesc=0`, tên có hậu tố `b`. Trong C++ gốc (`KSkills.cpp:515-542`), khi đạn biến mất engine lấy chiêu sự kiện từ bảng toàn cục `g_SkillManager.GetSkill(nEventSkillId, nEventSkillLevel)` rồi `CastMissles`, không tra danh sách chiêu của người chơi, nên trainer không dạy 112 dù Req 50. Chiêu gốc 111 có Req 60, để lát mở rộng Req 51..60 xử lý.
 
 ### Thay đổi
 
 - 10 script trainer ở bảng trên: chỉ thêm dòng `{id, 50, tên}` vào cuối `tbSkill` và tăng cận `for i = 1, N`. Vá bằng bytes, giữ GB18030 (`twnpc02`, `wdnpc02`, đệ tử Đường Môn) hoặc UTF-8+BOM (7 file còn lại), CRLF; kiểm `encode(decode(x)) == x` và gỡ phần thêm thì ra đúng bytes cũ. Dòng Req≤40, cơ chế, câu thoại, tiền tố thông báo không đổi; `emnpc09` không đổi.
-- `data/vi/overlay.tsv`: thêm 22 khóa tên chiêu (579 → 601 mục; tiền tố thông báo dùng lại). Tên Việt là Hán-Việt theo chữ Hán của repo; lát này không đối chiếu TCVN3 của server1.
+- `data/vi/overlay.tsv`: thêm 21 khóa tên chiêu (579 → 600 mục; tiền tố thông báo dùng lại). Tên Việt là Hán-Việt theo chữ Hán của repo; lát này không đối chiếu TCVN3 của server1.
 - Không sửa engine, combat, map data. `HANDOFF.md` không có câu nào nói trainer chỉ dạy tới Req40 nên không sửa.
 
 ### Test
 
 - `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction` (mở rộng): tập kỳ vọng từ `Skills.txt` nay tới Req 50, chạy từng cấp 1..50; nhập môn thật + trainer ở lv10, 20, 29, 30, 39, 40, 49 (không thêm gì so với lv40), 50.
-- `lua_vm::tests::trainers_open_every_req_21_to_50_skill_at_its_req_level_for_all_ten_factions` (mở rộng và đổi tên từ `..._21_to_40_...`, gồm Đường Môn): tập 31..50 suy từ `Skills.txt`; đi từng cấp 31..50 khẳng định chỉ học chiêu có `ReqLevel` đúng cấp đó; tại lv40 và lv50 mỗi chiêu Req≤cấp của dải có đúng một bản và không có chiêu vượt cấp; lv50/lv60 nói lại không thêm; 9 phái khác và người chưa có phái ở lv50 không học chiêu đích.
+- `lua_vm::tests::trainers_open_every_req_21_to_50_skill_at_its_req_level_for_all_ten_factions` (mở rộng và đổi tên từ `..._21_to_40_...`, gồm Đường Môn): tập 31..50 suy từ `Skills.txt`, loại mọi id xuất hiện ở cột `VanishedSkillId` của skill khác (cùng predicate với test trên), ghim Thúy Yên 41..50 = {113, 114} và tổng 41..50 = 21; đi từng cấp 31..50 khẳng định chỉ học chiêu có `ReqLevel` đúng cấp đó; tại lv40 và lv50 mỗi chiêu Req≤cấp của dải có đúng một bản và không có chiêu vượt cấp; lv50/lv60 nói lại không thêm; 9 phái khác và người chưa có phái ở lv50 không học chiêu đích.
 - `listen::tests::baling_recruit_then_cai_bang_home_trainer_teaches_req_50_skills_at_lv50_and_survives_relog` (mới, giao thức): nhập Cái Bang qua NPC thật ở Ba Lăng, `talk` 何人我 của world 115 đã nạp: lv49 chỉ có 115–127 (chưa có 129, 130), lv50 học đúng 129, 130 với thông báo tên Việt; DB lưu đủ; logout + đăng nhập lại còn nguyên, nói lại không nhân đôi. Test giao thức mốc 30 và 40 giữ nguyên.
 - Fail-trước: ba test trên rớt khi chạy với script chưa vá, xanh sau khi vá.
 

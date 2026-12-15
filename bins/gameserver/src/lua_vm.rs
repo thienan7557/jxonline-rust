@@ -2626,6 +2626,22 @@ mod tests {
         rows
     }
 
+    fn vanished_child_skill_ids(root: &DataRoot) -> HashSet<u16> {
+        let text = root.read_text(r"\settings\Skills.txt").unwrap();
+        let mut lines = text.lines();
+        let header: Vec<&str> = lines.next().unwrap().trim_end_matches('\r').split('\t').collect();
+        let col = |name: &str| header.iter().position(|h| *h == name).unwrap();
+        let (c_id, c_vanished) = (col("SkillId"), col("VanishedSkillId"));
+        lines
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
+                let id = cells.get(c_id)?.parse::<u16>().ok()?;
+                let child = cells.get(c_vanished)?.parse::<u16>().ok()?;
+                (child != 0 && child != id).then_some(child)
+            })
+            .collect()
+    }
+
     #[test]
     fn baling_faction_recruiters_matrix_gate_join_skills_and_warp() {
         let Some(root) = server_data() else { return };
@@ -2905,10 +2921,10 @@ mod tests {
 
     const ALL_FACTION_NAMES: &[&str] = &["少林派", "天王帮", "唐门", "五毒教", "峨嵋派", "翠烟门", "丐帮", "天忍教", "武当派", "昆仑派"];
 
-    fn home_trainer_expected(skills_txt: &HashMap<u16, (String, i32)>, case: &HomeTrainerCase) -> Vec<(u16, i32, String)> {
+    fn home_trainer_expected(skills_txt: &HashMap<u16, (String, i32)>, vanished: &HashSet<u16>, case: &HomeTrainerCase) -> Vec<(u16, i32, String)> {
         let mut out: Vec<(u16, i32, String)> = (case.id_range.0..=case.id_range.1)
             .filter_map(|id| skills_txt.get(&id).map(|(n, r)| (id, *r, n.clone())))
-            .filter(|(id, r, n)| *r <= 50 && !n.contains("取消") && *id != 94)
+            .filter(|(id, r, n)| *r <= 50 && !n.contains("取消") && *id != 94 && !vanished.contains(id))
             .filter(|(id, r, _)| {
                 *r <= 20 || !BALING_FACTION_CASES.iter().any(|c| c.faction == case.faction && c.skills.iter().any(|s| s.0 == *id))
             })
@@ -2923,11 +2939,12 @@ mod tests {
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let skills_txt = skills_txt_rows(&root);
+        let vanished = vanished_child_skill_ids(&root);
         let only_baling: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864))]);
 
         for case in HOME_TRAINER_CASES {
             let label = case.faction;
-            let expected = home_trainer_expected(&skills_txt, case);
+            let expected = home_trainer_expected(&skills_txt, &vanished, case);
             assert!(!expected.is_empty(), "{label}");
             if case.only.is_none() {
                 assert!(expected.len() >= 7, "{label}: whole faction set expected, got {expected:?}");
@@ -3071,6 +3088,9 @@ mod tests {
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let skills_txt = skills_txt_rows(&root);
+        let vanished = vanished_child_skill_ids(&root);
+        assert!(!vanished.is_empty());
+        let mut req_41_to_50: Vec<u16> = Vec::new();
         let loaded: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864)), (25, (127424, 167520))]);
         let tangmen = r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua";
         let cases: [(&str, &str, (u16, u16), &[u16], &[u16]); 10] = [
@@ -3090,14 +3110,20 @@ mod tests {
 
         for (faction, script, range, targets, joined) in cases {
             let in_tier: Vec<u16> = (range.0..=range.1)
-                .filter(|id| skills_txt.get(id).is_some_and(|(n, r)| (21..=30).contains(r) && !n.contains("取消") && *id != 94))
+                .filter(|id| skills_txt.get(id).is_some_and(|(n, r)| (21..=30).contains(r) && !n.contains("取消") && *id != 94 && !vanished.contains(id)))
                 .collect();
             let mut all: Vec<u16> = targets.iter().chain(joined).copied().collect();
             all.sort_unstable();
             assert_eq!(in_tier, all, "{faction}: Req 21..30 set from Skills.txt");
             let in_upper_tier: Vec<u16> = (range.0..=range.1)
-                .filter(|id| skills_txt.get(id).is_some_and(|(n, r)| (31..=50).contains(r) && !n.contains("取消") && *id != 94))
+                .filter(|id| skills_txt.get(id).is_some_and(|(n, r)| (31..=50).contains(r) && !n.contains("取消") && *id != 94 && !vanished.contains(id)))
                 .collect();
+            assert!(in_upper_tier.iter().all(|id| !vanished.contains(id)), "{faction}: event child skill in the target set");
+            let tier_50: Vec<u16> = in_upper_tier.iter().filter(|id| (41..=50).contains(&skills_txt[*id].1)).copied().collect();
+            if faction == "翠烟门" {
+                assert_eq!(tier_50, [113, 114], "{faction}: Req 41..50 set from Skills.txt");
+            }
+            req_41_to_50.extend(tier_50);
             for tier in [31..=40, 41..=50] {
                 assert!(in_upper_tier.iter().any(|id| tier.contains(&skills_txt[id].1)), "{faction}: Req {tier:?} set from Skills.txt");
             }
@@ -3173,7 +3199,7 @@ mod tests {
             assert_eq!(learned_non_basic(&pv), want, "{faction}: lv30");
             let now = learned_non_basic(&pv);
             for id in (range.0..=range.1).filter(|id| {
-                skills_txt.get(id).is_some_and(|(n, r)| *r <= 30 && !n.contains("取消") && *id != 94 && *id != 53)
+                skills_txt.get(id).is_some_and(|(n, r)| *r <= 30 && !n.contains("取消") && *id != 94 && *id != 53 && !vanished.contains(id))
             }) {
                 assert_eq!(now.iter().filter(|x| **x == id).count(), 1, "{faction}: skill {id} known exactly once at lv30");
             }
@@ -3209,7 +3235,7 @@ mod tests {
                 if level == 40 || level == 50 {
                     let now = learned_non_basic(&pv);
                     for id in (range.0..=range.1).filter(|id| {
-                        skills_txt.get(id).is_some_and(|(n, r)| *r <= level && !n.contains("取消") && *id != 94 && *id != 53)
+                        skills_txt.get(id).is_some_and(|(n, r)| *r <= level && !n.contains("取消") && *id != 94 && *id != 53 && !vanished.contains(id))
                     }) {
                         assert_eq!(now.iter().filter(|x| **x == id).count(), 1, "{faction}: skill {id} known exactly once at lv{level}");
                     }
@@ -3237,6 +3263,7 @@ mod tests {
                 }
             }
         }
+        assert_eq!(req_41_to_50.len(), 21, "Req 41..50 targets of all ten factions: {req_41_to_50:?}");
     }
 
     #[test]
