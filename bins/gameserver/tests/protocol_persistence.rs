@@ -1560,6 +1560,10 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
     Ok(())
 }
 
+fn contains_han(text: &str) -> bool {
+    text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
 fn dlg_opt_index(lines: &[String], label: &str) -> Option<usize> {
     lines
         .iter()
@@ -1621,7 +1625,7 @@ fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs(
         !list.iter().any(|l| l.contains("[-")),
         "unpriced route listed: {list:?}"
     );
-    let to_jiangjin = dlg_opt_index(&list, "江津村[100两]").ok_or_else(|| format!("{list:?}"))?;
+    let to_jiangjin = dlg_opt_index(&list, "Giang Tân Thôn[100lượng]").ok_or_else(|| format!("{list:?}"))?;
 
     let go = a.command(&format!("choose {to_jiangjin}"))?;
     assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
@@ -1646,9 +1650,24 @@ fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs(
     let npcs = a.command(&format!("npcs {} {} 600", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1))?;
     let ferryman = npc_id_named(&npcs, " 船夫").ok_or_else(|| format!("{npcs:?}"))?;
     let talk = a.command(&format!("talk {ferryman}"))?;
+    let greeting = "dlg_text 船夫：要坐船去哪儿呀？";
+    for line in &talk {
+        let shown = line.starts_with("dlg_text ") || line.starts_with("dlg_opt ") || line.starts_with("msg ");
+        if shown && line != greeting {
+            assert!(!contains_han(line), "Jiangjin ferryman talk leaked Han: {line:?}");
+        }
+    }
     let board = dlg_opt_index(&talk, "Đi thuyền").ok_or_else(|| format!("{talk:?}"))?;
     let list = a.command(&format!("choose {board}"))?;
-    let to_baling = dlg_opt_index(&list, "Ba Lăng huyện[400两]").ok_or_else(|| format!("{list:?}"))?;
+    for line in &list {
+        let shown = line.starts_with("dlg_text ") || line.starts_with("dlg_opt ") || line.starts_with("msg ");
+        if shown {
+            assert!(!contains_han(line), "Jiangjin wharf menu leaked Han: {line:?}");
+        }
+    }
+    let to_baling = dlg_opt_index(&list, "Ba Lăng Huyện[400lượng]").ok_or_else(|| format!("{list:?}"))?;
+    assert!(dlg_opt_index(&list, "Tương Dương Phủ[400lượng]").is_some(), "{list:?}");
+    assert!(dlg_opt_index(&list, "Dương Châu Phủ[800lượng]").is_some(), "{list:?}");
     let go = a.command(&format!("choose {to_baling}"))?;
     assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
     let (w, x, y) = warp_of(&go).ok_or_else(|| format!("no warp: {go:?}"))?;
@@ -1687,7 +1706,7 @@ fn chengdu_driver_without_100_cash_neither_charges_nor_warps() -> Result<(), Str
     let talk = a.command(&format!("talk {driver}"))?;
     let stations = dlg_opt_index(&talk, "Những thành thị đã đi qua").ok_or_else(|| format!("{talk:?}"))?;
     let list = a.command(&format!("choose {stations}"))?;
-    let to_jiangjin = dlg_opt_index(&list, "江津村[100两]").ok_or_else(|| format!("{list:?}"))?;
+    let to_jiangjin = dlg_opt_index(&list, "Giang Tân Thôn[100lượng]").ok_or_else(|| format!("{list:?}"))?;
     let refused = a.command(&format!("choose {to_jiangjin}"))?;
     assert_eq!(refused.last().unwrap(), "ok choose", "{refused:?}");
     assert!(warp_of(&refused).is_none(), "{refused:?}");

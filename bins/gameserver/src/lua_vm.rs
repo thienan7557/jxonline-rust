@@ -949,7 +949,8 @@ lua_cb!(cb_get_station, |ctx, lib, l| {
 
 lua_cb!(cb_get_station_name, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
-    push_str(lib, l, &ctx.tables.travel.station_name(id));
+    let name = ctx.tables.travel.station_name(id);
+    push_str(lib, l, &ctx.tables.vi.translate(&name));
     1
 });
 
@@ -997,7 +998,8 @@ lua_cb!(cb_get_way_point, |ctx, lib, l| {
 
 lua_cb!(cb_get_way_point_name, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
-    push_str(lib, l, &ctx.tables.travel.waypoint_name(id));
+    let name = ctx.tables.travel.waypoint_name(id);
+    push_str(lib, l, &ctx.tables.vi.translate(&name));
     1
 });
 
@@ -1050,7 +1052,8 @@ lua_cb!(cb_get_wharf_price, |ctx, lib, l| {
 
 lua_cb!(cb_get_wharf_name, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
-    push_str(lib, l, &ctx.tables.travel.wharf_name(id));
+    let name = ctx.tables.travel.wharf_name(id);
+    push_str(lib, l, &ctx.tables.vi.translate(&name));
     1
 });
 
@@ -1112,16 +1115,14 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
         let tpl_idx = env.catalog.find_template(detail as u8, particular as u8, level as i32)?;
         if ctx.player.stats.bag.len() >= BAG_CAPACITY {
             let name = env.catalog.templates[tpl_idx].name.clone();
-            ctx.outcome
-                .messages
-                .push(format!("Hành trang đã đầy, không nhận được [{name}]."));
+            let msg = format!("Hành trang đã đầy, không nhận được [{name}].");
+            ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
             return None;
         }
         let uid = env.next_uid.fetch_add(1, Ordering::Relaxed);
         let item = env.catalog.make_shop_item(tpl_idx, uid, series as u8)?;
-        ctx.outcome
-            .messages
-            .push(format!("Bạn nhận được [{}].", item.name));
+        let msg = format!("Bạn nhận được [{}].", item.name);
+        ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
         ctx.player.stats.bag.push(item);
         ctx.outcome.bag_changed = true;
         Some(())
@@ -1798,7 +1799,9 @@ mod tests {
             assert_eq!((it.detail, it.particular, it.level, it.series), (5, particular, 1, 0));
             assert_eq!(it.name, name);
             assert!(it.uid >= 5000);
-            assert!(out.messages.iter().any(|m| m.contains(name)));
+            let shown = tables.vi.translate(name);
+            assert_eq!(out.messages, vec![format!("Bạn nhận được [{shown}].")]);
+            assert!(!shown.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)));
         }
     }
 
@@ -1850,7 +1853,8 @@ mod tests {
         let script = r"\script\t.lua";
 
         let mut pv = grant_view(&tables, 0, 0);
-        run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
+        let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
+        assert_eq!(out.messages, vec!["Bạn nhận được [Giày cỏ]."]);
         let t = |k: i32| pv.stats.tasks.get(&k).copied();
         assert_eq!(
             (t(1), t(2), t(3), t(4), t(5), t(6)),
@@ -1867,7 +1871,7 @@ mod tests {
         let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut full);
         assert_eq!(full.stats.bag.len(), BAG_CAPACITY);
         assert_eq!(full.stats.tasks.get(&2), Some(&0));
-        assert!(out.messages.iter().any(|m| m.contains("Hành trang đã đầy")));
+        assert_eq!(out.messages, vec!["Hành trang đã đầy, không nhận được [Giày cỏ]."]);
 
         let mut worlds = HashMap::new();
         worlds.insert(53, (50432, 100864));
@@ -2051,7 +2055,7 @@ mod tests {
                 "c0=0 s1=0",
                 "c1=2 s1=11 s2=0 s0=0 sx=0",
                 "p=100 -10 0 100 400 -10 0",
-                "n=成都府|无名城",
+                "n=Thành Đô Phủ|Vô Danh Thành",
             ]
         );
         assert_eq!(pv.stats.tasks.get(&210), Some(&(11 | (2 << 16))));
@@ -2091,7 +2095,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             out.messages,
-            vec!["128 130 1 0 0", "鸡冠洞洞口 90 1629 3062 1", "未记录 0 0 0 0"]
+            vec!["128 130 1 0 0", "鸡冠洞洞口 90 1629 3062 1", "Chưa Ghi Nhận 0 0 0 0"]
         );
         let ids: Vec<i32> = (201..=203).map(|k| pv.stats.tasks.get(&k).copied().unwrap_or(0)).collect();
         assert_eq!(ids, vec![128, 130, 1]);
@@ -2149,7 +2153,7 @@ mod tests {
         let list = call(&root, &tables, &worlds, BALING_DRIVER, "StationFun", None, &mut pv);
         let labels = select_options(&list);
         assert_eq!(labels.len(), 3, "{labels:?}");
-        assert_eq!(&labels[..2], ["南岳镇[100两]", "龙泉村[300两]"]);
+        assert_eq!(&labels[..2], ["Nam Nhạc Trấn[100lượng]", "Long Tuyền Thôn[300lượng]"]);
         let visited = crate::travel_tables::visited_stations(&pv.stats.tasks);
         assert_eq!(visited, vec![1, 2, 4, 5, 6, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 
@@ -2187,7 +2191,13 @@ mod tests {
         let list = call(&root, &tables, &worlds, JIANGJIN_DRIVER, "StationFun", None, &mut pv);
         assert_eq!(
             select_options(&list)[..5],
-            ["凤翔府[300两]", "成都府[100两]", "汴京府[400两]", "襄阳府[400两]", "扬州府[500两]"]
+            [
+                "Phượng Tường Phủ[300lượng]",
+                "Thành Đô Phủ[100lượng]",
+                "Biện Kinh Phủ[400lượng]",
+                "Tương Dương Phủ[400lượng]",
+                "Dương Châu Phủ[500lượng]",
+            ]
         );
         let go = call(&root, &tables, &worlds, JIANGJIN_DRIVER, "SelStation", Some(1), &mut pv);
         let (w, x, y) = go.warped.expect("warp to Chengdu");
@@ -2209,7 +2219,10 @@ mod tests {
         let worlds = travel_worlds(&[53, 78]);
         let mut pv = travel_view(&tables, 120);
         let list = call(&root, &tables, &worlds, BALING_FERRY, "WharfFun", None, &mut pv);
-        assert_eq!(&select_options(&list)[..3], ["江津村[400两]", "襄阳府[100两]", "扬州府[400两]"]);
+        assert_eq!(
+            &select_options(&list)[..3],
+            ["Giang Tân Thôn[400lượng]", "Tương Dương Phủ[100lượng]", "Dương Châu Phủ[400lượng]"]
+        );
         let go = call(&root, &tables, &worlds, BALING_FERRY, "SelWharf", Some(1), &mut pv);
         assert_eq!(go.warped, Some((78, 1299 * 32, 3483 * 32)));
         assert_eq!(pv.stats.cash, 20);

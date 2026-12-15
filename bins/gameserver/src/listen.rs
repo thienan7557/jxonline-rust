@@ -3924,7 +3924,10 @@ mod tests {
         assert!(out.contains("dlg_opt 1 Thành đã đi qua\n"), "{out}");
         assert!(!out.contains("warp "), "{out}");
         let out = command("choose 1", &mut session, &world);
-        assert!(out.contains("dlg_opt 0 南岳镇[100两]\ndlg_opt 1 龙泉村[300两]\n"), "{out}");
+        assert!(
+            out.contains("dlg_opt 0 Nam Nhạc Trấn[100lượng]\ndlg_opt 1 Long Tuyền Thôn[300lượng]\n"),
+            "{out}"
+        );
         assert!(!out.contains("warp "), "{out}");
         with_role(&world, "trip", |r| {
             assert_eq!(r.stats.cash, 500);
@@ -4071,7 +4074,7 @@ mod tests {
         let out = command("talk 9202", &mut session, &world);
         assert!(out.contains("dlg_opt 1 Thành đã đi qua\n"), "{out}");
         let out = command("choose 1", &mut session, &world);
-        assert!(out.contains("dlg_opt 1 成都府[100两]\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Thành Đô Phủ[100lượng]\n"), "{out}");
         let out = command("choose 1", &mut session, &world);
         let warp = out
             .lines()
@@ -4275,10 +4278,6 @@ mod tests {
             r.stats.level = 10;
             r.stats.cash = 500;
         });
-        let place_menu: &dyn Fn(&str) -> bool = &|l| {
-            // Station.lua builds these labels from travel-table names plus the literal "两".
-            l.starts_with("dlg_opt ") && l.contains('[') && l.ends_with("两]")
-        };
         let out = run_no_han(&world, &mut s, "talk 9304", strict);
         has(
             &out,
@@ -4293,53 +4292,105 @@ mod tests {
         let out = run_no_han(&world, &mut s, "choose 3", strict);
         has(&out, "dlg_text Ngươi đã đến nơi\n");
         run_no_han(&world, &mut s, "talk 9304", strict);
-        let out = run_no_han(&world, &mut s, "choose 1", place_menu);
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
         has(&out, "dlg_text Xin lựa chọn: ");
+        has(
+            &out,
+            "dlg_opt 0 Nam Nhạc Trấn[100lượng]\ndlg_opt 1 Long Tuyền Thôn[300lượng]\n",
+        );
         run_no_han(&world, &mut s, "talk 9304", strict);
         run_no_han(&world, &mut s, "choose 0", strict);
         run_no_han(&world, &mut s, "talk 9304", strict);
         let out = run_no_han(&world, &mut s, "choose 4", strict);
         has(&out, "dlg_text Xa phu: Có tiền rồi hãy quay lại đi xe.");
 
-        // AddItem prints the item-catalog name directly; overlay short keys exist but cb_add_item does not translate it yet.
-        let boots = |l: &str| l == "msg Bạn nhận được [草鞋].";
-        let mut s = enter_with(&world, "xyu", 1, 0);
-        let out = run_no_han(&world, &mut s, "talk 9305", strict);
-        has(&out, "dlg_text Tiểu Ngư: Hu hu… Hôm qua cha ta đi đánh cá");
-        has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
-        let out = run_no_han(&world, &mut s, "choose 0", strict);
-        has(&out, "dlg_text Tiểu Ngư: Ta nhớ trước đây nghe đại phu nói phải có Tỳ Bà Hoàn");
-        let out = run_no_han(&world, &mut s, "talk 9305", strict);
-        has(&out, "dlg_text Tiểu Ngư: Nhà Ngô thần y ở cạnh cổng nam huyện thành.");
-        let out = run_no_han(&world, &mut s, "talk 9307", strict);
-        has(&out, "dlg_text Ngô thần y: Ồ? Cha của Tiểu Ngư bệnh rồi sao?");
-        let out = run_no_han(&world, &mut s, "talk 9306", strict);
-        has(&out, "dlg_text Thiên Vương đệ tử: Tỳ Bà Hoàn à");
-        has(&out, "msg Ngươi nhận được một viên Tỳ Bà Hoàn.\n");
-        let out = run_no_han(&world, &mut s, "talk 9305", &boots);
-        has(&out, "dlg_text Tiểu Ngư: A! Đây chính là Tỳ Bà Hoàn sao?");
-        has(&out, "msg Bạn nhận được [草鞋].\n");
-        with_role(&world, "xyu", |r| assert_eq!(r.stats.tasks.get(&46), Some(&3)));
-        run_no_han(&world, &mut s, "talk 9305", strict);
+        let mut st = enter_with(&world, "drvs", 1, 0);
+        with_role(&world, "drvs", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 500;
+        });
+        run_no_han(&world, &mut st, "talk 9304", strict);
+        run_no_han(&world, &mut st, "choose 1", strict);
+        let out = run_no_han(&world, &mut st, "choose 0", strict);
+        has(
+            &out,
+            "msg Ngồi vững nhé! Chúng ta lên đường thôi!Nam Nhạc Trấn\n",
+        );
 
-        // Same AddItem catalog-name exception as [草鞋].
-        let helm = |l: &str| l == "msg Bạn nhận được [布巾].";
-        let mut s = enter_with(&world, "afg", 1, 0);
-        with_role(&world, "afg", |r| r.stats.cash = 300);
-        let out = run_no_han(&world, &mut s, "talk 9308", strict);
-        has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
-        let out = run_no_han(&world, &mut s, "choose 0", strict);
-        has(&out, "dlg_text A Phương: Những thương nhân đó ở trong huyện");
-        let out = run_no_han(&world, &mut s, "talk 9309", strict);
-        has(&out, "dlg_text Thẩm Cửu: Ngươi muốn sắm của hồi môn");
-        has(&out, "dlg_opt 0 Mua\ndlg_opt 1 Không mua\n");
-        let out = run_no_han(&world, &mut s, "choose 0", strict);
-        has(&out, "dlg_text Thẩm Cửu: Hoa tai đã gói cho ngươi rồi");
-        has(&out, "msg Ngươi nhận được một đôi hoa tai\n");
-        let out = run_no_han(&world, &mut s, "talk 9308", &helm);
-        has(&out, "dlg_text A Phương: A! Đôi hoa tai này đẹp quá");
-        has(&out, "msg Bạn nhận được [布巾].\n");
-        with_role(&world, "afg", |r| assert_eq!(r.stats.tasks.get(&48), Some(&0)));
+        for (idx, sex, expected) in [(0usize, 0u8, "Giày cỏ"), (1, 1, "Giày thêu")] {
+            let acct = format!("xyu{idx}");
+            let mut s = enter_with(&world, &acct, 1, sex);
+            let out = run_no_han(&world, &mut s, "talk 9305", strict);
+            has(&out, "dlg_text Tiểu Ngư: Hu hu… Hôm qua cha ta đi đánh cá");
+            has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
+            let out = run_no_han(&world, &mut s, "choose 0", strict);
+            has(&out, "dlg_text Tiểu Ngư: Ta nhớ trước đây nghe đại phu nói phải có Tỳ Bà Hoàn");
+            let out = run_no_han(&world, &mut s, "talk 9305", strict);
+            has(&out, "dlg_text Tiểu Ngư: Nhà Ngô thần y ở cạnh cổng nam huyện thành.");
+            let out = run_no_han(&world, &mut s, "talk 9307", strict);
+            has(&out, "dlg_text Ngô thần y: Ồ? Cha của Tiểu Ngư bệnh rồi sao?");
+            let out = run_no_han(&world, &mut s, "talk 9306", strict);
+            has(&out, "dlg_text Thiên Vương đệ tử: Tỳ Bà Hoàn à");
+            has(&out, "msg Ngươi nhận được một viên Tỳ Bà Hoàn.\n");
+            let out = run_no_han(&world, &mut s, "talk 9305", strict);
+            has(&out, "dlg_text Tiểu Ngư: A! Đây chính là Tỳ Bà Hoàn sao?");
+            has(&out, &format!("msg Bạn nhận được [{expected}].\n"));
+            with_role(&world, &acct, |r| assert_eq!(r.stats.tasks.get(&46), Some(&3)));
+            run_no_han(&world, &mut s, "talk 9305", strict);
+        }
+
+        for (idx, sex, expected) in [(0usize, 0u8, "Khăn vải"), (1, 1, "Đồng khôi")] {
+            let acct = format!("afg{idx}");
+            let mut s = enter_with(&world, &acct, 1, sex);
+            with_role(&world, &acct, |r| r.stats.cash = 300);
+            let out = run_no_han(&world, &mut s, "talk 9308", strict);
+            has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
+            let out = run_no_han(&world, &mut s, "choose 0", strict);
+            has(&out, "dlg_text A Phương: Những thương nhân đó ở trong huyện");
+            let out = run_no_han(&world, &mut s, "talk 9309", strict);
+            has(&out, "dlg_text Thẩm Cửu: Ngươi muốn sắm của hồi môn");
+            has(&out, "dlg_opt 0 Mua\ndlg_opt 1 Không mua\n");
+            let out = run_no_han(&world, &mut s, "choose 0", strict);
+            has(&out, "dlg_text Thẩm Cửu: Hoa tai đã gói cho ngươi rồi");
+            has(&out, "msg Ngươi nhận được một đôi hoa tai\n");
+            let out = run_no_han(&world, &mut s, "talk 9308", strict);
+            has(&out, "dlg_text A Phương: A! Đôi hoa tai này đẹp quá");
+            has(&out, &format!("msg Bạn nhận được [{expected}].\n"));
+            with_role(&world, &acct, |r| assert_eq!(r.stats.tasks.get(&48), Some(&0)));
+        }
+
+        let filler_tpl = world
+            .item_catalog
+            .find_template(5, 0, 1)
+            .expect("草鞋 catalog template");
+        let fillers: Vec<_> = (0..BAG_CAPACITY)
+            .map(|i| {
+                world
+                    .item_catalog
+                    .make_shop_item(filler_tpl, 9001 + i as u32, 0)
+                    .expect("filler item")
+            })
+            .collect();
+        for (acct, sex, script_id, task, event_item, expected) in [
+            ("xyufull", 1u8, 9305u32, 46i32, "枇杷丸", "Giày thêu"),
+            ("afgfull", 0, 9308, 48, "耳环", "Khăn vải"),
+        ] {
+            let mut s = enter_with(&world, acct, 1, sex);
+            let fill = fillers.clone();
+            with_role(&world, acct, move |r| {
+                r.stats.tasks.insert(task, 2);
+                r.stats.event_items.insert(event_item.to_string(), 1);
+                r.stats.bag = fill;
+            });
+            let out = run_no_han(&world, &mut s, &format!("talk {script_id}"), strict);
+            has(
+                &out,
+                &format!("msg Hành trang đã đầy, không nhận được [{expected}].\n"),
+            );
+            with_role(&world, acct, |r| {
+                assert_eq!(r.stats.bag.len(), BAG_CAPACITY);
+            });
+        }
         let mut s = enter_with(&world, "afg2", 1, 0);
         let out = run_no_han(&world, &mut s, "talk 9309", strict);
         has(&out, "dlg_text Thẩm Cửu: Ta từ Tứ Xuyên đến");
@@ -4452,7 +4503,6 @@ mod tests {
         assert!(files.len() > 40, "{}", files.len());
 
         let identifier_calls = ["if", "HaveItem", "DelItem", "AddEventItem", "SetFaction"];
-        let place_name_suffix_pieces = ["两]/SelWharf", "两]/SelStation"];
         let mut checked = 0usize;
         let mut leaks = Vec::new();
         for path in files {
@@ -4463,9 +4513,6 @@ mod tests {
                     continue;
                 }
                 checked += 1;
-                if place_name_suffix_pieces.contains(&lit.as_str()) {
-                    continue;
-                }
                 let shown = match lit.split_once('/') {
                     Some((label, cb))
                         if !cb.is_empty() && cb.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>

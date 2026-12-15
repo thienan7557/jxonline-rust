@@ -403,6 +403,20 @@ mod tests {
                 texts.push(decode_gbk(&bytes));
             }
         }
+        for rel in [
+            "data/server/settings/Station.txt",
+            "data/server/settings/Wharf.txt",
+            "data/server/settings/WayPoint.txt",
+        ] {
+            let path = repo_root().join(rel);
+            let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            texts.push(decode_gbk(&bytes));
+        }
+        let travel_source = repo_root().join("bins/gameserver/src/travel_tables.rs");
+        texts.push(
+            fs::read_to_string(&travel_source)
+                .unwrap_or_else(|err| panic!("{}: {err}", travel_source.display())),
+        );
         assert!(texts.iter().any(|t| t.contains("唐门侍卫：想加入本门吗？")));
         assert!(texts.iter().any(|t| t.contains("铁匠：我这里的生意红火得很")));
         let all = texts.join("\n");
