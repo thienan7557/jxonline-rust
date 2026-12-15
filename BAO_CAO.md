@@ -1568,3 +1568,74 @@ Quét `Region_S` của map nhà đã nạp, liệt kê mọi instance có script
 - Test (chỉ các khẳng định tập chiêu lv20 của Đường Môn, giữ nguyên các khẳng định khác): `lua_vm::tests::tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10` — nhập phái lv10 chưa có 47/48/49; lặp ở lv10/lv15 vẫn chưa có 49; lv20 nói lại thêm đúng 3 chiêu (3 thông báo, gồm `Địa Diễm Cơ Quan`), nói tiếp không có gì mới, mỗi chiêu 43–49 đúng 1 bản; nhập thẳng ở lv20 → đủ 7 chiêu. `listen::tests::tangmen_disciple_learns_all_skills_over_protocol_and_can_attack_with_them` — giao thức thật: lv10 không có 47/48/49, lv19 không có 49, lv20 (7 điểm chiêu) có đủ 43–49 mỗi chiêu một bản, nói lặp không đổi, `addskill` từng chiêu → cấp 1, `attack` không trả `skill_not_learned` cho 49.
 - Fail-trước: khôi phục script về `HEAD` thì cả hai test fail (thiếu thông báo 49 / thiếu 49 ở lv20); vá lại (`cmp` khớp bản lưu) thì xanh.
 - Phạm vi: không đụng engine, dữ liệu map, script khác, `HANDOFF.md`. Commit **local-only, chưa push**.
+
+## T2-3b — nạp 4 map con chứa trainer tầng 20 (world 109, 186, 16, 161)
+
+- Mục tiêu: các trainer tầng 20 gốc của Thiếu Lâm (方丈玄因), Ngũ Độc (桑珠), Nga Mi (妙隐 `emnpc07`) và Thúy Yên (尹含烟) nằm ở bốn map con chưa nạp (xem T2-3a “Vì sao 4 phái còn lại chờ T2-3b”). Lát này chỉ nạp dữ liệu bản đồ (server + client), tên Việt minimap và test; **không sửa script trainer/engine/overlay** (viết lại trainer là lát T2-3c). Bốn world không phải đích warp của NPC tuyển Ba Lăng nên test ma trận warp không đổi.
+
+### Đường dẫn bốn world (tự xác minh từ MapList + pak, không đoán)
+
+- `data/server/settings/MapList.ini` và `data/client/settings/MapList.ini` (GBK) ghi: `109=中原北区\少林派\方丈禅室`, `186=江南区\五毒教\墨蛛寨`, `16=西南北区\峨嵋派\前殿`, `161=西南南区\翠烟门\主房`. `server1/settings/maplist.ini` và `Client_VLTK/settings/maplist.ini` ghi đúng bốn dòng này (đối chiếu từng id) ⇒ **repo khớp bản gốc, MapList không sửa**.
+- Cả bốn đường dẫn **có thật** trong cả hai pak: `\maps\<đường dẫn>.wor` (server `server1/pak/maps.pak`, client `Client_VLTK/data/maps.pak`) và `...\v_<yyy>\<xxx>_Region_{S,C}.dat`. Không có `<lá>24.jpg` (minimap) trong pak client cho cả bốn (đều map trong nhà; client chỉ cảnh báo `no minimap *24.jpg` rồi vẫn hiện nhãn tên, như Thiên Nhẫn world 49).
+- Các lá `方丈禅室`, `墨蛛寨`, `前殿`, `主房` chưa trùng lá của map đã nạp khác (kiểm trong `WorldSet` + MapList). Trước lát này bốn thư mục lá chưa có ở cả hai phía.
+- `.wor` (rect lấy từ chính file của từng map; server và client giống nhau về rect):
+
+| World | Lá | Rect (x0,y0,x1,y1) | Ô trong rect | `IsInDoor` | `.wor` server/client |
+|---|---|---|---|---|---|
+| 109 | 方丈禅室 | 99,98,100,99 | 2×2 = 4 | 1 | 328 / 328 B, giống hệt |
+| 186 | 墨蛛寨 | 98,99,101,100 | 4×2 = 8 | 1 | 329 / 329 B, giống hệt |
+| 16 | 前殿 | 98,98,101,99 | 4×2 = 8 | 1 | 326 / 328 B (khác `HaveMap` 1↔0 và một dòng trống ở bản client, cùng rect) |
+| 161 | 主房 | 98,99,100,100 | 3×2 = 6 | 1 | 313 / 313 B, giống hệt |
+
+### Kê khai nguồn (chỉ đọc; công cụ ngoài repo, tái lập được)
+
+Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đường dẫn; lệnh `get <root> <root>/package.ini <vpath> <out>` và `scan <root> <root>/package.ini <base> Region_S|Region_C x0 y0 x1 y1 [out]`, tên đường dẫn mã hoá GBK + `file_name_to_id`; tool `pak-export` build từ source cho sprite). Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/<đường dẫn>> ground`, rồi chỉ chép file **chưa có** trong repo (`cp -n`, không ghi đè). Mọi trích xuất làm vào thư mục tạm trước (quy mô cả bốn map chỉ 2–8 Region mỗi map, nhỏ hơn mọi map đã nạp, nên không có map nào phải dừng ở bước kê khai).
+
+| World | Region_S (pak có/trong rect) | Dung lượng S | Region_C (pak có/trong rect) | Dung lượng C | Ô ngoài rect (S / C) |
+|---|---|---|---|---|---|
+| 109 | 2/4 | 4.379 B | 3/4 | 37.888 B | 0 / 0 |
+| 186 | 8/8 | 16.963 B | 8/8 | 135.222 B | 1 (2.100 B) / 2 (30.718 B) |
+| 16 | 8/8 | 16.969 B | 8/8 | 108.600 B | 0 / 2 (10.555 B) |
+| 161 | 6/6 | 12.781 B | 6/6 | 71.508 B | 0 / 1 (2.100 B) |
+
+Quét viền rộng (0,0..150,150) cả hai phía; ô ngoài rect **không trích** (ngoài rect `.wor`).
+
+| Nhóm | File | Dung lượng |
+|---|---|---|
+| Server `.wor` (4) + Region_S (24) | 28 | 52.388 B |
+| Client `.wor` (4) + Region_C (25) | 29 | 354.516 B |
+| Client sprite ground (`pak-export ground`: 86 tên từ Region_C, 86 có trong pak, 0 thiếu) | 40 **mới** (7 đã có và giống hệt; 39 đã có nhưng khác → giữ bản repo, không ghi đè) | 1.115.270 B |
+| **Tổng** | **97 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **1.522.174 B ≈ 1,5 MB** |
+
+- Sprite mới đều là nội thất (`美术图素/城市/通用/室内/...` tường, thảm, bàn ghế, bình phong), `寺庙道观/室内` (bồ đoàn, bàn thờ, tượng Phật) và 1 tranh `门派/翠烟门/室内`. Cả bốn map có đúng 1 NPC instance (xem dưới).
+- Trích 4 NPC instance thật trong Region_S: world 109 `方丈玄因` (`方丈玄因.lua`), 186 `桑珠` (`路人_桑珠.lua`), 16 `妙隐` (`emnpc07.lua`), 161 `尹含烟` (`路人_尹含烟.lua`).
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World54=109`, `World55=186`, `World56=16`, `World57=161` (slot tiếp theo ngay sau `World53=115`, CRLF + dòng trống cuối giữ nguyên), `Count=58` (diff đúng 4 dòng thêm, 1 dòng `Count` đổi). Slot hiện tại tự kiểm: cuối file đúng `World53=115` + dòng trống trước khi thêm.
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0, đọc từ log): `worlds 58 listed, 54 loaded`; `ok  world 109  slot 54  4 regions  indoor=true`, `world 186  slot 55  8 regions`, `world 16  slot 56  8 regions`, `world 161  slot 57  6 regions` (đều `indoor=true`); map nạp `world 109  2 cells  1 npcs`, `world 186  8 cells  1 npcs`, `world 16  8 cells  1 npcs`, `world 161  6 cells  1 npcs`; `loaded 52 maps, 17109 cells, 17419 npcs` (17085 + 2 + 8 + 8 + 6 = 17109; 17415 + 4 = 17419 khớp); `lua files 873` (không đổi). 54 = 58 trừ 4 world thiếu `.wor` (63, 64, 88, 89); 52 map nạp thật (trước 48). Số đọc từ log boot thật, không cộng nhẩm.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 58 slot, 54 loaded, thêm khẳng định cả 4 world 109/186/16/161 ở trạng thái `Loaded`.
+- Test ma trận warp Ba Lăng và test giao thức TCP giữ nguyên (bốn world không phải đích warp).
+- Fail-trước: tạm dùng `WorldSet.ini` bản HEAD (54 slot, không có bốn world; dữ liệu map giữ nguyên) thì `boots_the_gameserver_tree` rớt `left: 54, right: 58`; khôi phục (`cmp` với bản lưu khớp) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm bốn lá thư mục thật (khoá theo lá, không theo thư mục cha): `方丈禅室` → `Thiền Phòng`, `墨蛛寨` → `Mặc Chu Trại`, `前殿` → `Nga Mi Điện`, `主房` → `Thúy Yên Phòng`; test `display_map_name_covers_loaded_tier1_maps` thêm 4 ca (109, 186, 16, 161) khẳng định không còn chữ Hán. Lệch nhỏ so với gợi ý ban đầu: world 186 dùng `Mặc Chu Trại` (Hán-Việt của 墨蛛寨) thay vì `Ngũ Độc`, để nhãn không trùng nhãn world 183 `Ngũ Độc` (hai map khác nhau).
+
+### Ảnh client thật
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0, script Python ngoài repo): tạo 4 tài khoản/nhân vật (`Hero109`, `Hero186`, `Hero16`, `Hero161`, lv10) rồi đặt trong DB tạm `characters.world/x/y` ngay dưới NPC trainer của từng map (toạ độ NPC lấy từ lệnh `npcs` của server đã boot: 方丈玄因 `(51271,101738)`, 桑珠 `(51111,102122)`, 妙隐 `(51438,101419)`, 尹含烟 `(50807,102412)`); client thật `JX_AUTOLOGIN` + `JX_SHOT`.
+- **Cả 4 world đã chụp** (local, `out/` gitignore, 800×600): `out/shots/m2-submap-109.png` (= `out/shots/m2-submap.png`), `m2-submap-186.png`, `m2-submap-16.png`, `m2-submap-161.png`. Quan sát: 109 phòng phương trượng gạch xám, tủ sách, đỉnh hương, trainer `方丈玄因`; 186 sảnh thảm đỏ, bình phong, trainer `桑珠`; 16 điện có tượng Phật, trainer `妙隐`; 161 phòng thảm xanh, bàn tròn, trainer `尹含烟`. Terrain/nội thất không vỡ hình; nhãn minimap lần lượt **`Thiền Phòng`**, **`Mặc Chu Trại`**, **`Nga Mi Điện`**, **`Thúy Yên Phòng`**; log client 0 dòng `missing sprite`, pathfind nạp 3/8/8/6 lưới vật cản; chỉ có `WARN no minimap *24.jpg` (pak không có jpg minimap cho map trong nhà) và `WARN audio: no music configured` (ngoài phạm vi).
+- Cách chụp: màn hình máy đang khoá nên `JX_SHOT` mặc định ra ảnh đen; dùng hook offscreen tạm trong `bins/client/src/main.rs` (camera `RenderTarget::Image` + `IsDefaultUiCamera`, env `JX_OFFSCREEN=800x600`, chụp sau 6 s theo đồng hồ thực). Do map con chỉ có 2–8 Region nên điều kiện chụp `view.loaded.len() >= 9` không bao giờ thoả; hook tạm hạ còn `>= 1` và bỏ điều kiện `stats.skills` không rỗng (nhân vật mới chưa có chiêu). Hook được **khôi phục bằng `git checkout bins/client/src/main.rs`, không nằm trong commit**.
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 54 listed/50 có `.wor`/48 map nạp → **58/54/52** (theo boot thật) kèm 4 map con; số `overlay.tsv` `459` → `460` ở dòng còn ghi số cũ (verifier T2-3a chỉ ra lệch này; `wc -l data/vi/overlay.tsv` = 461 dòng gồm 1 dòng tiêu đề); thêm 4 tên Việt vào ghi chú minimap; câu “chờ T2-3b” đổi thành map con đã nạp, script trainer ở lát T2-3c; danh mục mục BAO_CAO thêm T2-3a, T2-3b.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 92, gameserver 133, giao thức 11, 7, 2, 1, 14, 10).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script trainer/overlay/engine. Không nạp script NPC/trap bên trong 4 map: kiểm `git ls-files data/server/script` cho thấy script của 4 trainer (`方丈玄因`, `路人_桑珠`, `emnpc07`, `路人_尹含烟`) **chưa có trong repo** (chỉ có `trap/前殿to峨嵋派.lua`), nên bốn NPC đã có instance nhưng chưa có hội thoại; T2-3c phải viết lại script theo mẫu T2-3a (không có bản server1 trong repo để chép nguyên). Ô ngoài rect (186: 1 S + 2 C; 16: 2 C; 161: 1 C) không trích. Commit **local-only, chưa push**.

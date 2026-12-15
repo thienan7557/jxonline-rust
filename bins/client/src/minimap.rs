@@ -252,6 +252,10 @@ fn display_map_name(dir: Option<&Path>) -> String {
         "翠烟" => "Thúy Yên".to_string(),
         "昆仑派" => "Côn Lôn".to_string(),
         "丐帮" => "Cái Bang".to_string(),
+        "方丈禅室" => "Thiền Phòng".to_string(),
+        "墨蛛寨" => "Mặc Chu Trại".to_string(),
+        "前殿" => "Nga Mi Điện".to_string(),
+        "主房" => "Thúy Yên Phòng".to_string(),
         other => other.to_string(),
     }
 }
@@ -1034,6 +1038,10 @@ mod tests {
             ("154", "西南南区/翠烟门/翠烟", "Thúy Yên"),
             ("131", "西北北区/昆仑派/昆仑派", "Côn Lôn"),
             ("115", "中原南区/丐帮/丐帮", "Cái Bang"),
+            ("109", "中原北区/少林派/方丈禅室", "Thiền Phòng"),
+            ("186", "江南区/五毒教/墨蛛寨", "Mặc Chu Trại"),
+            ("16", "西南北区/峨嵋派/前殿", "Nga Mi Điện"),
+            ("161", "西南南区/翠烟门/主房", "Thúy Yên Phòng"),
         ];
         for (world, rel, want) in cases {
             let dir = Path::new("data/client/maps").join(rel);
