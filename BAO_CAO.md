@@ -2484,3 +2484,41 @@ Không điểm nào ảnh hưởng test trainer của lát này. Đối chiếu 
 ### Gate / phạm vi
 
 `cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 193, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.
+
+## T3-2 — trainer dạy chiêu ReqLevel 31..40 theo cấp cho 10 phái
+
+### Tập đích (suy từ `data/server/settings/Skills.txt` của repo, lập trước khi sửa script)
+
+Quy tắc như T2-3a/T3-1: id trong dải liên tục của phái, nay lấy `31 ≤ ReqLevel ≤ 40`. Loại trừ cũ không chạm khoảng này (mọi chiêu `取消` có Req 10, id 94 và 53 có Req 0). Trong cả 10 dải, mọi chiêu rơi vào 31..40 đều có Req đúng 40.
+
+| Phái (dải) | Chiêu Req 31..40: id tên (Req, SkillStyle) | Đã có từ nhập môn | Trainer dạy thêm ở lát này |
+|---|---|---|---|
+| Thiếu Lâm (3–21) | 17 龙爪虎抓 (40, 1, HorseLimit 1); 18 慧眼咒 (40, 0) | — | 17, 18 — 方丈玄因 world 109 `路人_方丈玄因.lua` |
+| Thiên Vương (23–42) | 37 泼风斩 (40, 1, HorseLimit 1); 38 盘古九式 (40, 1, HorseLimit 1); 39 沾衣十八跌 (40, 2) | — | 37, 38, 39 — 王佐 world 60 `twnpc02.lua` |
+| Đường Môn (43–59) | 54 漫天花雨 (40, 0, HorseLimit 1); 55 淬毒术 (40, 2); 56 寒霜机关 (40, 4) | — | 54, 55, 56 — đệ tử Ba Lăng `巴陵县_唐门弟子对话.lua` |
+| Ngũ Độc (60–76) | 71 天罡地煞手 (40, 0, HorseLimit 1); 72 穿心毒刺 (40, 2); 73 万蛊蚀心 (40, 2) | — | 71, 72, 73 — 桑珠 world 186 `路人_桑珠.lua` |
+| Nga Mi (77–94) | 88 不灭不绝 (40, 0, HorseLimit 1); 89 梦蝶 (40, 2); 90 迷踪幻影 (40, 4) | — | 88, 89, 90 — 妙隐 world 16 `emnpc07.lua` (`emnpc09` giữ nguyên, chỉ dạy 82) |
+| Thúy Yên (95–114) | 108 牧野流星 (40, 0, HorseLimit 1); 109 雪影 (40, 2); 110 五行遁 (40, 0) | — | 108, 109, 110 — 尹含烟 world 161 `路人_尹含烟.lua` |
+| Cái Bang (115–130) | 125 天下无狗 (40, 0, HorseLimit 1); 126 金乌映雪 (40, 0); 127 滑不留手 (40, 3) | — | 125, 126, 127 — 何人我 world 115 `路人_何人我.lua` |
+| Thiên Nhẫn (131–150) | 145 弹指烈焰 (40, 0, HorseLimit 1); 146 五行阵 (40, 2); 147 玄冥吸星 (40, 0) | — | 145, 146, 147 — 火堂堂主 world 49 `trnpc02.lua` |
+| Võ Đang (151–166) | 161 两仪心法 (40, 3); 162 玄一无象 (40, 0, HorseLimit 1); 163 人剑合一 (40, 2) | — | 161, 162, 163 — 道一真人 world 84 `wdnpc02.lua` |
+| Côn Lôn (167–184) | 179 狂雷震地 (40, 0, HorseLimit 1); 180 独犀辟邪 (40, 2); 181 弃心符 (40, 0) | 179 (học ở lv10) | 180, 181 — 小寒 world 131 `路人_小寒.lua` |
+
+Tổng 29 chiêu trong khoảng, 1 đã có từ nhập môn (179), 28 chiêu thêm vào bảng trainer. Cả 29 chiêu có `EqtLimit -2`; chiêu không ghi `HorseLimit` trong bảng có `HorseLimit 0`. Không có trường hợp nào cần đổi quy tắc: chiêu bị động (`SkillStyle 3`: 127, 161), bẫy/loại 4 (56, 90), hỗ trợ (`SkillStyle 2`) và chiêu cận chiến (`SkillStyle 1`: 17, 37, 38) đều cùng loại với chiêu đã dạy qua trainer ở T2-3a/T3-1 (ví dụ 48, 144, 160 bị động; 46, 49, 52, 106 loại 4; 11, 32, 35 loại 1). `HorseLimit` là điều kiện lúc dùng chiêu, không phải điều kiện học; trainer vẫn chỉ xét phái, cấp và `HaveMagic == -1`.
+
+### Thay đổi
+
+- 10 script trainer ở bảng trên: chỉ thêm dòng `{id, 40, tên}` vào cuối `tbSkill` và tăng cận `for i = 1, N`. Vá bằng bytes, giữ GB18030 (`twnpc02`, `wdnpc02`, đệ tử Đường Môn) hoặc UTF-8+BOM (7 file còn lại), CRLF. Dòng Req≤30, cơ chế, câu thoại, tiền tố thông báo không đổi; `emnpc09` không đổi.
+- `data/vi/overlay.tsv`: thêm 28 khóa tên chiêu (551 → 579 mục; tiền tố thông báo dùng lại). Tên Việt là Hán-Việt theo chữ Hán của repo, `幻影` dịch “Ảo Ảnh” cho khớp `幻影飞狐` đã có; lát này không đối chiếu TCVN3 của server1.
+- Không sửa engine, combat, map data. `HANDOFF.md` không có câu nào nói trainer chỉ dạy tới Req30 nên không sửa.
+
+### Test
+
+- `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction` (mở rộng): tập kỳ vọng từ `Skills.txt` nay tới Req 40, chạy từng cấp 1..40; nhập môn thật + trainer ở lv10, 20, 29, 30, 39 (không thêm gì so với lv30), 40. Phần 31..40 không có danh sách id trong test, chỉ có cờ `teaches_req_31_to_40` (false riêng cho `emnpc09`).
+- `lua_vm::tests::trainers_open_every_req_21_to_40_skill_at_its_req_level_for_all_ten_factions` (mở rộng và đổi tên từ `..._21_to_30_...`, gồm Đường Môn): giữ nguyên tập 21..30 đã ghim của T3-1; tập 31..40 suy từ `Skills.txt`, chiêu nhập môn tách theo `BALING_FACTION_CASES`; đi từng cấp 31..40 khẳng định chỉ học chiêu có `ReqLevel` đúng cấp đó, lv40 mỗi chiêu Req≤40 của dải có đúng một bản, lv40/lv60 nói lại không thêm; 9 phái khác và người chưa có phái ở lv40 không học chiêu đích nào.
+- `listen::tests::baling_recruit_then_cai_bang_home_trainer_teaches_req_40_skills_at_lv40_and_survives_relog` (mới, giao thức): nhập Cái Bang qua NPC thật ở Ba Lăng, `talk` 何人我 của world 115 đã nạp: lv39 chỉ có 115–124, lv40 học đúng 125, 126, 127; DB lưu đủ 115–127; logout + đăng nhập lại còn nguyên, nói lại không nhân đôi. Test giao thức mốc 30 của T3-1 giữ nguyên.
+- Fail-trước: ba test trên rớt khi chạy với script chưa vá (thiếu dòng 37, thiếu dòng 17, lv40 học 0 thay vì 3), xanh sau khi vá.
+
+### Gate / phạm vi
+
+`cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 194, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.

@@ -19,8 +19,11 @@ function LearnSkills()
 		{68, 30, "幽冥骷髅"},
 		{69, 30, "无形蛊"},
 		{70, 30, "赤炎蚀天"},
+		{71, 40, "天罡地煞手"},
+		{72, 40, "穿心毒刺"},
+		{73, 40, "万蛊蚀心"},
 	}
-	for i = 1, 9 do
+	for i = 1, 12 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会五毒技能："..tbSkill[i][3])

@@ -21,8 +21,11 @@ function LearnSkills()
 		{34, 30, "惊雷斩"},
 		{35, 30, "阳关三叠"},
 		{36, 30, "天王战意"},
+		{37, 40, "泼风斩"},
+		{38, 40, "盘古九式"},
+		{39, 40, "沾衣十八跌"},
 	}
-	for i = 1, 11 do
+	for i = 1, 14 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会天王技能："..tbSkill[i][3])

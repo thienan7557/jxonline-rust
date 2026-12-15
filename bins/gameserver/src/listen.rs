@@ -5758,6 +5758,66 @@ mod tests {
     }
 
     #[test]
+    fn baling_recruit_then_cai_bang_home_trainer_teaches_req_40_skills_at_lv40_and_survives_relog() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[53, 115]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let (rid, rx, ry) = npc_by_script_in(&world, 53, &baling_npc_script("巴陵_职能_丐帮弟子.lua"));
+        let mut s = enter_with(&world, "chain", 3, 0);
+        with_role(&world, "chain", |r| {
+            r.stats.level = 10;
+            r.world = 53;
+            r.x = rx;
+            r.y = ry;
+        });
+        let mut all = run_no_han(&world, &mut s, &format!("talk {rid}"), strict);
+        for _ in 0..8 {
+            if with_role(&world, "chain", |r| !r.stats.faction.is_empty()) {
+                break;
+            }
+            all.push_str(&run_no_han(&world, &mut s, "choose 0", strict));
+        }
+        assert!(all.lines().any(|l| l == "warp 115 48032 117504"), "{all}");
+        assert_eq!(learned_ids(&world, "chain"), vec![119, 122]);
+
+        let (tid, tx, ty) = npc_by_script_in(&world, 115, r"\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua");
+        with_role(&world, "chain", |r| {
+            assert_eq!(r.world, 115);
+            r.x = tx;
+            r.y = ty;
+            r.stats.level = 39;
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert_eq!(out.matches("Học được kỹ năng Cái Bang: ").count(), 8, "{out}");
+        let at39: Vec<u16> = (115..=124).collect();
+        assert_eq!(learned_ids(&world, "chain"), at39);
+
+        with_role(&world, "chain", |r| r.stats.level = 40);
+        let out = run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert!(out.contains("dlg_text Hà Nhân Ngã:"), "{out}");
+        assert_eq!(out.matches("Học được kỹ năng Cái Bang: ").count(), 3, "{out}");
+        let at40: Vec<u16> = (115..=127).collect();
+        assert_eq!(learned_ids(&world, "chain"), at40);
+        let again = run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert!(!again.contains("Học được kỹ năng"), "{again}");
+        assert_eq!(learned_ids(&world, "chain"), at40);
+
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.faction.as_str()), (115, "丐帮"));
+        let mut saved_ids: Vec<u16> = saved.skills.iter().map(|k| k.id).filter(|id| !crate::player::CharacterStats::is_basic_attack(*id)).collect();
+        saved_ids.sort_unstable();
+        assert_eq!(saved_ids, at40);
+
+        assert_eq!(command("logout", &mut s, &world), "ok logout\n");
+        let mut s = relog(&world, "chain", "Cchain");
+        assert_eq!(learned_ids(&world, "chain"), at40, "skills persisted across relog");
+        with_role(&world, "chain", |r| assert_eq!((r.world, r.stats.level, r.stats.faction.as_str()), (115, 40, "丐帮")));
+        let after = run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert!(!after.contains("Học được kỹ năng"), "{after}");
+        assert_eq!(learned_ids(&world, "chain"), at40, "relog + talk does not duplicate");
+    }
+
+    #[test]
     fn tier20_submap_trainers_teach_the_remaining_skills_by_level_over_protocol_with_real_map_npcs() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[109, 186, 16, 161]);

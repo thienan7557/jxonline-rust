@@ -18,8 +18,11 @@ function LearnSkills()
 		{85, 30, "一叶知秋"},
 		{86, 30, "流水"},
 		{87, 30, "冰心诀"},
+		{88, 40, "不灭不绝"},
+		{89, 40, "梦蝶"},
+		{90, 40, "迷踪幻影"},
 	}
-	for i = 1, 8 do
+	for i = 1, 11 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会峨嵋技能："..tbSkill[i][3])
