@@ -3,7 +3,6 @@
 //!
 //! The overlay only carries visible text. Identifiers, script paths, map and
 //! sprite names, Lua functions and callbacks are never translated here.
-#![allow(dead_code)]
 
 use std::env;
 use std::ffi::OsStr;
@@ -93,6 +92,7 @@ const TCVN3_TABLE: &[(u8, char)] = &[
 /// Vietnamese character, ASCII bytes pass through unchanged, and any byte
 /// outside the table (for example a GBK lead byte) is preserved as its
 /// Latin-1 scalar (`u8 as char`) so no byte is lost.
+#[allow(dead_code)] // first production caller arrives with the TCVN3 script port in later tiers
 pub fn tcvn3_to_unicode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
@@ -150,10 +150,18 @@ impl ViOverlay {
         self.entries.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find_map(|(k, v)| (k == key).then_some(v.as_str()))
+    }
+
+    #[cfg(test)]
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(key, _)| key.as_str())
     }

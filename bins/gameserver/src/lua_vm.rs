@@ -15,6 +15,7 @@ use libloading::{Library, Symbol};
 
 use crate::item::{ItemCatalog, BAG_CAPACITY};
 use crate::player::{CharacterStats, PlayerTables};
+use crate::vi_overlay::ViOverlay;
 use crate::travel_tables::{record_station, record_waypoint, visited_stations, visited_waypoints, MapPoint};
 
 const LUA_TNUMBER: c_int = 3;
@@ -516,11 +517,27 @@ fn split_opt(raw: &str) -> (String, String) {
     }
 }
 
+fn translate_option(vi: &ViOverlay, raw: &str) -> (String, String) {
+    let (label, callback) = split_opt(raw);
+    if let Some(full) = vi.get(raw.trim()) {
+        let (full_label, full_callback) = split_opt(full);
+        if full_callback == callback && !full_label.is_empty() {
+            return (full_label, callback);
+        }
+    }
+    let translated = vi.translate(&label);
+    if translated.contains('/') {
+        return (label, callback);
+    }
+    (translated, callback)
+}
+
 lua_cb!(cb_say, |ctx, lib, l| {
     let top = (lib.gettop)(l);
     let Some(text) = read_str(lib, l, 1) else {
         return 0;
     };
+    let text = ctx.tables.vi.translate(&text);
     let mut count: i64 = 0;
     if top >= 2 {
         count = (lib.tointegerx)(l, 2, ptr::null_mut());
@@ -533,7 +550,7 @@ lua_cb!(cb_say, |ctx, lib, l| {
             for i in 1..=n {
                 (lib.geti)(l, 3, i);
                 if let Some(opt) = read_str(lib, l, -1) {
-                    options.push(split_opt(&opt));
+                    options.push(translate_option(&ctx.tables.vi, &opt));
                 }
                 (lib.settop)(l, top);
             }
@@ -542,7 +559,7 @@ lua_cb!(cb_say, |ctx, lib, l| {
             let n = count.min(available);
             for i in 0..n {
                 if let Some(opt) = read_str(lib, l, 3 + i as c_int) {
-                    options.push(split_opt(&opt));
+                    options.push(translate_option(&ctx.tables.vi, &opt));
                 }
             }
         }
@@ -562,7 +579,7 @@ lua_cb!(cb_talk, |ctx, lib, l| {
     let mut pages = Vec::new();
     for i in 0..n {
         if let Some(page) = read_str(lib, l, 3 + i as c_int) {
-            pages.push(page);
+            pages.push(ctx.tables.vi.translate(&page));
         }
     }
     if !pages.is_empty() {
@@ -574,7 +591,7 @@ lua_cb!(cb_talk, |ctx, lib, l| {
 lua_cb!(cb_msg2player, |ctx, lib, l| {
     if let Some(msg) = read_str(lib, l, 1) {
         if !msg.trim().is_empty() {
-            ctx.outcome.messages.push(msg);
+            ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
         }
     }
     0
@@ -1259,6 +1276,7 @@ pub fn run_script_with_items(
 mod tests {
     use super::*;
     use std::path::Path;
+    use std::sync::Arc;
 
     fn server_data() -> Option<DataRoot> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
@@ -1289,7 +1307,7 @@ mod tests {
         let Some(LuaDialog::Select { text, options }) = out.dialog else {
             panic!("expected reject Say dialog, got {:?}", out.dialog);
         };
-        assert!(text.contains("十级"), "unexpected text: {text}");
+        assert!(text.contains("Thập cấp"), "unexpected text: {text}");
         assert!(options.is_empty());
         assert_eq!(pv5.stats.faction, "");
         assert_eq!(pv5.stats.have_magic(45), -1);
@@ -1790,6 +1808,71 @@ mod tests {
         std::fs::create_dir_all(&script_dir).unwrap();
         std::fs::write(script_dir.join("t.lua"), code).unwrap();
         (DataRoot::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn overlay_translates_say_text_options_talk_pages_and_messages() {
+        let Some(real) = server_data() else { return };
+        let mut tables = PlayerTables::load(&real);
+        tables.vi = Arc::new(ViOverlay::default());
+        let code = "function t()\n\
+            Say(\"MAIN text\", 5, \"opt1/cbA\", \"Go/yes\", \"Bad/no\", \"slash/cbS\", \"plain/zz\")\n\
+            Msg2Player(\"msg 1\")\n\
+            Msg2Player(\"keep me\")\n\
+            end\n\
+            function pages()\n\
+            Talk(2, \"nextfn\", \"MAIN one\", \"two msg\")\n\
+            end\n";
+        let (troot, dir) = inline_root("overlay", code);
+        let run = |tables: &PlayerTables, func: &str| {
+            let mut pv = travel_view(tables, 0);
+            call(&troot, tables, &travel_worlds(&[53]), r"\script\t.lua", func, None, &mut pv)
+        };
+
+        let plain = run(&tables, "t");
+        let Some(LuaDialog::Select { text, options }) = &plain.dialog else {
+            panic!("expected select, got {:?}", plain.dialog);
+        };
+        assert_eq!(text, "MAIN text");
+        assert_eq!(
+            options,
+            &vec![
+                ("opt1".to_string(), "cbA".to_string()),
+                ("Go".to_string(), "yes".to_string()),
+                ("Bad".to_string(), "no".to_string()),
+                ("slash".to_string(), "cbS".to_string()),
+                ("plain".to_string(), "zz".to_string()),
+            ]
+        );
+        assert_eq!(plain.messages, vec!["msg 1", "keep me"]);
+
+        tables.vi = Arc::new(ViOverlay::parse(
+            "MAIN\tCHINH\nopt1\tNHAN1\nGo/yes\tDi/yes\nBad/no\tX/Y\nslash\ta/b\nmsg\tTHONG BAO\ntwo\tHAI\n",
+        ));
+        let vi = run(&tables, "t");
+        let Some(LuaDialog::Select { text, options }) = &vi.dialog else {
+            panic!("expected select, got {:?}", vi.dialog);
+        };
+        assert_eq!(text, "CHINH text");
+        assert_eq!(
+            options,
+            &vec![
+                ("NHAN1".to_string(), "cbA".to_string()),
+                ("Di".to_string(), "yes".to_string()),
+                ("Bad".to_string(), "no".to_string()),
+                ("slash".to_string(), "cbS".to_string()),
+                ("plain".to_string(), "zz".to_string()),
+            ]
+        );
+        assert_eq!(vi.messages, vec!["THONG BAO 1", "keep me"]);
+
+        let pages = run(&tables, "pages");
+        let _ = std::fs::remove_dir_all(&dir);
+        let Some(LuaDialog::Talk { pages, callback }) = pages.dialog else {
+            panic!("expected talk");
+        };
+        assert_eq!(pages, vec!["CHINH one", "HAI THONG BAO"]);
+        assert_eq!(callback, "nextfn");
     }
 
     #[test]

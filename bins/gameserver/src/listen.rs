@@ -3746,6 +3746,42 @@ mod tests {
     }
 
     #[test]
+    fn tangmen_guard_dialog_is_vietnamese_over_protocol_and_keeps_callbacks() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[25]);
+        world.npcs.lock().expect("npcs").push(script_npc(
+            9203,
+            r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua",
+        ));
+        let mut session = enter_game(&world, "tm", "Tm");
+
+        let out = command("talk 9203", &mut session, &world);
+        assert!(
+            out.contains("dlg_text Đường Môn thị vệ: Bản môn hùng cứ Tứ Xuyên, nhờ ám khí và hỏa khí"),
+            "{out}"
+        );
+        assert!(!out.contains("唐门侍卫"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+
+        let out = command("choose 0", &mut session, &world);
+        assert!(out.contains("dlg_text Cái gọi là võ lâm chính đạo"), "{out}");
+
+        let out = command("choose 0", &mut session, &world);
+        assert!(out.contains("dlg_text Đường Môn thị vệ: Muốn gia nhập bản môn không?\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Gia nhập\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Không gia nhập\n"), "{out}");
+        assert!(!out.contains("yes") && !out.contains("/no"), "callbacks never reach the client: {out}");
+
+        let out = command("choose 0", &mut session, &world);
+        assert!(
+            out.contains("dlg_text Đường Môn thị vệ: Căn cơ ngươi kém thế"),
+            "level 1 is rejected by the real 'yes' callback after the translated option: {out}"
+        );
+        assert!(out.contains("<color=Red>Thập cấp<color>"), "{out}");
+        with_role(&world, "tm", |r| assert_eq!(r.stats.faction, ""));
+    }
+
+    #[test]
     fn baling_driver_without_money_or_landing_neither_charges_nor_moves_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_real_worlds(&mut world, &[54]);
@@ -3764,7 +3800,7 @@ mod tests {
         command("choose 1", &mut poor, &world);
         let out = command("choose 0", &mut poor, &world);
         assert!(!out.contains("warp "), "{out}");
-        assert!(out.contains("dlg_text 13969\n"), "{out}");
+        assert!(out.contains("dlg_text 13969\n"), "numeric Say ids stay raw until a verified string table exists: {out}");
         with_role(&world, "poor", |r| assert_eq!((r.world, r.stats.cash), (53, 99)));
         let saved = world.store.load_character(1).expect("load").expect("row");
         assert_eq!((saved.world, saved.cash), (53, 99));

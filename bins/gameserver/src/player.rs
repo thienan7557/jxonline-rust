@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -6,6 +7,7 @@ use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::item::{accrues, equip_slots_for_detail, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
 use crate::travel_tables::TravelTables;
+use crate::vi_overlay::ViOverlay;
 
 #[derive(Clone, Debug)]
 pub struct SeriesGrowth {
@@ -57,6 +59,7 @@ pub struct PlayerTables {
     pub skills: HashMap<u16, SkillDef>,
     pub skill_by_name: HashMap<String, u16>,
     pub travel: TravelTables,
+    pub vi: Arc<ViOverlay>,
 }
 
 impl PlayerTables {
@@ -136,6 +139,7 @@ impl PlayerTables {
             skills,
             skill_by_name,
             travel: TravelTables::load(root),
+            vi: Arc::new(ViOverlay::load(root)),
         }
     }
 
