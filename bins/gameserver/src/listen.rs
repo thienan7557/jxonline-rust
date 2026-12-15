@@ -2333,7 +2333,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         );
                         total.max(if effect.has_damage_packet() { 0 } else { 1 })
                     } else {
-                        (base_dmg + skill_lv * 8).max(1)
+                        apply_resist((base_dmg + skill_lv * 8).max(1), npc.resist.physics)
                     };
                     if let Some(packet) = effect.and_then(|e| e.poison) {
                         npc.poison =
@@ -4302,6 +4302,33 @@ mod tests {
 
             assert_eq!(place_template_monster(&world, "金钱豹").physics, 19);
             assert_eq!(combat2_attack(&world, &mut session, frame, 53), raw * 81 / 100);
+        }
+    }
+
+    #[test]
+    fn fallback_skill_damage_is_reduced_by_real_npc_physics_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "fb", &[(46, 1)], false);
+        let (min, max) = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let s = &accounts["fb"].role.as_ref().unwrap().stats;
+            (s.damage_min(), s.damage_max())
+        };
+        let mut frames = (100u64..).filter(|f| combat2_hits(&world, "fb", *f));
+        for _ in 0..8 {
+            let frame = frames.next().unwrap();
+            let raw = crate::combat::damage_roll(
+                min,
+                max,
+                frame ^ ((COMBAT2_NPC as u64) << 12) ^ 50432 ^ 0xA55A,
+            );
+            let fallback = raw + 8;
+
+            assert_eq!(place_template_monster(&world, "蜘蛛").physics, 0);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 46), fallback);
+
+            assert_eq!(place_template_monster(&world, "金钱豹").physics, 19);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 46), fallback * 81 / 100);
         }
     }
 

@@ -2306,3 +2306,26 @@ Commit local-only, chưa push.
 - **Thiếu trước = 0, thiếu sau = 0** trên toàn bộ 55 map đã nạp (29 world có obj): không có file nào phải port; `obj <id>` không còn script thiếu trong repo. Còn đúng 1 instance Prop template 283 `亮银矿` world 78 không có script path (vẫn `fail not_interactive` như M-obj2, không phải thiếu file).
 - `HANDOFF.md`: đã đọc, không có câu nào nói script obj còn thiếu; không sửa.
 - Gate và commit local-only, chưa push (kết quả ở báo cáo worker / cuối lát).
+
+## M-combat3-fix — đưa sát thương fallback `base + lv·8` qua kháng vật lý của quái
+
+Đóng khoảng trống còn lại đã ghi ở mục M-combat3: chiêu không có công thức tiền tính/script (fallback `(base_dmg + skill_lv * 8).max(1)`, ví dụ 46 刀刃机关 SkillStyle 4 bị loại khỏi bảng công thức, và 14/194/227/228 thiếu nhánh `physicsenhance_p`) giờ qua kháng vật lý của NPC mục tiêu.
+
+### Thay đổi
+
+- `bins/gameserver/src/listen.rs:2336`: nhánh fallback gọi `apply_resist((base_dmg + skill_lv * 8).max(1), npc.resist.physics)`. Dùng đúng `apply_resist` (`dmg * (100 - res) / 100`, chia nguyên, không kẹp dưới, kháng đã được kẹp bởi `PhysicsResistMax` rồi 95 lúc dựng NPC), không sàn 1 sau kháng — nhất quán với đánh thường và packet vật lý ở M-combat3. Giữ `.max(1)` trước kháng như công thức cũ.
+- Không đổi các đường đã qua kháng: enhance/`physicsdamage_v`/đánh thường (`apply_resist`), nguyên tố, độc.
+
+### Rà soát các đường damage vật lý khác
+
+Đã grep mọi điểm trừ HP quái/người trong `listen.rs` và `combat.rs`:
+
+- `listen.rs` chỉ có một điểm trừ HP quái trong handler attack (`npc.hp = (npc.hp - dmg).max(0)`), dùng chung cho đánh thường / chiêu công thức / fallback (kể cả 46 là bẫy nhưng vẫn đi qua handler attack này; không có đường trap damage riêng).
+- `combat.rs::tick_npcs` chỉ trừ HP quái cho tick độc (`apply_resist(poison.damage, npc.resist.poison)` — đã qua kháng độc từ M-combat2).
+- `combat.rs` quái đánh người chơi (`role.stats.life`) không phải packet vật lý do người chơi gây ra; kháng phía người chơi chưa có mô hình (backlog như M-combat3).
+- Không tìm thấy đường phản damage hay nguồn gây damage vật lý khác vào quái trong hai file này. Không mở rộng thêm.
+
+### Test
+
+- Mới `listen::tests::fallback_skill_damage_is_reduced_by_real_npc_physics_resistance_over_protocol`: chiêu 46 lv1 (fallback thật, `skill_effect(46,1)` là `None`) 8 frame, `raw = damage_roll(min,max, seed ^ 0xA55A)`, fallback `= raw + 8`: lên 蜘蛛 lv20 (vật lý 0) mất đúng `raw + 8`; lên 金钱豹 lv20 (vật lý 19) mất đúng `(raw + 8)·81/100`.
+- Kỳ vọng cũ giữ nguyên: `script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol` ca 46 trên dummy kháng 0 vẫn `base + 8`; không phải sửa kỳ vọng số nào khác.
