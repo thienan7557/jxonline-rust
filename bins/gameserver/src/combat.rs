@@ -20,6 +20,7 @@ pub struct ResistColumn {
 
 #[derive(Clone, Debug, Default)]
 pub struct ResistParams {
+    pub physics: ResistColumn,
     pub cold: ResistColumn,
     pub fire: ResistColumn,
     pub light: ResistColumn,
@@ -28,6 +29,7 @@ pub struct ResistParams {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ElementResist {
+    pub physics: i32,
     pub cold: i32,
     pub fire: i32,
     pub light: i32,
@@ -239,6 +241,7 @@ impl NpcTemplateTable {
                 max_dmg_p3: col_f64(&tab, row, "MaxDamageParam3", 0.0),
             };
             let resist = ResistParams {
+                physics: resist_column(&tab, row, "PhysicsResist"),
                 cold: resist_column(&tab, row, "ColdResist"),
                 fire: resist_column(&tab, row, "FireResist"),
                 light: resist_column(&tab, row, "LightResist"),
@@ -569,8 +572,8 @@ pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
 }
 
 /// Immediate damage of an active skill with a script formula, as `KNpc::AppendSkillEffect` +
-/// `KNpc::ReceiveDamage`: one roll per packet, elemental packets reduced by the target's
-/// resistance, the poison packet's `nValue[0]` dealt once on hit. The character's physical
+/// `KNpc::ReceiveDamage`: one roll per packet, every packet (physical included) reduced by
+/// the target's resistance after its roll, the poison packet's `nValue[0]` dealt once on hit. The character's physical
 /// base only enters when the skill has `physicsenhance_p`. The first script range rolls on
 /// `seed` itself so single-packet skills keep their previous rolls.
 pub fn skill_formula_damage(
@@ -583,15 +586,18 @@ pub fn skill_formula_damage(
     let mut total = match effect.phys_enhance_pct {
         Some(pct) => {
             let scale = |v: i32| ((v as i64) * (100 + pct as i64) / 100) as i32;
-            damage_roll(scale(base_min), scale(base_max), seed ^ 0xA55A)
+            apply_resist(
+                damage_roll(scale(base_min), scale(base_max), seed ^ 0xA55A),
+                resist.physics,
+            )
         }
         None => 0,
     };
-    let packets: [(DamageRange, Option<i32>, u64); 4] = [
-        (effect.physics, None, 0x9117),
-        (effect.cold, Some(resist.cold), 0xC01D),
-        (effect.fire, Some(resist.fire), 0xF12E),
-        (effect.light, Some(resist.light), 0x116E),
+    let packets: [(DamageRange, i32, u64); 4] = [
+        (effect.physics, resist.physics, 0x9117),
+        (effect.cold, resist.cold, 0xC01D),
+        (effect.fire, resist.fire, 0xF12E),
+        (effect.light, resist.light, 0x116E),
     ];
     let mut first = true;
     for (range, res, salt) in packets {
@@ -600,7 +606,7 @@ pub fn skill_formula_damage(
         }
         let roll = damage_roll(range.min, range.max, if first { seed } else { seed ^ salt });
         first = false;
-        total = total.saturating_add(res.map_or(roll, |r| apply_resist(roll, r)));
+        total = total.saturating_add(apply_resist(roll, res));
     }
     if let Some(poison) = effect.poison {
         total = total.saturating_add(apply_resist(poison.damage, resist.poison));
@@ -901,13 +907,65 @@ mod tests {
             assert_eq!(tpl.kind, 0, "{name}");
             eval.eval_resist(&tpl.level_script, level, &tpl.resist)
         };
-        let expect = |cold, fire, light, poison| ElementResist { cold, fire, light, poison };
-        assert_eq!(at("白虎", 20), expect(10, 19, 0, 10));
-        assert_eq!(at("白虎", 100), expect(50, 90, 0, 50));
-        assert_eq!(at("金钱豹", 21), expect(0, 10, 10, 10));
-        assert_eq!(at("蜘蛛", 10), expect(0, 0, 0, 8));
-        assert_eq!(at("铜人", 100), expect(95, 95, 95, 95));
-        assert_eq!(at("练功木桩", 50), expect(0, 0, 0, 0));
+        let expect = |cold, fire, light, poison| (cold, fire, light, poison);
+        let mut elements = |name: &str, level: i32| {
+            let r = at(name, level);
+            (r.cold, r.fire, r.light, r.poison)
+        };
+        assert_eq!(elements("白虎", 20), expect(10, 19, 0, 10));
+        assert_eq!(elements("白虎", 100), expect(50, 90, 0, 50));
+        assert_eq!(elements("金钱豹", 21), expect(0, 10, 10, 10));
+        assert_eq!(elements("蜘蛛", 10), expect(0, 0, 0, 8));
+        assert_eq!(elements("铜人", 100), expect(95, 95, 95, 95));
+        assert_eq!(elements("练功木桩", 50), expect(0, 0, 0, 0));
+    }
+
+    #[test]
+    fn physics_resist_is_loaded_from_real_npcs_txt_and_applied_after_the_roll() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let mut eval = NpcLevelScriptEvaluator::new(&root);
+        let mut at = |name: &str, level: i32| {
+            let tpl = table.get(table.find_by_name(name).expect(name)).unwrap();
+            assert_eq!(tpl.kind, 0, "{name}");
+            eval.eval_resist(&tpl.level_script, level, &tpl.resist)
+        };
+        for (name, level, physics) in [
+            ("金钱豹", 20, 19),
+            ("金钱豹", 100, 90),
+            ("东北虎", 20, 10),
+            ("白虎", 20, 10),
+            ("狐狸", 20, 10),
+            ("东北虎", 200, 75),
+            ("蜘蛛", 20, 0),
+            ("练功木桩", 50, 0),
+        ] {
+            assert_eq!(at(name, level).physics, physics, "{name} lv{level}");
+        }
+
+        let resist = at("金钱豹", 20);
+        let flat = SkillLevelEffect {
+            physics: DamageRange { min: 20, max: 75 },
+            ..Default::default()
+        };
+        let enhance = SkillLevelEffect {
+            phys_enhance_pct: Some(75),
+            ..Default::default()
+        };
+        let poison_only = SkillLevelEffect {
+            poison: Some(PoisonPacket { damage: 7, duration: 100, interval: 10 }),
+            ..Default::default()
+        };
+        for seed in 0..500u64 {
+            let r = damage_roll(20, 75, seed);
+            assert_eq!(skill_formula_damage(&flat, 999, 999, &resist, seed), r * 81 / 100);
+            let r = damage_roll(100 * 175 / 100, 140 * 175 / 100, seed ^ 0xA55A);
+            assert_eq!(skill_formula_damage(&enhance, 100, 140, &resist, seed), r * 81 / 100);
+            assert_eq!(
+                skill_formula_damage(&poison_only, 100, 140, &resist, seed),
+                apply_resist(7, resist.poison)
+            );
+        }
     }
 
     #[test]
@@ -936,9 +994,9 @@ mod tests {
             poison: Some(PoisonPacket { damage: 7, duration: 100, interval: 10 }),
             ..Default::default()
         };
-        let resist = ElementResist { cold: 10, fire: 19, light: -15, poison: 50 };
+        let resist = ElementResist { physics: 30, cold: 10, fire: 19, light: -15, poison: 50 };
         for seed in 0..50 {
-            assert_eq!(skill_formula_damage(&effect, 999, 999, &resist, seed), 10 + 27 + 32 + 23 + 3);
+            assert_eq!(skill_formula_damage(&effect, 999, 999, &resist, seed), 7 + 27 + 32 + 23 + 3);
             assert_eq!(skill_formula_damage(&effect, 999, 999, &ElementResist::default(), seed), 107);
         }
     }

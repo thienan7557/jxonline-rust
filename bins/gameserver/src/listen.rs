@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use jx_data::DataRoot;
 
 use crate::combat::{
-    build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, scene_dist, skill_formula_damage, tick_npcs, PoisonKill,
+    apply_resist, build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, scene_dist, skill_formula_damage, tick_npcs, PoisonKill,
     NpcInstance, NpcState, NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
@@ -2283,7 +2283,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let mana_cost = if CharacterStats::is_basic_attack(skill_id) {
                     0
                 } else {
-                    effect.and_then(|e| e.cost).unwrap_or(4)
+                    effect.map_or(4, |e| e.cost.unwrap_or(0))
                 };
                 if role.stats.mana < mana_cost {
                     return "fail no_mana\n".to_string();
@@ -2322,7 +2322,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let was_unaggroed = npc.aggro.is_none();
                 if check_hit_target(player_ar, npc.def, seed) {
                     let dmg = if CharacterStats::is_basic_attack(skill_id) {
-                        base_dmg.max(1)
+                        apply_resist(base_dmg.max(1), npc.resist.physics)
                     } else if let Some(effect) = effect {
                         let total = skill_formula_damage(
                             &effect,
@@ -2331,7 +2331,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                             &npc.resist,
                             seed ^ 0x5C11,
                         );
-                        total.max(if effect.has_elemental_packet() { 0 } else { 1 })
+                        total.max(if effect.has_damage_packet() { 0 } else { 1 })
                     } else {
                         (base_dmg + skill_lv * 8).max(1)
                     };
@@ -4255,8 +4255,9 @@ mod tests {
     fn poison_of_skill_47_ticks_until_expiry_over_protocol() {
         let Some(world) = test_world() else { return };
         let mut session = combat2_player(&world, "po", &[(47, 10)], true);
-        for (name, resist, per_hit) in [("狐狸", 0, 6), ("金钱豹", 10, 5)] {
-            assert_eq!(place_template_monster(&world, name).poison, resist, "{name}");
+        for (name, physics, poison, per_hit) in [("狐狸", 10, 0, 6), ("金钱豹", 19, 10, 5)] {
+            let resist = place_template_monster(&world, name);
+            assert_eq!((resist.physics, resist.poison), (physics, poison), "{name}");
             let start = (1000u64..).find(|f| combat2_hits(&world, "po", *f)).unwrap();
             let roll = {
                 let accounts = world.accounts.lock().expect("accounts");
@@ -4268,12 +4269,86 @@ mod tests {
                     start ^ ((COMBAT2_NPC as u64) << 12) ^ 50432 ^ 0x5C11 ^ 0xA55A,
                 )
             };
-            assert_eq!(combat2_attack(&world, &mut session, start, 47), roll + per_hit, "{name}");
+            assert_eq!(
+                combat2_attack(&world, &mut session, start, 47),
+                roll * (100 - physics) / 100 + per_hit,
+                "{name}"
+            );
             let expected: Vec<(u64, i32)> = (1..=10).map(|k| (start + 10 * k, per_hit)).collect();
             assert_eq!(combat2_tick_losses(&world, start, start + 300), expected, "{name}");
             let npcs = world.npcs.lock().expect("npcs");
             assert!(npcs.iter().find(|n| n.id == COMBAT2_NPC).unwrap().poison.is_none());
         }
+    }
+
+    #[test]
+    fn basic_attack_is_reduced_by_real_npc_physics_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "ph", &[], true);
+        let (min, max) = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let s = &accounts["ph"].role.as_ref().unwrap().stats;
+            (s.damage_min(), s.damage_max())
+        };
+        assert_eq!((min, max), (11, 16));
+        let mut frames = (100u64..).filter(|f| combat2_hits(&world, "ph", *f));
+        for _ in 0..8 {
+            let frame = frames.next().unwrap();
+            let raw = crate::combat::damage_roll(min, max, frame ^ ((COMBAT2_NPC as u64) << 12) ^ 50432 ^ 0xA55A);
+            assert!((11..16).contains(&raw));
+
+            assert_eq!(place_template_monster(&world, "蜘蛛").physics, 0);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 53), raw);
+
+            assert_eq!(place_template_monster(&world, "金钱豹").physics, 19);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 53), raw * 81 / 100);
+        }
+    }
+
+    #[test]
+    fn missing_skill_cost_means_zero_mana_only_for_formula_skills_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "mc", &[(203, 10), (215, 1), (194, 1)], false);
+        let t = &world.player_tables;
+        let poison_203 = t.skill_effect(203, 10).expect("203 has a formula");
+        assert_eq!(poison_203.cost, None);
+        assert_eq!(
+            poison_203.poison,
+            Some(crate::player::PoisonPacket { damage: 3, duration: 20, interval: 25 })
+        );
+        assert_eq!(t.skill_effect(215, 1).expect("215 has a formula").cost, None);
+        assert!(t.skill_effect(194, 1).is_none(), "194 is a fallback skill");
+        for id in [74u16, 199, 200] {
+            assert!(t.skill_effect(id, 1).expect("formula").cost.is_some(), "skill {id}");
+        }
+        let set_mana = |mana: i32| {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            accounts.get_mut("mc").and_then(|a| a.role.as_mut()).expect("role").stats.mana = mana;
+        };
+        let mana = || world.accounts.lock().expect("accounts")["mc"].role.as_ref().unwrap().stats.mana;
+        let frame = (1000u64..).find(|f| combat2_hits(&world, "mc", *f)).unwrap();
+
+        assert_eq!(place_template_monster(&world, "狐狸").poison, 0);
+        for start_mana in [0, 100] {
+            place_template_monster(&world, "狐狸");
+            set_mana(start_mana);
+            assert_eq!(combat2_attack(&world, &mut session, frame, 203), 3);
+            assert_eq!(mana(), start_mana);
+            assert_eq!(combat2_tick_losses(&world, frame, frame + 100), [(frame + 20, 3)]);
+        }
+
+        place_template_monster(&world, "狐狸");
+        set_mana(100);
+        combat2_attack(&world, &mut session, frame, 215);
+        assert_eq!(mana(), 100);
+
+        place_template_monster(&world, "狐狸");
+        set_mana(100);
+        combat2_attack(&world, &mut session, frame, 194);
+        assert_eq!(mana(), 96);
+        set_mana(3);
+        assert_eq!(command(&format!("attack {COMBAT2_NPC} 194"), &mut session, &world), "fail no_mana\n");
+        assert_eq!(mana(), 3);
     }
 
     #[test]
@@ -4435,7 +4510,7 @@ mod tests {
             let mana_cost = if id == 53 {
                 0
             } else {
-                world.player_tables.skill_effect(id, 1).and_then(|e| e.cost).unwrap_or(4)
+                world.player_tables.skill_effect(id, 1).map_or(4, |e| e.cost.unwrap_or(0))
             };
             if hand_cost >= 0 {
                 assert_eq!(mana_cost, hand_cost, "{why}: hand-checked mana cost of skill {id}");

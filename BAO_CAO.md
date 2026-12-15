@@ -2184,3 +2184,49 @@ Kỳ vọng cũ phải sửa: chỉ ca 47 lv1 trong `script_formula_damage_and_m
 - Ngưỡng chết giữ `hp <= 0` như engine hiện tại (gốc `m_CurrentLife < 0`). Tick độc không tạo aggro, không hút máu/mana. Trạng thái độc chỉ ở runtime, không lưu DB.
 
 Commit local-only, chưa push (`git fetch origin` báo `Repository not found`; rebase-guard trên local refs: `origin/dev` là tổ tiên của HEAD).
+
+## M-combat3 — kháng vật lý của quái và mana của chiêu công thức thiếu `skill_cost_v`
+
+Đóng hai điểm verifier chỉ định sau M-combat2. Phạm vi: mục tiêu là NPC.
+
+### Ngữ nghĩa gốc đã chốt
+
+Trích `original-jxonline-minhphung/server/LINUX/Core/`.
+
+| Điểm | Gốc | Vị trí C++ |
+|---|---|---|
+| Nguồn kháng | chuỗi cột `PhysicsResist` của `NpcS.txt` truyền vào `GetNpcLevelDataFromScript(pLevelScript, "PhysicsResist", nLevel, szValue1)`, cùng đường với bốn hệ nguyên tố (`standard.lua`: `GetNpcLevelData` không rẽ theo `StyleName`, trả `floor(k·level + b)`) | `KNpcTemplate.cpp:287-288` |
+| Trần riêng | cột `PhysicsResistMax`, mặc định 0 | `KNpcTemplate.cpp:115` |
+| Kẹp | `nRes = m_CurrentPhysicsResist; if (nRes > m_CurrentPhysicsResistMax) nRes = m_CurrentPhysicsResistMax; if (nRes > MAX_RESIST) nRes = MAX_RESIST;` — giống hệt các hệ nguyên tố, không kẹp dưới, không có nhánh riêng | `KNpc.cpp:2145-2154` |
+| Thời điểm áp | roll trước (`nMin + g_Random(nMax - nMin)`, `KNpc.cpp:2135-2141`; với enhance thì biên đã scale từ `AppendSkillEffect` 2493-2497), rồi `nDamage = nDamage * (100 - nRes) / 100` | `KNpc.cpp:2314` |
+| Packet nào | packet vật lý là `CalcDamage` đầu tiên của `ReceiveDamage`, giảm riêng rồi mới tới băng, lửa, lôi, độc | `KNpc.cpp:2400-2412` |
+
+### Triển khai
+
+- `combat.rs`: `ResistParams.physics` / `ElementResist.physics`, nạp từ `PhysicsResist` + `PhysicsResistMax`; `lua_vm.rs::eval_resist` gọi với style `PhysicsResist`. 117/455 dòng `NpcS.txt` có chuỗi kháng vật lý (dài ≥ 3); không có dòng nào mang giá trị âm.
+- `skill_formula_damage`: roll enhance và roll `physicsdamage_v` đều qua `apply_resist(roll, resist.physics)`. Packet độc không đổi.
+- `listen.rs` đánh thường (1/2/53): `apply_resist(base_dmg, npc.resist.physics)`. Như gốc, không có sàn 1 sau kháng; sàn 1 chỉ còn cho effect không có packet damage nào (`has_damage_packet`).
+- Mana: chiêu có trong bảng công thức dùng `cost.unwrap_or(0)`; chiêu không có trong bảng giữ 4. Trong dữ liệu hiện tại đúng hai chiêu style 0 có trường damage mà không khai `skill_cost_v`, nên đổi từ 4 về 0: **203** (`poisondamage_v`) và **215** (`lightingdamage_v`). 74/199/200 có `skill_cost_v` thật, không đổi.
+
+### Test
+
+- `combat::tests::physics_resist_is_loaded_from_real_npcs_txt_and_applied_after_the_roll`: 金钱豹 lv20 = 19, lv100 = 90 (95 kẹp bởi Max 90); 东北虎/白虎/狐狸 lv20 = 10; 东北虎 lv200 = 75 (kẹp bởi Max 75); 蜘蛛 lv20 = 0; 练功木桩 = 0. 500 seed: `physicsdamage_v` và enhance ra `r·81/100`; chiêu chỉ-độc không bị kháng vật lý chạm tới.
+- `listen::tests::basic_attack_is_reduced_by_real_npc_physics_resistance_over_protocol`: 8 frame, `r ∈ [11,16)`: lên 蜘蛛 lv20 (vật lý 0) mất `r`, lên 金钱豹 lv20 (vật lý 19) mất `r·81/100`.
+- `listen::tests::missing_skill_cost_means_zero_mana_only_for_formula_skills_over_protocol`: 203 lv10 đánh được ở mana 0 và ở mana 100, mana giữ nguyên, mất 3 lúc trúng và tick 3 tại +20; 215 trừ 0; 194 (fallback) trừ 4 và `fail no_mana` ở mana 3.
+
+Kỳ vọng cũ đổi theo kháng vật lý:
+
+- `listen::tests::poison_of_skill_47_ticks_until_expiry_over_protocol`: trước `roll + độc`; nay 狐狸 lv20 `roll·90/100 + 6`, 金钱豹 lv20 `roll·81/100 + 5`. Tick độc giữ nguyên 6 và 5.
+- `combat::tests::each_packet_uses_its_own_resistance`: thêm vật lý 30 vào ca tổng hợp, `10 + …` thành `7 + …`.
+
+Kỳ vọng cũ đổi vì mana: chỉ helper `allowed` trong `skill_eqt_limit_gates_attack_by_weapon_class_over_protocol` theo quy tắc mới; các số mana ghi tay (12, 16, 20, 0) giữ nguyên. Các test damage trên dummy kháng 0 giữ nguyên số.
+
+### Chưa làm
+
+- **Kháng (kể cả vật lý) của người chơi khi quái đánh** — chưa có mô hình, quái đánh người không đổi.
+- EXP chia theo tỉ lệ damage (`m_cDeathCalcExp.AddDamage`); vẫn last-hitter / last-poisoner.
+- Chiêu fallback không công thức (`base + lv·8`, ví dụ 46, 194) chưa qua kháng vật lý; ngoài phạm vi lát này.
+- Hút máu/mana vẫn tính `max(1)` kể cả khi damage sau kháng bằng 0 (có từ trước; nay đánh thường cũng có thể ra 0).
+- Giáp vật lý (`m_PhysicsArmor`) và phản damage chưa có.
+
+Commit local-only, chưa push.

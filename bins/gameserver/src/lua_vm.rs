@@ -399,7 +399,7 @@ impl<'a> NpcLevelScriptEvaluator<'a> {
         }
     }
 
-    /// Elemental resistances as `KNpcTemplate::InitNpcLevelData` (`GetNpcLevelData` on the
+    /// Physical and elemental resistances as `KNpcTemplate::InitNpcLevelData` (`GetNpcLevelData` on the
     /// `NpcS.txt` column string, 0 when shorter than 3 chars), capped like `KNpc::CalcDamage`.
     pub fn eval_resist(
         &mut self,
@@ -422,6 +422,7 @@ impl<'a> NpcLevelScriptEvaluator<'a> {
             crate::combat::effective_resist(current, col.max)
         };
         crate::combat::ElementResist {
+            physics: field("PhysicsResist", &p.physics),
             cold: field("ColdResist", &p.cold),
             fire: field("FireResist", &p.fire),
             light: field("LightResist", &p.light),

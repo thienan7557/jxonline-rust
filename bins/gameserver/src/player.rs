@@ -97,8 +97,13 @@ pub struct PoisonPacket {
 }
 
 impl SkillLevelEffect {
-    pub fn has_elemental_packet(&self) -> bool {
-        self.cold.max > 0 || self.fire.max > 0 || self.light.max > 0 || self.poison.is_some()
+    pub fn has_damage_packet(&self) -> bool {
+        self.phys_enhance_pct.is_some()
+            || self.physics.max > 0
+            || self.cold.max > 0
+            || self.fire.max > 0
+            || self.light.max > 0
+            || self.poison.is_some()
     }
 }
 
