@@ -316,6 +316,22 @@ pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
     lo + (z % span) as i32
 }
 
+/// Damage of an active skill with a script formula: weapon/stat base scaled by the
+/// `physicsenhance_p` percent, plus a roll in the formula's flat damage range.
+pub fn skill_formula_damage(
+    effect: &crate::player::SkillLevelEffect,
+    base_dmg: i32,
+    seed: u64,
+) -> i32 {
+    let scaled = ((base_dmg as i64) * (100 + effect.phys_enhance_pct as i64) / 100) as i32;
+    let flat = if effect.dmg_max > 0 {
+        damage_roll(effect.dmg_min, effect.dmg_max, seed)
+    } else {
+        0
+    };
+    scaled.saturating_add(flat)
+}
+
 pub fn scene_dist(ax: i32, ay: i32, bx: i32, by: i32) -> f64 {
     let dx = (ax - bx) as f64;
     let dy = (ay - by) as f64;

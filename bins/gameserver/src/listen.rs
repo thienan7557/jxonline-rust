@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use jx_data::DataRoot;
 
 use crate::combat::{
-    build_npcs, check_hit_target, damage_roll, scene_dist, tick_npcs, NpcInstance, NpcState,
+    build_npcs, check_hit_target, damage_roll, scene_dist, skill_formula_damage, tick_npcs, NpcInstance, NpcState,
     NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
@@ -1786,10 +1786,15 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     }
                     lv
                 };
+                let effect = if CharacterStats::is_basic_attack(skill_id) {
+                    None
+                } else {
+                    world.player_tables.skill_effect(skill_id, skill_lv)
+                };
                 let mana_cost = if CharacterStats::is_basic_attack(skill_id) {
                     0
                 } else {
-                    4
+                    effect.and_then(|e| e.cost).unwrap_or(4)
                 };
                 if role.stats.mana < mana_cost {
                     return "fail no_mana\n".to_string();
@@ -1829,6 +1834,8 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 if check_hit_target(player_ar, npc.def, seed) {
                     let dmg = if CharacterStats::is_basic_attack(skill_id) {
                         base_dmg
+                    } else if let Some(effect) = effect {
+                        skill_formula_damage(&effect, base_dmg, seed ^ 0x5C11)
                     } else {
                         base_dmg + skill_lv * 8
                     }
@@ -3462,6 +3469,108 @@ mod tests {
                 assert!(out.contains("ok attack 9101"), "active skill {id}: {out}");
             }
         }
+    }
+
+    #[test]
+    fn script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol() {
+        let Some(world) = test_world() else { return };
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            let mut dummy = script_npc(9201, "");
+            dummy.kind = 0;
+            dummy.hp = 1_000_000;
+            dummy.hp_max = 1_000_000;
+            npcs.push(dummy);
+        }
+        let mut session = Session::default();
+        assert_eq!(command("register fm pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login fm pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Fm 1 0", &mut session, &world).contains("ok createchar"));
+        assert!(command("selectchar Fm", &mut session, &world).starts_with("ok "));
+
+        let with_role = |world: &World, f: &mut dyn FnMut(&mut crate::player::CharacterStats)| {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get_mut("fm").and_then(|a| a.role.as_mut()).expect("role");
+            f(&mut role.stats);
+        };
+        let (base, role_x) = {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get("fm").and_then(|a| a.role.as_ref()).expect("role");
+            assert!(role.stats.equipped.iter().all(Option::is_none));
+            assert_eq!(role.stats.damage_min(), role.stats.damage_max());
+            (role.stats.damage_min(), role.x as u64)
+        };
+        let hp = |world: &World| -> i32 {
+            let npcs = world.npcs.lock().expect("npcs");
+            npcs.iter().find(|n| n.id == 9201).expect("dummy").hp
+        };
+        let mana = |world: &World| -> i32 {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts.get("fm").and_then(|a| a.role.as_ref()).expect("role").stats.mana
+        };
+        let parse_hit = |out: &str| -> Option<i32> {
+            let line = out.lines().find(|l| l.starts_with("hit 9201 "))?;
+            line.split_whitespace().nth(2)?.parse().ok()
+        };
+        let attack = |session: &mut Session, id: u16| -> (i32, i32, i32, u64, String) {
+            for frame in 100u64..400 {
+                world.frames.store(frame, Ordering::Relaxed);
+                let (hp0, mp0) = (hp(&world), mana(&world));
+                let out = command(&format!("attack 9201 {id}"), session, &world);
+                assert!(out.contains("ok attack 9201"), "{out}");
+                if let Some(dmg) = parse_hit(&out) {
+                    return (dmg, hp0 - hp(&world), mp0 - mana(&world), frame, out);
+                }
+            }
+            panic!("no hit in 300 attempts");
+        };
+        let seed_of = |frame: u64| frame ^ (9201u64 << 12) ^ role_x;
+
+        with_role(&world, &mut |s| {
+            s.level = 19;
+            s.skill_points = 0;
+            s.fight_state = 1;
+            s.mana = 500;
+            s.mana_max = 500;
+            s.learn_magic(45, 0);
+            s.learn_magic(46, 0);
+            s.learn_magic(47, 0);
+        });
+        assert_eq!(command("attack 9201 45", &mut session, &world), "fail skill_not_learned\n");
+        assert_eq!(mana(&world), 500);
+
+        // 霹雳弹.lua: firedamage_v = (10+lv*10, 0, 48+lv*27), skill_cost_v = 12.
+        let hand = [(1, 20, 75), (5, 60, 183), (10, 110, 318)];
+        let mut learned = 0;
+        for (lv, min, max) in hand {
+            while learned < lv {
+                with_role(&world, &mut |s| s.skill_points = 1);
+                let out = command("addskill 45", &mut session, &world);
+                assert!(out.contains("ok addskill 45"), "{out}");
+                learned += 1;
+            }
+            let (dmg, hp_delta, mp_delta, frame, out) = attack(&mut session, 45);
+            assert_eq!(hp_delta, dmg, "{out}");
+            assert_eq!(mp_delta, 12, "lv {lv}: {out}");
+            let flat = crate::combat::damage_roll(min, max, seed_of(frame) ^ 0x5C11);
+            assert_eq!(dmg, base + flat, "lv {lv}: {out}");
+            assert!((base + min..=base + max).contains(&dmg), "lv {lv}: {dmg}");
+        }
+
+        // 夺魂箭.lua: physicsenhance_p = 50+25*lv (percent of base damage), skill_cost_v = 16.
+        with_role(&world, &mut |s| {
+            s.level = 20;
+            s.skill_points = 1;
+        });
+        assert!(command("addskill 47", &mut session, &world).contains("ok addskill 47"));
+        let (dmg, hp_delta, mp_delta, _, out) = attack(&mut session, 47);
+        assert_eq!((dmg, hp_delta, mp_delta), (base * 175 / 100, base * 175 / 100, 16), "{out}");
+
+        // 夹子.lua (trap, SkillStyle 4) has no active formula: temporary formula and cost 4 stay.
+        with_role(&world, &mut |s| s.skill_points = 1);
+        assert!(command("addskill 46", &mut session, &world).contains("ok addskill 46"));
+        let (dmg, hp_delta, mp_delta, _, out) = attack(&mut session, 46);
+        assert_eq!((dmg, hp_delta, mp_delta), (base + 8, base + 8, 4), "{out}");
     }
 
     #[test]

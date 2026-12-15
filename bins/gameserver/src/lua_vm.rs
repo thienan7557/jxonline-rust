@@ -40,6 +40,10 @@ random = math.random
 getn = function(t) return #t end
 tinsert = table.insert
 tremove = table.remove
+log10 = function(x)
+  local r = math.log(x, 10)
+  return math.tointeger(r) or r
+end
 "#;
 
 type FnNewState = unsafe extern "C" fn() -> *mut c_void;
@@ -429,6 +433,60 @@ fn call_get_npc_key_data(st: &LuaState, level: i32, style: &str, p1: f64, p2: f6
         (st.lib.settop)(st.ptr, -2);
         (ok != 0).then_some(val)
     }
+}
+
+/// Runs `GetSkillLevelData(levelname, 0, level)` from a skill level script for every
+/// `name` in `names` and `level` in `1..=max_level`. Each result is the script's
+/// `"p1,p2,p3"` string parsed to numbers; `None` means the script returned nothing
+/// parseable for that name/level. Any load/call error fails the whole script.
+pub fn eval_skill_level_script(
+    root: &DataRoot,
+    script_vpath: &str,
+    names: &[String],
+    max_level: i32,
+) -> Result<HashMap<String, Vec<Option<[f64; 3]>>>, String> {
+    let code = root
+        .read_text(script_vpath)
+        .map_err(|e| format!("read {script_vpath}: {e}"))?;
+    let st = LuaState::new()?;
+    st.exec_chunk(script_vpath, &code)?;
+    let fname = CString::new("GetSkillLevelData").unwrap();
+    let mut out: HashMap<String, Vec<Option<[f64; 3]>>> = HashMap::new();
+    for name in names {
+        let mut rows = Vec::with_capacity(max_level.max(0) as usize);
+        for level in 1..=max_level {
+            let text = unsafe {
+                let ty = (st.lib.getglobal)(st.ptr, fname.as_ptr());
+                if ty != LUA_TFUNCTION {
+                    (st.lib.settop)(st.ptr, -2);
+                    return Err(format!("{script_vpath}: GetSkillLevelData missing"));
+                }
+                push_str(st.lib, st.ptr, name);
+                (st.lib.pushinteger)(st.ptr, 0);
+                (st.lib.pushinteger)(st.ptr, i64::from(level));
+                if (st.lib.pcallk)(st.ptr, 3, 1, 0, 0, ptr::null()) != 0 {
+                    return Err(format!("{script_vpath}: {}", pop_err(st.lib, st.ptr)));
+                }
+                let text = read_str(st.lib, st.ptr, -1);
+                (st.lib.settop)(st.ptr, -2);
+                text
+            };
+            rows.push(text.and_then(|t| parse_level_triple(&t)));
+        }
+        out.insert(name.clone(), rows);
+    }
+    Ok(out)
+}
+
+fn parse_level_triple(text: &str) -> Option<[f64; 3]> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut vals = [0.0f64; 3];
+    for (i, part) in text.split(',').enumerate().take(3) {
+        vals[i] = part.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
+    }
+    Some(vals)
 }
 
 #[derive(Clone, Debug)]
@@ -2158,5 +2216,87 @@ mod tests {
         let again = call(&root, &tables, &worlds, BALING_DRIVER, "TownPortalFun", None, &mut pv);
         assert!(again.warped.is_none());
         assert_eq!((pv.world, pv.stats.cash), (53, 40));
+    }
+
+    #[test]
+    fn log10_shim_matches_lua4_base10_logarithm() {
+        let dir = std::env::temp_dir().join(format!("jx_log10_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join("l.lua"),
+            "function GetSkillLevelData(n, d, level)\nif n == \"a\" then return log10(1000)..\",\"..log10(2)..\",\"..log10(level) end\nif n == \"b\" then return log10(1000.0)..\",\"..log10(0.001)..\",\"..log10(1) end\nreturn \"\"\nend\n",
+        )
+        .unwrap();
+        let troot = DataRoot::open(&dir).unwrap();
+        let names = vec!["a".to_string(), "b".to_string(), "zz".to_string()];
+        let out = eval_skill_level_script(&troot, r"\script\l.lua", &names, 2).unwrap();
+        let a = out["a"][0].unwrap();
+        assert_eq!(a[0], 3.0);
+        assert!((a[1] - 0.30103).abs() < 1e-5, "{a:?}");
+        assert_eq!(a[2], 0.0);
+        assert!((out["a"][1].unwrap()[2] - 0.30103).abs() < 1e-5);
+        let b = out["b"][0].unwrap();
+        assert_eq!(b, [3.0, -3.0, 0.0]);
+        assert_eq!(out["zz"], vec![None, None]);
+    }
+
+    #[test]
+    fn tangmen_formula_scripts_match_hand_calculation() {
+        let Some(root) = server_data() else { return };
+        let names = vec!["firedamage_v".to_string(), "skill_cost_v".to_string()];
+        let out = eval_skill_level_script(&root, r"\script\skill\tangmeng\霹雳弹.lua", &names, 10).unwrap();
+        // 霹雳弹.lua: firedamage_v = (10+lv*10, 0, 48+lv*27); skill_cost_v = (12, 0, 0)
+        let expect = [(1usize, 20.0, 75.0), (5, 60.0, 183.0), (10, 110.0, 318.0)];
+        for (lv, min, max) in expect {
+            assert_eq!(out["firedamage_v"][lv - 1], Some([min, 0.0, max]), "lv {lv}");
+            assert_eq!(out["skill_cost_v"][lv - 1], Some([12.0, 0.0, 0.0]), "lv {lv}");
+        }
+        // 青木功.lua: lightingres_p = floor(log10(lv+1)/2*60) -> lv1 9, lv9 30, lv10 31
+        let res = eval_skill_level_script(
+            &root,
+            r"\script\skill\tangmeng\青木功.lua",
+            &["lightingres_p".to_string()],
+            10,
+        )
+        .unwrap();
+        for (lv, v) in [(1usize, 9.0), (9, 30.0), (10, 31.0)] {
+            assert_eq!(res["lightingres_p"][lv - 1], Some([v, -1.0, 0.0]), "lv {lv}");
+        }
+    }
+
+    #[test]
+    fn skill_tables_precompute_script_formulas_for_active_skills() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let mut failed: Vec<&str> = tables
+            .skill_formula_failures
+            .iter()
+            .map(|f| f.split(':').next().unwrap_or(""))
+            .collect();
+        failed.sort_unstable();
+        // Listed LvlSetting name (physicsenhance_p) is absent from the script file, so the
+        // mapping is unclear and these keep the temporary formula.
+        assert_eq!(
+            failed,
+            ["skill 14", "skill 194", "skill 227", "skill 228"],
+            "{:?}",
+            tables.skill_formula_failures
+        );
+        for id in [14u16, 194, 227, 228] {
+            assert!(tables.skill_effect(id, 1).is_none(), "{id}");
+        }
+        for (lv, min, max) in [(1, 20, 75), (5, 60, 183), (10, 110, 318)] {
+            let e = tables.skill_effect(45, lv).expect("45 formula");
+            assert_eq!((e.dmg_min, e.dmg_max, e.cost, e.phys_enhance_pct), (min, max, Some(12), 0), "lv {lv}");
+        }
+        // 夺魂箭.lua: physicsenhance_p = 50+25*lv, skill_cost_v = 16
+        let e = tables.skill_effect(47, 3).expect("47 formula");
+        assert_eq!((e.phys_enhance_pct, e.cost, e.dmg_max), (125, Some(16), 0));
+        for passive_or_trap in [43u16, 44, 46, 48, 51, 55, 57] {
+            assert!(tables.skill_effect(passive_or_trap, 1).is_none(), "{passive_or_trap}");
+        }
+        assert!(tables.skill_effect(45, 0).is_none());
+        assert!(tables.skill_effect(45, 21).is_none());
     }
 }

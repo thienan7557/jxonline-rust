@@ -563,3 +563,63 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 
 - `Say(<id>)` của `Station.lua` (13968/13969…) vẫn hiện số (xem M4.2). Danh sách trạm bị cắt ở 6 mục. 驿站驿官 (`西南北区-成都府--驿站驿官对话.lua`) và các NPC khác của Thành Đô chưa port.
 - Chuyến Đường Môn → Thành Đô đã có test `tangmen_to_chengdu_trap_warps_into_loaded_world_11_over_protocol` (listen.rs); lát này nối tiếp từ điểm đáp Thành Đô, hai đoạn chưa chạy liền một test.
+
+## M2.6a — damage/mana chiêu chủ động theo công thức `GetSkillLevelData`
+
+### Ánh xạ skill → file công thức (đọc từ `Skills.txt`, không suy đoán)
+
+Mỗi dòng `Skills.txt` có `LvlSetScript` (đường file) + `LvlSetting1..10` (tên trường truyền vào làm tham số đầu của `GetSkillLevelData(levelname, data, level)`). Hàm trả chuỗi `"p1,p2,p3"`. Đầu vào `level` = cấp chiêu đã cộng điểm (`have_magic`, tức `PlayerSkill.level`; chiêu 0 điểm vẫn `fail skill_not_learned`).
+
+| Skill | Style | File | Trường dùng | Công thức (cấp lv) | Dùng ở đường attack? |
+|---|---|---|---|---|---|
+| 45 霹雳弹 | 0 | `tangmeng/霹雳弹.lua` | `firedamage_v` (p1=min, p3=max), `skill_cost_v` (p1) | min=10+10·lv, max=48+27·lv, mana=12 | CÓ: damage = base + roll(min..max); mana=12 |
+| 47 夺魂镖 | 0 | `tangmeng/夺魂箭.lua` | `physicsenhance_p` (p1=%), `skill_cost_v`, `poisondamage_v` | enhance=50+25·lv %, mana=16 | CÓ: damage = base·(100+enhance)/100; mana=16. `poisondamage_v` chưa dùng (chưa có DoT) |
+| 50 追心箭 | 0 | `tangmeng/双向箭.lua` | `physicsenhance_p`, `skill_cost_v`, `poisondamage_v` | enhance=20·lv−35 %, mana=20 | CÓ (cùng cơ chế 47); poison chưa dùng |
+| 54 漫天花雨 | 0 | `tangmeng/漫天花雨.lua` | `physicsdamage_v`, `skill_cost_v`, `poisondamage_v` | min=38+12·lv, max=241+47·lv, mana=40 | CÓ; poison chưa dùng |
+| 58 天罗地网 | 0 | `tangmeng/天罗地网.lua` | `physicsenhance_p`, `skill_cost_v` | enhance=90+15·lv %, mana=100 | CÓ |
+| 249 小李飞刀 | 0 | `tangmeng/小李飞刀.lua` | `physicsdamage_v`, `skill_cost_v` | min=388+22·lv, max=748+41·lv, mana=80 | CÓ |
+| 250 小李飞刀子 | 0 | `tangmeng/小李飞刀.lua` | chỉ `skill_cost_v` | — | KHÔNG (không có trường damage ⇒ giữ công thức tạm) |
+| 46 刀刃机关 | 4 (bẫy) | `tangmeng/夹子.lua` | `physicsdamage_v`, `summonnpctime_v`, `skill_cost_v` | — | KHÔNG (bẫy: giữ nguyên theo yêu cầu) |
+| 43 唐门暗器, 44 唐门刀法, 48 心眼, 51 青木功, 253 驭毒蚀骨 | 3 (bị động) | `暗器/刀法/心眼/青木功/yudu-shigu.lua` | `*_p`, `attackspeed_v`, `lightingres_p` | — | KHÔNG (bị động, giữ nguyên). 青木功 dùng `log10` (shim mới) |
+| 55 淬毒术, 57 冰魄寒光 | 2 (buff) | `毒附加.lua`, `冰附加.lua` | `addpoisondamage_v`/`addcolddamage_v`, `skill_cost_v` | — | KHÔNG (buff tự thân) |
+| 187, 194, 227, 228 | 0 | lấy chung `漫天花雨.lua`/`小李飞刀.lua` | — | — | KHÔNG (xem “Fallback” bên dưới) |
+
+Tiêu chí áp dụng (trong `player.rs::load_skill_formulas`): `SkillStyle = 0` + có `LvlSetScript` + ít nhất một trường trong {`physicsdamage_v`, `firedamage_v`, `colddamage_v`, `lightingdamage_v`, `physicsenhance_p`}. Cơ chế này chạy cho mọi môn phái có công thức (không chỉ Đường Môn); đường đánh thường (1/2/53) không đổi.
+
+Ý nghĩa trường: `_v` damage = (min, ?, max) với p2 không dùng cho damage tức thời; `skill_cost_v` p1 = mana; `physicsenhance_p` p1 = % cộng vào sát thương vật lý cơ bản. Thành phần cộng thêm của nhân vật (sức mạnh, trang bị…) vẫn nằm trong `base_dmg` như cũ.
+
+### Cơ chế thực thi: tiền tính lúc boot
+
+Chọn tiền tính (không on-demand): `PlayerTables::load` chạy từng script công thức một lần bằng `lua_vm::eval_skill_level_script` (LuaState mới, gọi đúng `GetSkillLevelData(name, 0, lv)` cho lv = 1..MaxLevel), lưu bảng skill×cấp (`SkillLevelEffect`: cost, dmg_min, dmg_max, phys_enhance_pct) trong `PlayerTables.skill_formulas`. Lý do: handler attack giữ khoá `accounts` + `npcs` nên không nên dựng LuaState trong đòn đánh; kết quả vẫn lấy nguyên từ script gốc; tra bảng O(1), không có đường lỗi runtime trong combat. Chi phí boot đo được ~ms (toàn bộ `lua_vm` test 0.10s).
+
+`log10` thêm vào `LUA4_PRELUDE` (`log10 = function(x) local r = math.log(x,10); return math.tointeger(r) or r end`): log10(1000)=3, log10(2)≈0.30103, số nguyên cho kết quả nguyên như Lua4.
+
+Damage (`combat.rs::skill_formula_damage`): `base·(100+enhance_pct)/100 + roll(dmg_min, dmg_max)` (roll cùng `damage_roll`, seed `^0x5C11`); mana trừ `cost` công thức (mặc định 4 nếu công thức không có cost). Nhánh thiếu mana giữ `fail no_mana` như cũ. Chiêu không có công thức: `base + lv·8`, mana 4 (không đổi).
+
+### Số tính tay (từ `霹雳弹.lua`)
+
+| lv | min = 10+10·lv | max = 48+27·lv | mana |
+|---|---|---|---|
+| 1 | 20 | 75 | 12 |
+| 5 | 60 | 183 | 12 |
+| 10 | 110 | 318 | 12 |
+
+Cũng tính tay: 夺魂箭 lv1 = 75% (test: `base·175/100`, mana 16); 青木功 `floor(log10(lv+1)/2·60)`: lv1=9, lv9=30, lv10=31.
+
+### Test chứng minh
+
+- `lua_vm::tests::log10_shim_matches_lua4_base10_logarithm`: log10(1000)=3, log10(2)≈0.30103, log10(0.001)=−3, log10(100)=2.
+- `lua_vm::tests::tangmen_formula_scripts_match_hand_calculation`: 霹雳弹 lv1/5/10 = (20,0,75)/(60,0,183)/(110,0,318), cost 12; 青木功 lv1/9/10 = 9/30/31.
+- `lua_vm::tests::skill_tables_precompute_script_formulas_for_active_skills`: bảng `PlayerTables` khớp hằng số tay; 43/44/46/48/51/55/57 không có công thức; lv 0/21 ngoài bảng; tập fallback đúng 4 skill.
+- `listen::tests::script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol` (nhân vật không trang bị, `damage_min==damage_max`): chiêu 45 chưa cộng điểm ⇒ `fail skill_not_learned` mana không đổi; sau `addskill 45` ở lv1/5/10, đòn trúng có `dmg == base + roll(min,max)` (min/max là hằng tay), HP quái giảm đúng `dmg`, mana giảm đúng 12; 47 lv1 `dmg = base·175/100`, mana −16; 46 (bẫy) giữ `base+8`, mana −4. Hồi quy `tangmen_disciple_learns_all_skills…` và toàn bộ workspace vẫn xanh.
+
+### Fallback (giữ công thức tạm, ghi nhận)
+
+Lúc boot, 4 skill có `LvlSetting` liệt kê `physicsenhance_p` nhưng file script không có nhánh đó (ánh xạ không rõ, nên không bịa): **14 行龙不雨** (`saolin/行龙不雨.lua` chỉ có `physicsdamage_v`/`colddamage_v`/`skill_cost_v`), **194, 227, 228** (天罗地网 phụ, trỏ chung `小李飞刀.lua` chỉ có `physicsdamage_v`/`skill_cost_v`). Chúng giữ `base + lv·8`/mana 4; `eprintln!("skill formula fallback: …")` ghi mỗi lần boot; danh sách có trong `PlayerTables.skill_formula_failures` và được test khẳng định.
+
+### Giới hạn còn lại
+
+- `poisondamage_v` (漫天花雨/夺魂箭/双向箭/天罗地网), buff `add*damage_v` (55/57), bẫy `physicsdamage_v` (46) và các trường p2 (thời lượng/chu kỳ) chưa dùng — chưa có cơ chế DoT/buff.
+- Công thức không chứa cooldown/tầm đánh; `TimePerCast`/`WaitTime`/`AttackRadius` vẫn lấy từ `Skills.txt` như trước (tầm đánh đã dùng `AttackRadius`, cooldown server chưa kiểm).
+- Damage lửa/lạnh/sét chưa trừ kháng của quái (NPC chưa có bảng kháng); yêu cầu trang bị phi tiêu (`EqtLimit`) chưa kiểm.
+- Hiệu ứng sprite thuộc M2.6b, không chạm client.

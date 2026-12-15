@@ -50,6 +50,105 @@ pub struct SkillDef {
     pub attack_radius: i32,
 }
 
+/// Per-skill-level contribution of an active skill, computed from the original
+/// `GetSkillLevelData` script (`Skills.txt` `LvlSetScript` + `LvlSettingN`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkillLevelEffect {
+    pub cost: Option<i32>,
+    pub dmg_min: i32,
+    pub dmg_max: i32,
+    pub phys_enhance_pct: i32,
+}
+
+const SKILL_FLAT_DAMAGE_KINDS: [&str; 4] = [
+    "physicsdamage_v",
+    "firedamage_v",
+    "colddamage_v",
+    "lightingdamage_v",
+];
+const SKILL_ENHANCE_KIND: &str = "physicsenhance_p";
+const SKILL_COST_KIND: &str = "skill_cost_v";
+const SKILL_FORMULA_LEVEL_CAP: i32 = 60;
+
+fn load_skill_formulas(
+    root: &DataRoot,
+    tab: &TabFile,
+) -> (HashMap<u16, Vec<SkillLevelEffect>>, Vec<String>) {
+    let mut formulas = HashMap::new();
+    let mut failures = Vec::new();
+    for row in 2..=tab.height() {
+        let id = tab.get_int(row, "SkillId", 0);
+        if id <= 0 || id > u16::MAX as i32 || tab.get_int(row, "SkillStyle", -1) != 0 {
+            continue;
+        }
+        let script = tab.get(row, "LvlSetScript").unwrap_or("").trim().to_string();
+        if script.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = (1..=10)
+            .filter_map(|i| tab.get(row, &format!("LvlSetting{i}")))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let has_damage = names
+            .iter()
+            .any(|n| n == SKILL_ENHANCE_KIND || SKILL_FLAT_DAMAGE_KINDS.contains(&n.as_str()));
+        if !has_damage {
+            continue;
+        }
+        let names: Vec<String> = names
+            .into_iter()
+            .filter(|n| {
+                n == SKILL_ENHANCE_KIND
+                    || n == SKILL_COST_KIND
+                    || SKILL_FLAT_DAMAGE_KINDS.contains(&n.as_str())
+            })
+            .collect();
+        let max_level = tab.get_int(row, "MaxLevel", 0).clamp(1, SKILL_FORMULA_LEVEL_CAP);
+        let result = crate::lua_vm::eval_skill_level_script(root, &script, &names, max_level)
+            .and_then(|data| build_skill_effects(&data, &names, max_level));
+        match result {
+            Ok(effects) => {
+                formulas.insert(id as u16, effects);
+            }
+            Err(err) => failures.push(format!("skill {id}: {err}")),
+        }
+    }
+    (formulas, failures)
+}
+
+fn build_skill_effects(
+    data: &HashMap<String, Vec<Option<[f64; 3]>>>,
+    names: &[String],
+    max_level: i32,
+) -> Result<Vec<SkillLevelEffect>, String> {
+    let mut effects = Vec::with_capacity(max_level as usize);
+    for lv in 0..max_level as usize {
+        let mut effect = SkillLevelEffect::default();
+        for name in names {
+            let kind = name.as_str();
+            let flat = SKILL_FLAT_DAMAGE_KINDS.contains(&kind);
+            if !flat && kind != SKILL_ENHANCE_KIND && kind != SKILL_COST_KIND {
+                continue;
+            }
+            let Some(v) = data.get(name).and_then(|rows| rows.get(lv)).copied().flatten() else {
+                return Err(format!("{name} level {} returned nothing", lv + 1));
+            };
+            if flat {
+                effect.dmg_min = effect.dmg_min.saturating_add(v[0].floor() as i32);
+                effect.dmg_max = effect.dmg_max.saturating_add(v[2].floor() as i32);
+            } else if kind == SKILL_ENHANCE_KIND {
+                effect.phys_enhance_pct = v[0].floor() as i32;
+            } else {
+                effect.cost = Some(v[0].floor() as i32);
+            }
+        }
+        effect.dmg_max = effect.dmg_max.max(effect.dmg_min);
+        effects.push(effect);
+    }
+    Ok(effects)
+}
+
 #[derive(Clone)]
 pub struct PlayerTables {
     pub walk_speed: i32,
@@ -58,6 +157,8 @@ pub struct PlayerTables {
     pub series: [SeriesGrowth; 5],
     pub skills: HashMap<u16, SkillDef>,
     pub skill_by_name: HashMap<String, u16>,
+    pub skill_formulas: Arc<HashMap<u16, Vec<SkillLevelEffect>>>,
+    pub skill_formula_failures: Arc<Vec<String>>,
     pub travel: TravelTables,
     pub vi: Arc<ViOverlay>,
     pub string_ids: Arc<StringIds>,
@@ -112,8 +213,14 @@ impl PlayerTables {
 
         let mut skills = HashMap::new();
         let mut skill_by_name = HashMap::new();
+        let mut skill_formulas = HashMap::new();
+        let mut skill_formula_failures = Vec::new();
         if let Ok(txt) = root.read_text(r"\settings\Skills.txt") {
             let tab = TabFile::parse(&txt);
+            (skill_formulas, skill_formula_failures) = load_skill_formulas(root, &tab);
+            for failure in &skill_formula_failures {
+                eprintln!("skill formula fallback: {failure}");
+            }
             for row in 2..=tab.height() {
                 let id = tab.get_int(row, "SkillId", 0);
                 if id <= 0 || id > u16::MAX as i32 {
@@ -139,6 +246,8 @@ impl PlayerTables {
             series,
             skills,
             skill_by_name,
+            skill_formulas: Arc::new(skill_formulas),
+            skill_formula_failures: Arc::new(skill_formula_failures),
             travel: TravelTables::load(root),
             vi: Arc::new(ViOverlay::load(root)),
             string_ids: Arc::new(StringIds::load(root)),
@@ -163,6 +272,11 @@ impl PlayerTables {
 
     pub fn skill_id_by_name(&self, name: &str) -> Option<u16> {
         self.skill_by_name.get(name.trim()).copied()
+    }
+
+    pub fn skill_effect(&self, id: u16, level: i32) -> Option<SkillLevelEffect> {
+        let idx = usize::try_from(level.checked_sub(1)?).ok()?;
+        self.skill_formulas.get(&id)?.get(idx).copied()
     }
 
     pub fn skill_range(&self, id: u16) -> i32 {
