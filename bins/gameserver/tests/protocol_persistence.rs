@@ -1797,6 +1797,7 @@ fn chengdu_driver_without_100_cash_neither_charges_nor_warps() -> Result<(), Str
 const FENGXIANG_LANDING: (i32, i32) = (1557 * 32, 3112 * 32);
 const DAOXIANG_LANDING: (i32, i32) = (1621 * 32, 3104 * 32);
 const XIANGYANG_LANDING: (i32, i32) = (1592 * 32, 3377 * 32);
+const BIENKINH_LANDING: (i32, i32) = (1598 * 32, 3000 * 32);
 
 struct StationTrip {
     case: &'static str,
@@ -1898,5 +1899,31 @@ fn xiangyang_driver_takes_the_player_to_daoxiang_for_100_over_protocol() -> Resu
         destination_label: "Đạo Hương Thôn[100lượng]",
         fare: 100,
         arrival: (101, DAOXIANG_LANDING.0, DAOXIANG_LANDING.1),
+    })
+}
+
+#[test]
+fn xiangyang_driver_takes_the_player_to_bien_kinh_for_200_over_protocol() -> Result<(), String> {
+    station_trip_over_protocol(StationTrip {
+        case: "xiangyang_bienkinh",
+        start: (78, XIANGYANG_LANDING.0, XIANGYANG_LANDING.1),
+        driver_suffix: " 车夫",
+        stations_label: "Thành đã đi qua",
+        destination_label: "Biện Kinh Phủ[200lượng]",
+        fare: 200,
+        arrival: (37, BIENKINH_LANDING.0, BIENKINH_LANDING.1),
+    })
+}
+
+#[test]
+fn jiangjin_driver_takes_the_player_to_bien_kinh_for_400_over_protocol() -> Result<(), String> {
+    station_trip_over_protocol(StationTrip {
+        case: "jiangjin_bienkinh",
+        start: (20, JIANGJIN_LANDING.0, JIANGJIN_LANDING.1),
+        driver_suffix: " 车夫",
+        stations_label: "Thành đã đi qua",
+        destination_label: "Biện Kinh Phủ[400lượng]",
+        fare: 400,
+        arrival: (37, BIENKINH_LANDING.0, BIENKINH_LANDING.1),
     })
 }

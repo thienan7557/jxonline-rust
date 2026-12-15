@@ -1914,3 +1914,58 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 ### Gate (T2-4a)
 
 `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì gate lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 96, gameserver 151, giao thức 13, 7, 2, 1, 14, 10).
+
+## T2-4b — nạp world 37 (汴京 / Biện Kinh) để xa phu các trạm đã nạp tới được Biện Kinh thật
+
+### Kê khai (trước khi trích hàng loạt vào repo)
+
+- Đường dẫn: `MapList.ini` repo (cả `data/server/settings` lẫn `data/client/settings`) dòng `37=中原北区\汴京\汴京` (GBK, CRLF); hai pak nguồn (`server clone/server1/pak/maps.pak` và `Client_VLTK/data/maps.pak`, theo `package.ini` mỗi bên) có đúng `\maps\中原北区\汴京\汴京.wor`: server 303 B, client 305 B. Đường dẫn khớp bản gốc ⇒ **không sửa MapList**.
+- `.wor` hai phía: `rect=68,71,140,121` **giống hệt nhau** (73×51 = 3723 ô), `event=中原北区` ở **cả hai phía**, `IsInDoor=0` (ngoài trời); khác nhau chỉ ở thứ tự dòng/khoảng trắng (server có `IsInDoor` trong `[MAIN]` trước `verson`, client để cuối `[MAIN]` kèm dòng trống), không khác giá trị ⇒ mỗi phía dùng file của chính nó.
+- Đếm từ index pak trước khi trích: server `Region_S` 1816/3723 ô, 3.968.186 B; client `Region_C` 1959/3723 ô, 13.980.739 B. Dải ô ngoài rect (quét 0..200 × 0..200): server **2** ô (x 120–121, y 122; 4.200 B), client **9** ô (3 ô x 1–37 y 111–160, 1 ô x 107 y 12, 5 ô x 92–121 y 122–189; 814.474 B) ⇒ không trích.
+- Sprite ground (`pak-export ground` build từ source, xuất ra thư mục tạm): 228 tên, 227 có trong pak (thiếu `\system\spr\RegionTileDefault.spr`, như các lát trước): 28 giống hệt repo, 182 khác (giữ bản repo), **17 mới** (1.812.403 B). Con số 27 mới ở bản kiểm kê T2-4 là ước lượng trước T2-4a; T2-4a đã nạp sẵn một phần sprite dùng chung.
+- Minimap: repo đã có `data/client/maps/中原北区/汴京/汴京24.jpg` (1.684.833 B, 2336×1664, md5 `69a3012d…`, đúng vị trí `load_map_jpg` = `<cha>/<lá>24.jpg`); pak có bản khác (1.108.015 B, md5 `6c312a8f…`, cùng kích thước 2336×1664) ⇒ **giữ bản repo, không ghi đè**.
+- Ô đích trạm 汴京府 (`Station.txt` id 4 `37, 1598, 3000`): `NewWorld(37, 1598, 3000)` → `(51136, 96000)`; ô thuộc Region `099/v_093` nằm trong rect. Server và client đều có Region cho ô này (kiểm sau khi trích, mục Test).
+- Kết quả dự kiến: server 1 `.wor` + 1816 `Region_S` (3.968.489 B), client 1 `.wor` + 1959 `Region_C` + 17 sprite mới (≈ 15.793.447 B); tổng 3.794 file ≈ 19,8 MB, dưới ngưỡng ~6.000 file nên không cần chia thêm.
+- Tái lập: crate cargo phụ `ext3` ngoài repo (phụ thuộc `crates/jx-pak` theo đường dẫn), lệnh `get <root> <package.ini> <vpath> <out>` và `scan <root> <package.ini> <base> S|C x0 y0 x1 y1 [out]`, `base=\maps\中原北区\汴京\汴京`, đường dẫn mã hoá GBK + `file_name_to_id`; sprite bằng `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/中原北区/汴京/汴京> ground`, chỉ chép file **chưa có** trong repo (`cp -n`).
+
+### Trích và thay đổi dữ liệu
+
+| Nhóm | Đích trong repo | File | Dung lượng |
+|---|---|---|---|
+| Server `.wor` + `Region_S` | `data/server/maps/中原北区/汴京/汴京.wor` + `汴京/v_<y>/<x>_Region_S.dat`, rect `68,71,140,121` (pak có 1816/3723 ô) | 1 + 1816 | 303 + 3.968.186 B |
+| Client `.wor` + `Region_C` | `data/client/maps/中原北区/汴京/汴京.wor` + `汴京/v_<y>/<x>_Region_C.dat` (pak có 1959/3723 ô) | 1 + 1959 | 305 + 13.980.739 B |
+| Client sprite mới | 17 tên ground chưa có trong repo (`游戏资源/…`), 28 giống hệt và 182 khác (giữ bản repo) | 17 | 1.812.403 B |
+| Minimap | `汴京24.jpg` đã có, khác bản pak (1.684.833 B so với 1.108.015 B, cùng 2336×1664) ⇒ giữ bản repo | 0 | 0 |
+| **Tổng** | | **3.794 file** (server 1817, client 1977), `git status` đếm đúng 3.794 file mới | **19.761.936 B ≈ 19,8 MB** (server 3.968.489 B, client 15.793.447 B) |
+
+- Thư mục đích trước lát: server `data/server/maps/中原北区/汴京` chưa tồn tại; client chỉ có bốn jpg minimap (`汴京24.jpg`, `铁塔迷宫1/2/324.jpg`). Chép bằng `cp -n`, không ghi đè file nào. Không đụng `Region_S/Region_C` của map khác, MapList, script, overlay, `Station.txt`.
+- **MapList không sửa**: dòng 37 cả hai bản (`data/server/settings`, `data/client/settings`) đã là `37=中原北区\汴京\汴京`, khớp đường dẫn `.wor` thật trong cả hai pak (xác minh bằng `ext3 get` ở kê khai).
+- `data/server/maps/WorldSet.ini`: thêm `World59=37` ngay sau `World58=1` (tự kiểm: cuối file đúng `World58=1` + dòng trống; CRLF giữ nguyên), `Count` 59 → 60. Chỉ có đúng một slot giá trị 37.
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0, log boot): `worlds 60 listed, 56 loaded`; `ok  world  37  slot 59  3723 regions  indoor=false  中原北区\汴京\汴京`; `world  37  1816 cells  3098 npcs`; `loaded 55 maps, 20664 cells, 22819 npcs` (18.848 + 1.816 = 20.664 ô; 19.721 + 3.098 = 22.819 NPC, khớp với số ô/NPC thật của log chứ không suy cộng); `lua files 877`. Slot loaded +1 và map nạp thật +1 so với T2-4a (59/55/54). Không nạp thêm script/NPC của Biện Kinh ngoài những gì boot tự đọc từ `Region_S`.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 60 slot, 56 loaded, thêm khẳng định world 37 `Loaded` (cùng nhóm 109/186/16/161/1/101).
+- `lua_vm::tests::real_station_menus_reach_bien_kinh_on_the_real_map`: nạp map thật (`region::load_map`, `cells > 0`) cho world 37, 11, 78, 80, 20; điểm đáp lấy từ bảng `TravelTables` đã nạp (`station_pos(4, 0)` = `(37, 1598, 3000)`, khẳng định đúng bằng `Station.txt`, không số đoán); 4 ca chạy script xa phu thật: Tương Dương → “Biện Kinh Phủ[200lượng]”, Giang Tân → […400…], Thành Đô → […300…], Dương Châu → […300…]; mỗi ca `warped == (37, 1598×32, 3000×32)`, vị trí đúng, tiền đúng giá (1000 − giá), ô đích đi được qua `jx_data::is_blocked` trên Region_S thật; ca đối chứng gỡ world 37 khỏi tập nạp ⇒ không warp, tiền hoàn.
+- `tests/protocol_persistence.rs` (binary gameserver thật qua TCP, không `JX_DEV`; NPC xa phu thật nạp từ map): `xiangyang_driver_takes_the_player_to_bien_kinh_for_200_over_protocol` (xa phu Tương Dương → “Thành đã đi qua” → “Biện Kinh Phủ[200lượng]”) và `jiangjin_driver_takes_the_player_to_bien_kinh_for_400_over_protocol` (xa phu Giang Tân thật tại `3450,6106`, “Thành đã đi qua” → “Biện Kinh Phủ[400lượng]”). Mỗi ca: đúng một dòng `warp 37 51136 96000`, tiền 1000 → 800/600; sau `logout` đọc DB: world/x/y mới, tiền đúng, `faction` và `rev_world`/`rev_index` giữ nguyên; `login` + `selectchar` lại vẫn ở Biện Kinh và `npcs` quanh điểm đáp không rỗng.
+- Fail-trước (rồi khôi phục, `cmp` khớp): dùng `WorldSet.ini` bản HEAD (không có `World59=37`) ⇒ `boots_the_gameserver_tree` rớt `left: 59 right: 60`, unit test warp rớt `world 37 missing from WorldSet`, cả hai test giao thức rớt vì không có `warp` mà có `msg Bản đồ 37 chưa được tải, tạm ở lại bản đồ hiện tại.` (tiền vẫn 1000). Khôi phục thì xanh.
+- Hồi quy: các test trạm cũ (`real_station_menus_reach_phuong_tuong_and_dao_huong_on_real_maps`, `chengdu_driver_takes_the_player_to_fengxiang…`, `xiangyang_driver_takes_the_player_to_daoxiang…`, ba test Thành Đô/Giang Tân/Ba Lăng) không đổi kỳ vọng; chỉ số đếm boot (59 → 60, 55 → 56) đổi. Đã chạy cả nhóm giao thức 15/15.
+- Minimap: `bins/client/src/minimap.rs` thêm lá thật `汴京` → **`Biện Kinh`** (khoá theo lá; lá `汴京` chỉ ứng với world 37 trong `MapList.ini`, không trùng lá map đã nạp khác; các map con `铁塔迷宫N` có lá khác nên không bị ảnh hưởng). `display_map_name_covers_loaded_tier1_maps` thêm ca `37` (`中原北区/汴京/汴京`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Server `JX_DEV=1`, `JX_DB_PATH` file tạm, cổng 0, script Python ngoài repo: tài khoản + nhân vật `Hero`, DB tạm đặt cạnh xa phu Tương Dương (`50944,108064`), `level=10`, `cash=1000`; `talk` → `choose` → server trả `warp 37 51136 96000`, DB sau `logout` = `(37, 51136, 96000, cash 800)`. Client đăng nhập lại bằng `JX_AUTOLOGIN` vào đúng điểm đáp đó.
+- Ảnh (local, `out/` gitignore, 800×600): `out/shots/m2-bianjing.png` — nhân vật `Hero` ở trạm Biện Kinh, cạnh xa phu `车夫` và `驿官`, đường lát đá, mái ngói, đèn lồng đỏ, cây; minimap nhãn **`Biện Kinh`**, toạ độ `511, 960`; terrain không vỡ. Log client: 0 dòng `missing sprite`, 0 `panic`; minimap jpg nạp `2336x1664`, pathfind nạp 1823 lưới vật cản.
+- Cách chụp: màn hình khoá nên `JX_SHOT` mặc định ra ảnh đen (8.742 B, kiểm lần đầu); dùng hook offscreen tạm trong `bins/client/src/main.rs` (camera `RenderTarget::Image` + `IsDefaultUiCamera`, env `JX_OFFSCREEN`, `Screenshot::image`), rồi khôi phục `main.rs` (`cmp` với bản lưu khớp, `git diff` rỗng) — hook không nằm trong commit.
+
+### Sửa tài liệu
+
+- `HANDOFF.md`: cấu trúc `data/server` 59/55/54 → **60/56/55** (theo boot thật), thêm `37 Biện Kinh (T2-4b)` vào danh sách map đã nạp, tên Việt minimap thêm Biện Kinh, và câu điểm đến xa phu: Biện Kinh không còn “chưa nạp”, ghi giá bốn trạm. Các câu lịch sử “汴京 (37) chưa nạp ⇒ hoàn tiền” trong M4.2/M4.2b và T2-4a của mục này giữ nguyên làm lịch sử của từng lát.
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, `accounts.txt`, binary server clone; không sửa script/engine/overlay/`Station.txt`/MapList; không nạp script NPC/trap riêng trong Biện Kinh. Phần còn lại ngoài T2-4: world 100 (朱仙镇) vẫn 0 cells và không hiện trên menu nào. Commit **local-only, chưa push**.
+
+### Gate (T2-4b)
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 96, gameserver 152, giao thức 15, 7, 2, 1, 14, 10).

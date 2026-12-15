@@ -3496,6 +3496,72 @@ mod tests {
     }
 
     #[test]
+    fn real_station_menus_reach_bien_kinh_on_the_real_map() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let boot_report = crate::boot::boot(&root);
+        let mut worlds: HashMap<i32, (i32, i32)> = HashMap::new();
+        let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
+        for id in [37, 11, 78, 80, 20] {
+            let slot = boot_report
+                .worlds
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("world {id} missing from WorldSet"));
+            let map = crate::region::load_map(&root, slot).unwrap_or_else(|| panic!("world {id} has no loaded map"));
+            assert!(map.cells > 0, "world {id} has no Region_S");
+            worlds.insert(map.id, (map.spawn_x, map.spawn_y));
+            for (k, g) in map.obstacles {
+                obstacles.insert((map.id, k.0, k.1), g);
+            }
+        }
+        let point = tables.travel.station_pos(4, 0).expect("Station.txt id 4 (汴京府) has a landing point");
+        let bien_kinh = (point.map_id, point.x, point.y);
+        assert_eq!(bien_kinh, (37, 1598, 3000));
+        let chengdu = r"\script\西南北区\成都\成都\职能npc\西南北区-成都府--驿站车夫对话.lua";
+        let xiangyang = r"\script\中原南区\襄阳\襄阳\npc\襄阳_驿站车夫对话.lua";
+        let yangzhou = r"\script\中原南区\扬州\npc\扬州_驿站车夫对话.lua";
+        let cases: [(&str, &str, i32, i32); 4] = [
+            ("Tương Dương", xiangyang, 78, 200),
+            ("Giang Tân", JIANGJIN_DRIVER, 20, 400),
+            ("Thành Đô", chengdu, 11, 300),
+            ("Dương Châu", yangzhou, 80, 300),
+        ];
+        for (from, script, cur_world, price) in cases {
+            let label = format!("Biện Kinh Phủ[{price}lượng]");
+            let (w, tx, ty) = bien_kinh;
+            let mut pv = travel_view(&tables, 1000);
+            pv.world = cur_world;
+            let list = call(&root, &tables, &worlds, script, "StationFun", None, &mut pv);
+            let labels = select_options(&list);
+            let idx = labels
+                .iter()
+                .position(|l| *l == label)
+                .unwrap_or_else(|| panic!("{from}: {label} missing from menu {labels:?}"));
+            let go = call(&root, &tables, &worlds, script, "SelStation", Some(idx as i32), &mut pv);
+            let dest = (tx * 32, ty * 32);
+            assert_eq!(go.warped, Some((w, dest.0, dest.1)), "{from} -> {label}");
+            assert_eq!((pv.world, pv.x, pv.y), (w, dest.0, dest.1), "{from} -> {label}");
+            assert_eq!(pv.stats.cash, 1000 - price, "{from} -> {label}: exact fare");
+            let ((rx, ry), cell) = jx_data::locate(dest.0, dest.1);
+            let grid = obstacles
+                .get(&(w, rx, ry))
+                .unwrap_or_else(|| panic!("{from} -> {label}: no Region_S for ({rx},{ry})"));
+            assert!(!jx_data::is_blocked(grid, cell), "{from} -> {label}: destination cell must be walkable");
+
+            let mut without = worlds.clone();
+            without.remove(&w);
+            let mut off = travel_view(&tables, 1000);
+            off.world = cur_world;
+            let list = call(&root, &tables, &without, script, "StationFun", None, &mut off);
+            let idx = select_options(&list).iter().position(|l| *l == label).expect("menu lists unloaded world too");
+            let refused = call(&root, &tables, &without, script, "SelStation", Some(idx as i32), &mut off);
+            assert!(refused.warped.is_none(), "{from} -> {label}: unloaded world must refund");
+            assert_eq!((off.world, off.stats.cash), (cur_world, 1000), "{from} -> {label}: refund");
+        }
+    }
+
+    #[test]
     fn baling_ferry_lists_wharf_routes_and_charges_the_fare() {
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);

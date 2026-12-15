@@ -253,6 +253,7 @@ fn display_map_name(dir: Option<&Path>) -> String {
         "昆仑派" => "Côn Lôn".to_string(),
         "丐帮" => "Cái Bang".to_string(),
         "凤翔" => "Phượng Tường".to_string(),
+        "汴京" => "Biện Kinh".to_string(),
         "方丈禅室" => "Thiền Phòng".to_string(),
         "墨蛛寨" => "Mặc Chu Trại".to_string(),
         "前殿" => {
@@ -1052,6 +1053,7 @@ mod tests {
             ("115", "中原南区/丐帮/丐帮", "Cái Bang"),
             ("1", "西北南区/凤翔", "Phượng Tường"),
             ("101", "中原南区/稻香村", "Đạo Hương Thôn"),
+            ("37", "中原北区/汴京/汴京", "Biện Kinh"),
             ("109", "中原北区/少林派/方丈禅室", "Thiền Phòng"),
             ("186", "江南区/五毒教/墨蛛寨", "Mặc Chu Trại"),
             ("16", "西南北区/峨嵋派/前殿", "Nga Mi Điện"),
