@@ -1354,3 +1354,65 @@ Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đườ
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thúy Yên/overlay/engine. Không nạp map phụ `禁地迷宫` và script NPC/trap bên trong Thúy Yên; 4 ô client ngoài rect không trích. Commit **local-only, chưa push**.
+
+
+## T2-2g — nạp world 131 (昆仑派 / Côn Lôn) cho NPC tuyển Côn Lôn ở Ba Lăng
+
+- Vấn đề: script `巴陵_职能_昆仑护法.lua` (T2-1fix, kích hoạt thật ở T2-2c) gọi `NewWorld(131, 1582, 3175)` + `SetRevPos(131,57)`, chiêu 169 và 179, hệ Thổ (series 4), rank 19/camp 3; world 131 không có trong `WorldSet.ini` nên `warped=None`. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, tên Việt minimap và test. **Không phải sửa `MapList.ini`.**
+
+### Đường dẫn world 131 (kiểm, không đoán)
+
+- `data/server/settings/MapList.ini` và `data/client/settings/MapList.ini` (GBK): `131=西北北区\昆仑派\昆仑派` (kèm `131_MapType=Tong`). `maplist.ini` thật của `server1/settings` và `Client_VLTK/settings` ghi đúng dòng này ⇒ repo khớp bản gốc.
+- Đường dẫn **có thật** trong cả hai pak: `\maps\西北北区\昆仑派\昆仑派.wor` (server 248 B ở `server1/pak/maps.pak`, client 246 B ở `Client_VLTK/data/maps.pak`) và `\maps\西北北区\昆仑派\昆仑派\v_<yyy>\<xxx>_Region_{S,C}.dat`; client có `\maps\西北北区\昆仑派\昆仑派24.jpg` (minimap). Lá thư mục là **`昆仑派`** (trùng tên thư mục cha, cũng là tên phái).
+- Hai `.wor` chỉ khác dòng `event=` (server `武当派` như bản gốc, client `昆仑派`) và dòng cuối thiếu xuống dòng ở bản client ⇒ mỗi phía dùng `.wor` của chính nó (như T2-2d/e/f). Cả hai cùng `rect=83,92,123,115` (41×24 = 984 ô), không `IsInDoor` (ngoài trời), thời tiết `MiddleRain`/`Sprinkle`.
+- Trước lát này repo chưa có thư mục `西北北区` ở cả hai phía (`data/server/maps`, `data/client/maps`; client chỉ có `西北南区`).
+
+### Kê khai nguồn (chỉ đọc; tool `ext2` ngoài repo dựa trên `jx-pak`, như T2-2a/b/d/e/f)
+
+Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đường dẫn; lệnh `get <root> <đường dẫn package.ini> <vpath> <out>` và `scan <root> <đường dẫn package.ini> <base> Region_S|Region_C x0 y0 x1 y1 [out]`, tên đường dẫn mã hoá GBK + `file_name_to_id`), `base=\maps\西北北区\昆仑派\昆仑派`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/西北北区/昆仑派/昆仑派> ground`, rồi chỉ chép file **chưa có** trong repo (`cp -n`). Mọi trích xuất làm vào thư mục tạm trước, kê khai xong mới chép (ở lát này kê khai đã xong trước khi chép: 984 ô, dưới ngưỡng).
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/西北北区/昆仑派/昆仑派.wor` | 1 | 248 B |
+| Server Region_S | `server1/pak/maps.pak`, rect: pak có 496/984 ô | `.../昆仑派/昆仑派/v_<y>/<x>_Region_S.dat` | 496 | 1.080.662 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` | `data/client/maps/西北北区/昆仑派/昆仑派.wor` | 1 | 246 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, rect: pak có 687/984 ô | `.../昆仑派/昆仑派/v_<y>/<x>_Region_C.dat` | 687 | 4.340.967 B |
+| Client minimap | `\maps\西北北区\昆仑派\昆仑派24.jpg` | `data/client/maps/西北北区/昆仑派/昆仑派24.jpg` | 1 | 311.074 B |
+| Client sprite | `pak-export ground`: 161 tên từ Region_C, 160 có trong pak (thiếu `\system\spr\RegionTileDefault.spr` như các lát trước) | `data/client/游戏资源/...` | 27 file **mới** (21 đã có và giống hệt; 112 đã có nhưng khác → giữ bản repo, không ghi đè) | 4.315.576 B |
+| **Tổng** | | | **1213 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **10.048.773 B ≈ 10,0 MB** (server 497 file/1.080.910 B, client 689 file/4.652.287 B, sprite 27 file/4.315.576 B) |
+
+- Nhỏ hơn mọi map ngoài trời đã nạp (Ngũ Độc 3144 file/42 MB, Thiếu Lâm 2363/19 MB), không cần dừng ở bước kê khai.
+- Quét viền rộng (0,0..150,150): server 502 ô tức **6 ô ngoài rect** (đều 2100 B, tổng 12.600 B; 5 ô nằm ở hàng `v_116` cột 115..119, ngay dưới rect); client 695 ô tức **8 ô ngoài rect** (1.019.253 B). Không trích (ngoài rect `.wor`).
+- Điểm đến `NewWorld(131, 1582, 3175)` → `(50624, 101600)`, Region `(98, 99)`: có `v_099/098_Region_S.dat` (2223 B) và `v_099/098_Region_C.dat` (10.774 B) trong dữ liệu trích. Ô đi được: xác nhận bằng `jx_data::is_blocked` trong test ma trận.
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World52=131` (slot 52 ngay sau `World51=154`, CRLF + dòng trống cuối giữ nguyên), `Count=53` (diff đúng 2 dòng thêm, 1 dòng `Count` đổi). Slot hiện tại tự kiểm: cuối file đúng `World51=154` trước khi thêm.
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0): `worlds 53 listed, 49 loaded`; `ok  world 131  slot 52  984 regions  indoor=false  西北北区\昆仑派\昆仑派`; map nạp `world 131  496 cells  571 npcs`; `loaded 47 maps, 16425 cells, 17148 npcs` (15929 + 496 = 16425 khớp); `lua files 869`. 49 = 53 trừ 4 world thiếu `.wor` (63, 64, 88, 89); 47 map nạp thật (trước 46). Số đọc từ log boot thật, không cộng nhẩm.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 53 slot, 49 loaded, thêm khẳng định world 131 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Côn Lôn `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((131, 1582*32, 3175*32))` = `(131, 50624, 101600)`, người chơi ở đó, Region_S đích `(98, 99)` tồn tại và ô đích đi được; vẫn kiểm phái 昆仑派/chiêu 169,179/camp 3/rank 19/rev (131,57)/số thông báo, `go` lặp không nhân đôi. Cái Bang (world 115) giữ `warped=None` + “Bản đồ 115 chưa được tải”.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP): thêm nhân vật `Kun` (hệ Thổ, series 4, lv10) tìm NPC `昆仑护法` thật trong world 53 (id từ lệnh `npcs`, không tự insert), `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 131 50624 101600`; DB tạm sau `logout` có `world=131, x=50624, y=101600, faction=昆仑派, rev_world=131, rev_index=57`. Thiếu Lâm/Ngũ Độc/Thúy Yên giữ nguyên; Cái Bang vẫn không có `warp`.
+- Fail-trước: tạm dùng `WorldSet.ini` bản HEAD (52 slot, không có world 131; dữ liệu map giữ nguyên) thì cả ba test rớt: boot `left: 52, right: 53`, ma trận `昆仑派: world 131 missing from WorldSet`, giao thức `left: [] right: ["warp 131 50624 101600"]`; khôi phục entry (`cmp` với bản lưu khớp) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `昆仑派` → `Côn Lôn`, khoá theo lá thư mục thật `昆仑派` (không trùng lá với map đã nạp khác; lá trùng tên thư mục cha/phái vì dữ liệu gốc đặt vậy). Chọn `Côn Lôn` (không thêm “Phái”) cho nhất quán với `Thiếu Lâm`/`Nga Mi`/`Ngũ Độc`/`Thúy Yên`. Test `display_map_name_covers_loaded_tier1_maps` thêm ca `131` (`西北北区/昆仑派/昆仑派`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0, script Python ngoài repo): tạo tài khoản + nhân vật `KunHero` (series 4, sex 1), đặt trong DB tạm `level=10, world=53, (50439,100656)` cạnh NPC id 494 `昆仑护法`; `talk` → `choose 0`: server trả `skill 169 0 20 10`, `skill 179 0 20 40`, `warp 131 50624 101600`; DB `world=131, x=50624, y=101600, faction=昆仑派, rev=(131,57), level=10`.
+- Ảnh: `out/shots/m2-kunlun.png` (local, `out/` gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT` tới server tạm trên, nhân vật `KunHero` đã vào Côn Lôn, đứng ở điểm đến) thấy nền lát đá xám, cờ hiệu, tượng ngựa đá, cột đá, cỏ và cây thu, một NPC đứng cạnh; minimap nhãn **`Côn Lôn`**, toạ độ `506, 1016`; terrain không vỡ hình; log client 0 dòng `missing sprite`, minimap jpg nạp `1312x768`, pathfind nạp 687 lưới vật cản.
+- Cách chụp: màn hình không khoá nên `JX_SHOT` chụp trực tiếp, **không cần hook offscreen, `main.rs` của client không bị sửa**.
+- Ghi nhận ngoài phạm vi: (1) log client `WARN audio: no music configured for map 131` (chưa có nhạc cho world 131); (2) lần chạy client đầu tiên panic một lần `Entity despawned` trong command Bevy ngay sau khi nạp map (không có ảnh), hai lần chạy lại liên tiếp cùng server/DB đều chụp được, 0 panic — không tái lập được, chưa điều tra trong lát này.
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 52 listed/48 có `.wor`/46 map nạp → **53/49/47** (theo boot thật), thêm `131 Côn Lôn` vào danh sách map đã nạp; các câu mục 5 về world đích chưa nạp nay chỉ còn 115 (131 đã nạp, Côn Lôn warp thật), thêm Côn Lôn vào ghi chú tên Việt minimap và danh mục mục BAO_CAO. Số script Lua 869 = boot `lua files 869`, không đổi.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 92, gameserver 130, giao thức 11, 7, 2, 1, 14, 10).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Côn Lôn/overlay/engine. Không nạp script NPC/trap bên trong Côn Lôn; 6 ô server + 8 ô client ngoài rect không trích. Commit **local-only, chưa push**.
