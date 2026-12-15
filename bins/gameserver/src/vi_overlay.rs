@@ -383,24 +383,31 @@ mod tests {
         assert!(overlay.len() > 0, "overlay.tsv should not be empty");
         assert!(overlay.len() >= 30);
 
-        let scripts = [
-            "两湖区/巴陵县/npc/巴陵县_唐门弟子对话.lua",
-            "两湖区/巴陵县/npc/巴陵县_铁匠对话.lua",
-            "西南北区/江津村/职能npc/西南北区--江津村-唐门弟子对话.lua",
-            "西南北区/江津村/职能npc/西南北区--江津村-铁匠对话.lua",
-            "西南北区/江津村/职能npc/江津村武师.lua",
-        ];
         let mut texts = Vec::new();
-        for rel in scripts {
-            let path = repo_root().join("data/server/script").join(rel);
-            let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-            texts.push(decode_gbk(&bytes));
+        let mut stack = vec![repo_root().join("data/server/script")];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display())) {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "lua") {
+                    let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+                    texts.push(decode_gbk(&bytes));
+                }
+            }
         }
-        assert!(texts[0].contains("唐门侍卫：想加入本门吗？"));
-        assert!(texts[1].contains("铁匠：我这里的生意红火得很"));
+        for entry in fs::read_dir(repo_root().join("data/server/settings/item")).expect("item dir") {
+            let path = entry.expect("item entry").path();
+            if path.extension().is_some_and(|ext| ext == "txt") {
+                let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+                texts.push(decode_gbk(&bytes));
+            }
+        }
+        assert!(texts.iter().any(|t| t.contains("唐门侍卫：想加入本门吗？")));
+        assert!(texts.iter().any(|t| t.contains("铁匠：我这里的生意红火得很")));
         let all = texts.join("\n");
         for key in overlay.keys() {
-            assert!(all.contains(key), "overlay key not found in scripts: {key}");
+            assert!(all.contains(key), "overlay key not found in scripts or item data: {key}");
         }
     }
 }

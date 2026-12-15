@@ -1646,9 +1646,9 @@ fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs(
     let npcs = a.command(&format!("npcs {} {} 600", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1))?;
     let ferryman = npc_id_named(&npcs, " 船夫").ok_or_else(|| format!("{npcs:?}"))?;
     let talk = a.command(&format!("talk {ferryman}"))?;
-    let board = dlg_opt_index(&talk, "坐船").ok_or_else(|| format!("{talk:?}"))?;
+    let board = dlg_opt_index(&talk, "Đi thuyền").ok_or_else(|| format!("{talk:?}"))?;
     let list = a.command(&format!("choose {board}"))?;
-    let to_baling = dlg_opt_index(&list, "巴陵县[400两]").ok_or_else(|| format!("{list:?}"))?;
+    let to_baling = dlg_opt_index(&list, "Ba Lăng huyện[400两]").ok_or_else(|| format!("{list:?}"))?;
     let go = a.command(&format!("choose {to_baling}"))?;
     assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
     let (w, x, y) = warp_of(&go).ok_or_else(|| format!("no warp: {go:?}"))?;

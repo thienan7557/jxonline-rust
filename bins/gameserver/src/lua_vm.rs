@@ -1448,7 +1448,7 @@ mod tests {
         assert_eq!((pv10.world, pv10.x, pv10.y), (25, 3982 * 32, 5235 * 32));
         assert!(out_go.skills_changed);
         assert_eq!(pv10.stats.have_magic(45), 0);
-        assert!(out_go.messages.iter().any(|m| m.contains("唐门") || m.contains("霹雳弹")));
+        assert!(out_go.messages.iter().any(|m| m.contains("Đường Môn") || m.contains("Phích Lịch Đạn")));
         for id in [43u16, 44, 45, 46] {
             assert_eq!(pv10.stats.have_magic(id), 0, "skill {id} learned at lv10");
         }
@@ -1476,8 +1476,8 @@ mod tests {
         let at20 = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
         assert!(at20.skills_changed);
         assert_eq!(at20.messages.len(), 2, "{:?}", at20.messages);
-        assert!(at20.messages.iter().any(|m| m.contains("夺魂镖")));
-        assert!(at20.messages.iter().any(|m| m.contains("心眼")));
+        assert!(at20.messages.iter().any(|m| m.contains("Đoạt Hồn Tiêu")));
+        assert!(at20.messages.iter().any(|m| m.contains("Tâm Nhãn")));
         for id in [47u16, 48] {
             assert_eq!(pv10.stats.have_magic(id), 0);
         }

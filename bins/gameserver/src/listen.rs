@@ -3921,7 +3921,7 @@ mod tests {
         });
 
         let out = command("talk 9201", &mut session, &world);
-        assert!(out.contains("dlg_opt 1 路经的城市\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Thành đã đi qua\n"), "{out}");
         assert!(!out.contains("warp "), "{out}");
         let out = command("choose 1", &mut session, &world);
         assert!(out.contains("dlg_opt 0 南岳镇[100两]\ndlg_opt 1 龙泉村[300两]\n"), "{out}");
@@ -4069,7 +4069,7 @@ mod tests {
         });
 
         let out = command("talk 9202", &mut session, &world);
-        assert!(out.contains("dlg_opt 1 路经的城市\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Thành đã đi qua\n"), "{out}");
         let out = command("choose 1", &mut session, &world);
         assert!(out.contains("dlg_opt 1 成都府[100两]\n"), "{out}");
         let out = command("choose 1", &mut session, &world);
@@ -4109,7 +4109,7 @@ mod tests {
         });
 
         let out = command("talk 9201", &mut session, &world);
-        assert!(out.contains("dlg_opt 3 返回的地点\n"), "{out}");
+        assert!(out.contains("dlg_opt 3 Nơi trở về\n"), "{out}");
         let out = command("choose 3", &mut session, &world);
         assert!(out.contains(&format!("warp 11 {} {}\n", dest.0, dest.1)), "{out}");
         with_role(&world, "portal2", |r| {
@@ -4130,6 +4130,367 @@ mod tests {
         with_role(&world, "portal2", |r| {
             assert_eq!((r.world, r.x, r.y, r.stats.cash), (53, 50432, 100864, 40));
         });
+    }
+
+    fn is_han(c: char) -> bool {
+        ('\u{4e00}'..='\u{9fff}').contains(&c)
+    }
+
+    fn run_no_han(world: &World, session: &mut Session, cmd: &str, allow: &dyn Fn(&str) -> bool) -> String {
+        let out = command(cmd, session, world);
+        for line in out.lines() {
+            let shown = line.starts_with("dlg_text ") || line.starts_with("dlg_opt ") || line.starts_with("msg ");
+            if shown && !allow(line) {
+                assert!(!line.chars().any(is_han), "`{cmd}` leaked Han: {line:?}\n{out}");
+            }
+        }
+        out
+    }
+
+    fn enter_with(world: &World, acct: &str, series: u8, sex: u8) -> Session {
+        let mut session = Session::default();
+        assert_eq!(command(&format!("register {acct} pw"), &mut session, world), "ok register\n");
+        assert_eq!(command(&format!("login {acct} pw"), &mut session, world), "ok\n");
+        let created = command(&format!("createchar C{acct} {series} {sex}"), &mut session, world);
+        assert!(created.contains("ok createchar"), "{created}");
+        let sel = command(&format!("selectchar C{acct}"), &mut session, world);
+        assert!(sel.starts_with("ok "), "{sel}");
+        session
+    }
+
+    fn baling_npc_script(file: &str) -> String {
+        format!(r"\script\两湖区\巴陵县\npc\{file}")
+    }
+
+    #[test]
+    fn baling_main_route_dialogs_have_no_han_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let ids: [(u32, &str); 12] = [
+            (9301, "巴陵县武师.lua"),
+            (9302, "巴陵县_唐门弟子对话.lua"),
+            (9303, "巴陵县_铁匠对话.lua"),
+            (9304, "巴陵县_驿站车夫对话.lua"),
+            (9305, "巴陵县_路人4小渔对话.lua"),
+            (9306, "巴陵县_天王帮众对话.lua"),
+            (9307, "巴陵县_药店老板对话.lua"),
+            (9308, "巴陵县_路人9阿芳对话.lua"),
+            (9309, "巴陵县_路人10商人对话.lua"),
+            (9310, "巴陵县_天忍教徒对话.lua"),
+            (9311, "巴陵县_峨嵋弟子对话.lua"),
+            (9312, "巴陵县_武当弟子对话.lua"),
+        ];
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            for (id, file) in ids {
+                npcs.push(script_npc(id, &baling_npc_script(file)));
+            }
+        }
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let has = |out: &str, needle: &str| assert!(out.contains(needle), "missing {needle:?} in\n{out}");
+
+        let mut s = enter_with(&world, "wsu", 1, 0);
+        let out = run_no_han(&world, &mut s, "talk 9301", strict);
+        has(&out, "dlg_text Võ Sư:");
+        has(&out, "dlg_opt 0 Học\n");
+        let out = run_no_han(&world, &mut s, "choose 0", strict);
+        has(&out, "Gom đủ 50 lượng bạc");
+        with_role(&world, "wsu", |r| r.stats.cash = 50);
+        run_no_han(&world, &mut s, "talk 9301", strict);
+        run_no_han(&world, &mut s, "choose 0", strict);
+        with_role(&world, "wsu", |r| {
+            assert_eq!(r.stats.tasks.get(&33), Some(&2));
+            r.stats.task_temps.insert(28, 50);
+        });
+        run_no_han(&world, &mut s, "talk 9301", strict);
+        with_role(&world, "wsu", |r| {
+            assert_eq!(r.stats.tasks.get(&33), Some(&4));
+            r.stats.task_temps.insert(29, 50);
+        });
+        run_no_han(&world, &mut s, "talk 9301", strict);
+        with_role(&world, "wsu", |r| {
+            assert_eq!(r.stats.tasks.get(&33), Some(&6));
+            r.stats.task_temps.insert(30, 50);
+        });
+        let out = run_no_han(&world, &mut s, "talk 9301", strict);
+        has(&out, "msg Chúc mừng ngươi đã học thành Khinh Công!\n");
+        with_role(&world, "wsu", |r| {
+            assert_eq!(r.stats.tasks.get(&33), Some(&10));
+            assert_eq!(r.stats.have_magic(210), 1);
+        });
+        run_no_han(&world, &mut s, "talk 9301", strict);
+
+        let factions = [
+            "峨嵋派", "翠烟门", "唐门", "五毒教", "天王帮", "少林派", "武当派", "昆仑派", "天忍教", "丐帮",
+        ];
+        let mut s = enter_with(&world, "fac", 1, 0);
+        for (id, speaker) in [
+            (9302, "Đường Môn thị vệ:"),
+            (9306, "Thiên Vương tướng lĩnh:"),
+            (9310, "Thiên Nhẫn tử sĩ:"),
+            (9311, "Nga Mi cẩm y ni:"),
+            (9312, "Võ Đang đạo nhân:"),
+        ] {
+            for faction in factions {
+                with_role(&world, "fac", |r| r.stats.faction = faction.to_string());
+                let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+                has(&out, &format!("dlg_text {speaker}"));
+            }
+        }
+
+        for (acct, id, series, sex, faction, skill_msg) in [
+            ("jtm", 9302, 1u8, 0u8, "唐门", Some("msg Học được kỹ năng Đường Môn")),
+            ("jtr", 9310, 3, 0, "天忍教", None),
+            ("jtw", 9306, 0, 0, "天王帮", None),
+            ("jem", 9311, 2, 1, "峨嵋派", None),
+            ("jwd", 9312, 4, 0, "武当派", None),
+        ] {
+            let mut s = enter_with(&world, acct, series, sex);
+            with_role(&world, acct, |r| r.stats.level = 10);
+            let mut all = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            for _ in 0..8 {
+                if with_role(&world, acct, |r| !r.stats.faction.is_empty()) {
+                    break;
+                }
+                all.push_str(&run_no_han(&world, &mut s, "choose 0", strict));
+            }
+            assert_eq!(with_role(&world, acct, |r| r.stats.faction.clone()), faction, "{all}");
+            if let Some(prefix) = skill_msg {
+                has(&all, prefix);
+                has(&all, "Phích Lịch Đạn");
+            }
+        }
+
+        let mut s = enter_with(&world, "smith", 1, 0);
+        let out = run_no_han(&world, &mut s, "talk 9303", strict);
+        has(&out, "dlg_text Thợ rèn: Tiệm ta làm ăn đắt khách lắm");
+        has(&out, "dlg_opt 0 Giao dịch\ndlg_opt 1 Không giao dịch\n");
+        run_no_han(&world, &mut s, "choose 1", strict);
+        run_no_han(&world, &mut s, "talk 9303", strict);
+        run_no_han(&world, &mut s, "choose 0", strict);
+
+        let mut s = enter_with(&world, "drv", 1, 0);
+        let out = run_no_han(&world, &mut s, "talk 9304", strict);
+        has(&out, "dlg_text Xa phu: Xin lỗi, tân thủ chưa đến cấp 10 không được đi xe rời thôn.");
+        with_role(&world, "drv", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 500;
+        });
+        let place_menu: &dyn Fn(&str) -> bool = &|l| {
+            // Station.lua builds these labels from travel-table names plus the literal "两".
+            l.starts_with("dlg_opt ") && l.contains('[') && l.ends_with("两]")
+        };
+        let out = run_no_han(&world, &mut s, "talk 9304", strict);
+        has(
+            &out,
+            "dlg_opt 0 Nơi đã đi qua\ndlg_opt 1 Thành đã đi qua\ndlg_opt 2 Đến Ngũ Đại Môn Phái\ndlg_opt 3 Nơi trở về\ndlg_opt 4 Không cần\n",
+        );
+        let out = run_no_han(&world, &mut s, "choose 2", strict);
+        has(&out, "dlg_text Ngươi muốn đến môn phái nào?");
+        has(
+            &out,
+            "dlg_opt 0 Võ Đang phái\ndlg_opt 1 Thiên Vương Bang\ndlg_opt 2 Nga Mi phái\ndlg_opt 3 Đường Môn\ndlg_opt 4 Thiên Nhẫn\ndlg_opt 5 Tạm thời chưa đi\n",
+        );
+        let out = run_no_han(&world, &mut s, "choose 3", strict);
+        has(&out, "dlg_text Ngươi đã đến nơi\n");
+        run_no_han(&world, &mut s, "talk 9304", strict);
+        let out = run_no_han(&world, &mut s, "choose 1", place_menu);
+        has(&out, "dlg_text Xin lựa chọn: ");
+        run_no_han(&world, &mut s, "talk 9304", strict);
+        run_no_han(&world, &mut s, "choose 0", strict);
+        run_no_han(&world, &mut s, "talk 9304", strict);
+        let out = run_no_han(&world, &mut s, "choose 4", strict);
+        has(&out, "dlg_text Xa phu: Có tiền rồi hãy quay lại đi xe.");
+
+        // AddItem prints the item-catalog name directly; overlay short keys exist but cb_add_item does not translate it yet.
+        let boots = |l: &str| l == "msg Bạn nhận được [草鞋].";
+        let mut s = enter_with(&world, "xyu", 1, 0);
+        let out = run_no_han(&world, &mut s, "talk 9305", strict);
+        has(&out, "dlg_text Tiểu Ngư: Hu hu… Hôm qua cha ta đi đánh cá");
+        has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
+        let out = run_no_han(&world, &mut s, "choose 0", strict);
+        has(&out, "dlg_text Tiểu Ngư: Ta nhớ trước đây nghe đại phu nói phải có Tỳ Bà Hoàn");
+        let out = run_no_han(&world, &mut s, "talk 9305", strict);
+        has(&out, "dlg_text Tiểu Ngư: Nhà Ngô thần y ở cạnh cổng nam huyện thành.");
+        let out = run_no_han(&world, &mut s, "talk 9307", strict);
+        has(&out, "dlg_text Ngô thần y: Ồ? Cha của Tiểu Ngư bệnh rồi sao?");
+        let out = run_no_han(&world, &mut s, "talk 9306", strict);
+        has(&out, "dlg_text Thiên Vương đệ tử: Tỳ Bà Hoàn à");
+        has(&out, "msg Ngươi nhận được một viên Tỳ Bà Hoàn.\n");
+        let out = run_no_han(&world, &mut s, "talk 9305", &boots);
+        has(&out, "dlg_text Tiểu Ngư: A! Đây chính là Tỳ Bà Hoàn sao?");
+        has(&out, "msg Bạn nhận được [草鞋].\n");
+        with_role(&world, "xyu", |r| assert_eq!(r.stats.tasks.get(&46), Some(&3)));
+        run_no_han(&world, &mut s, "talk 9305", strict);
+
+        // Same AddItem catalog-name exception as [草鞋].
+        let helm = |l: &str| l == "msg Bạn nhận được [布巾].";
+        let mut s = enter_with(&world, "afg", 1, 0);
+        with_role(&world, "afg", |r| r.stats.cash = 300);
+        let out = run_no_han(&world, &mut s, "talk 9308", strict);
+        has(&out, "dlg_opt 0 Giúp một tay\ndlg_opt 1 Không giúp\n");
+        let out = run_no_han(&world, &mut s, "choose 0", strict);
+        has(&out, "dlg_text A Phương: Những thương nhân đó ở trong huyện");
+        let out = run_no_han(&world, &mut s, "talk 9309", strict);
+        has(&out, "dlg_text Thẩm Cửu: Ngươi muốn sắm của hồi môn");
+        has(&out, "dlg_opt 0 Mua\ndlg_opt 1 Không mua\n");
+        let out = run_no_han(&world, &mut s, "choose 0", strict);
+        has(&out, "dlg_text Thẩm Cửu: Hoa tai đã gói cho ngươi rồi");
+        has(&out, "msg Ngươi nhận được một đôi hoa tai\n");
+        let out = run_no_han(&world, &mut s, "talk 9308", &helm);
+        has(&out, "dlg_text A Phương: A! Đôi hoa tai này đẹp quá");
+        has(&out, "msg Bạn nhận được [布巾].\n");
+        with_role(&world, "afg", |r| assert_eq!(r.stats.tasks.get(&48), Some(&0)));
+        let mut s = enter_with(&world, "afg2", 1, 0);
+        let out = run_no_han(&world, &mut s, "talk 9309", strict);
+        has(&out, "dlg_text Thẩm Cửu: Ta từ Tứ Xuyên đến");
+    }
+
+    #[test]
+    fn baling_town_gate_trap_message_is_vietnamese_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        let tid = 7_000_004u32;
+        world
+            .trap_scripts
+            .insert(tid, r"\script\两湖区\巴陵县\trap\巴陵县to南岳镇.lua".to_string());
+        world
+            .traps
+            .insert((53, 50464i32.div_euclid(32), 100864i32.div_euclid(32)), tid);
+        let mut s = enter_with(&world, "gate", 1, 0);
+        let out = run_no_han(&world, &mut s, "move 50464 100864", &|_| false);
+        assert!(
+            out.contains("msg Xin lỗi, tân thủ chưa đến cấp 10 không được rời thôn.\n"),
+            "{out}"
+        );
+    }
+
+    fn lua_string_literals(src: &str) -> Vec<(String, String)> {
+        let chars: Vec<char> = src.chars().collect();
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut stack: Vec<String> = Vec::new();
+        let mut ident = String::new();
+        let mut after_lit = false;
+        let mut concat = false;
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '-' && chars.get(i + 1) == Some(&'-') {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if c.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            if c == '"' || c == '\'' {
+                let mut lit = String::new();
+                i += 1;
+                while i < chars.len() && chars[i] != c {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        lit.push(chars[i]);
+                        i += 1;
+                    }
+                    lit.push(chars[i]);
+                    i += 1;
+                }
+                i += 1;
+                if after_lit && concat {
+                    out.last_mut().expect("previous literal").1.push_str(&lit);
+                } else {
+                    out.push((stack.last().cloned().unwrap_or_default(), lit));
+                }
+                after_lit = true;
+                concat = false;
+                ident.clear();
+                continue;
+            }
+            if c == '.' && chars.get(i + 1) == Some(&'.') {
+                concat = after_lit;
+                i += 2;
+                continue;
+            }
+            if c.is_ascii_alphabetic() || c == '_' {
+                ident.clear();
+                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    ident.push(chars[i]);
+                    i += 1;
+                }
+                after_lit = false;
+                concat = false;
+                continue;
+            }
+            if c == '(' {
+                stack.push(std::mem::take(&mut ident));
+            } else if c == ')' {
+                stack.pop();
+            }
+            ident.clear();
+            after_lit = false;
+            concat = false;
+            i += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn baling_script_display_literals_all_translate_without_han() {
+        let Some(world) = test_world() else { return };
+        let vi = &world.player_tables.vi;
+        let script_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server/script");
+        let mut files = Vec::new();
+        for sub in ["npc", "Obj", "trap"] {
+            let dir = script_dir.join("两湖区/巴陵县").join(sub);
+            for entry in std::fs::read_dir(&dir).expect("script dir") {
+                let path = entry.expect("entry").path();
+                if path.extension().is_some_and(|e| e == "lua") {
+                    files.push(path);
+                }
+            }
+        }
+        files.push(script_dir.join("Global/Station.lua"));
+        assert!(files.len() > 40, "{}", files.len());
+
+        let identifier_calls = ["if", "HaveItem", "DelItem", "AddEventItem", "SetFaction"];
+        let place_name_suffix_pieces = ["两]/SelWharf", "两]/SelStation"];
+        let mut checked = 0usize;
+        let mut leaks = Vec::new();
+        for path in files {
+            let bytes = std::fs::read(&path).expect("script bytes");
+            let text = jx_data::decode_gbk(&bytes);
+            for (ctx, lit) in lua_string_literals(&text) {
+                if !lit.chars().any(is_han) || identifier_calls.contains(&ctx.as_str()) {
+                    continue;
+                }
+                checked += 1;
+                if place_name_suffix_pieces.contains(&lit.as_str()) {
+                    continue;
+                }
+                let shown = match lit.split_once('/') {
+                    Some((label, cb))
+                        if !cb.is_empty() && cb.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                    {
+                        match vi.get(&lit) {
+                            Some(full) if full.split_once('/').map(|(_, c)| c) == Some(cb) => full.to_string(),
+                            _ => vi.translate(label),
+                        }
+                    }
+                    _ => vi.translate(&lit),
+                };
+                if shown.chars().any(is_han) {
+                    leaks.push(format!("{} :: {lit}", path.display()));
+                }
+            }
+        }
+        assert!(checked > 230, "scanner found only {checked} display literals");
+        assert!(leaks.is_empty(), "{} untranslated literals:\n{}", leaks.len(), leaks.join("\n"));
+        for item in [
+            "草鞋", "绣鞋", "布巾", "铜盔", "枇杷丸", "蓬莱春", "紫烟玉佩", "莲子", "耳环", "字画",
+            "灵芝", "玄参", "何首乌",
+        ] {
+            let shown = vi.translate(item);
+            assert!(!shown.chars().any(is_han), "reward item key missing for {item}: {shown}");
+        }
     }
 
     #[test]
