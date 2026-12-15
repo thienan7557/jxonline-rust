@@ -2029,3 +2029,62 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 - Script Box/Prop thật còn thiếu trong repo: Box 44 script distinct (52 instance), Prop 35 script distinct (89 instance + 1 instance không script) vẫn trả `fail lua` như cũ. Đây là việc port script, không phải hạ tầng obj.
 - Box mở/đóng chỉ ở server logic (không có frame sync mở/đóng ở client); chưa mô hình hoá `ObjData.Height`/sprite frame chính xác.
 - Trạng thái runtime không persist qua restart (theo gốc). Commit local-only, chưa push.
+
+## M-obj3 — port nốt 79 script Box/Prop còn thiếu để lệnh `obj <id>` không còn `fail lua`
+
+### 1. Kiểm kê lại trước khi port (python đọc `Region_S` section 3 + `ObjData.txt` theo layout `KSPObj` 24 byte, 60 slot `WorldSet.ini` / 56 slot có `.wor`, đúng 280 instance thật)
+
+Tự đếm lại khớp số M-obj2: **280** instance Box/Prop (Box 128, Prop 152), trong đó 279 instance có script path và 1 instance Prop template 283 `亮银矿` world 78 `(43598,102469)` không có script path (giữ nguyên, không port được vì không có đường dẫn trong dữ liệu). Script path bắt đầu bằng `\script\...`; so khớp với `data/server` theo `\`/`/` và khác hoa/thường như `DataRoot`.
+
+| Kind | Nhóm thư mục | Distinct thiếu trước | Instance thiếu trước | Đã port | Còn thiếu sau |
+|---|---|---:|---:|---:|---:|
+| Box | `obj/Obj` | 26 | 28 | 26 | 0 |
+| Box | `地图Obj` | 17 | 17 | 17 | 0 |
+| Box | `trap` | 0 | 0 | 0 | 0 |
+| Box | `missions/citywar_global` (`citybulletin.lua`) | 1 | 7 | 1 | 0 |
+| **Box tổng** | | **44** | **52** | **44** | **0** |
+| Prop | `obj/Obj` | 24 | 72 | 24 | 0 |
+| Prop | `地图Obj` | 11 | 17 | 11 | 0 |
+| Prop | `trap` | 0 | 0 | 0 | 0 |
+| **Prop tổng** | | **35** | **89** | **35** | **0** |
+| **Tổng** | | **79** | **141** | **79** | **0** |
+
+- Nhóm `trap` có 3 script distinct (2 portal `洞庭湖底…` + `井底迷宫to武当派.lua`) nhưng trước lát đã có đủ trong repo, không nằm trong tập thiếu. Nhóm `missions/citywar_global` chỉ có `citybulletin.lua` (7 instance Box ở world 1/11/37).
+- Tổng file port: **80** = 79 script obj + 1 file Include phụ `data/server/script/Global/TimerHead.lua`. Không có script nào phải bỏ dở; **0** script obj còn thiếu sau lát. File Lua repo tăng 877 → **957** (kiểm `find data/server/script -name '*.lua' | wc -l` = 957; `git ls-files` sau khi add = 957).
+- Không đụng `Region_S`/`ObjData.txt`/settings, không nạp map mới, không sửa code engine (chỉ thêm test vào `bins/gameserver/src/lua_vm.rs` và `bins/gameserver/src/listen.rs`).
+
+### 2. Cách port và giải mã (80 file UTF-8 + BOM, giữ CRLF, không có LF trần)
+
+Nguồn chỉ đọc `server clone/server1/script/<cùng đường dẫn tương đối>`; mọi 79 script đều tìm thấy ở server1. Giải mã theo từng đoạn lexical, không theo file:
+- **Comment**: nếu toàn bộ byte > 0x7F giải mã strict `gb18030` thành công → GBK→Unicode chữ Hán nguyên văn (ví dụ `--中原北区 汴京府 广场牌坊储物箱1`); nếu strict GB18030 lỗi → TCVN3→tiếng Việt bằng đúng bảng `TCVN3_TABLE` đã duyệt (áp dụng cho comment của `TimerHead.lua`).
+- **Chuỗi literal Lua** (`"..."`/`'...'`): TCVN3→tiếng Việt bằng bảng đã duyệt; toàn bộ byte cao trong 80 file đều nằm trong bảng T3 (kiểm 0 byte lạ), không có chuỗi Hán ngoài comment.
+- Kiểm sau khi ghi: cả 80 file bắt đầu `EF BB BF`, phần sau BOM decode UTF-8 hợp lệ, chỉ có `\r\n` (0 LF trần).
+
+### 3. Include và các điểm phải cắt/adapt (ghi rõ lý do; không có Include treo)
+
+- **Include phụ đã port**: `\script\Global\TimerHead.lua` (nguồn server1 cùng đường dẫn, 1087 byte TCVN3→UTF-8 BOM CRLF) vì `捡拾_cyl20_大曼陀罗花.lua` gọi `Include("\\Script\\Global\\TimerHead.lua")` rồi dùng `CTime`/`FramePerSec` (`SetTimer(3 * CTime * FramePerSec, 8)`). File này chỉ dùng `GetRestTime`/`floor` đã có trong engine/prelude. Không còn Include con nào khác trong 79 script (quét `Include` = 1).
+- **`ShowLadder(...)` — cắt 10 file** (`汴京-告示牌2`, `稻香村_告示牌1`, `凤翔府-告示牌2/4`, `唐门-告示牌5`, `峨嵋派-告示牌1`, `成都府-告示牌2/3/4/5`): engine không có callback `ShowLadder`, client cũng không có protocol `s2c_ladderlist`; giữ dòng gọi gốc trong comment `-- M-obj3...` để tham chiếu, `main` còn rỗng nên bấm trả `ok obj` (không `fail lua`), chưa có bảng xếp hạng hiển thị.
+- **`AddNote(...)` — cắt 5 call site / 3 file** (`地图_sll50_石头1.lua`, `tmobj01.lua` 3 chỗ, `emobj01.lua`): engine không có UI note (`UI_NOTEINFO`). Phần lõi giữ nguyên: `石头1`/`emobj01` vẫn `Msg2Player` đúng câu, `tmobj01` vẫn `Talk` + `DelItem` + `SetTask`; dòng gốc để trong comment.
+- **`GetTimerId()` — adapt 1 file** (`捡拾_cyl20_大曼陀罗花.lua`): engine chưa đăng ký `GetTimerId`; thay bằng `i = 0; if GetRestTime() > 0 then i = 8 end` (script này chỉ đặt timer id 8; nhánh chặn khi có timer khác id 8 không phân biệt được nếu sau này có timer khác).
+- **`date("%Y%m%d")` — adapt 1 file** (`成都府-告示牌1.lua`): runtime Lua 5.4 không có global `date` kiểu Lua 5.0; đổi sang `os.date("%Y%m%d")` (cùng ngữ nghĩa chuỗi ngày giờ local).
+- **City-war API — adapt 1 file** (`missions/citywar_global/citybulletin.lua`): engine chưa có `GetCityArea`/`GetCitySummary`/`NW_GetSealInfo`/`GetCityOwner`/`OpenCityManageUI`. Trong `main` đổi dòng đầu thành `if GetCityArea then nCityID = GetCityArea() else nCityID = 0 end;` để vào nhánh `else` có sẵn của script (`Say("Khu vực không có quản lý. ", 0)`); giữ nguyên các hàm `SayCityStatus`/`ManageCity` (không được gọi khi `nCityID=0`). Chức năng quản lý thành chiến chưa hoạt động, chỉ đảm bảo bấm obj không `fail lua`.
+- **Tên phái** — adapt 16 file: server1 dùng tên pinyin (`shaolin`, `tianren`, `tangmen`, `emei`, `cuiyan`, `wudu`, `kunlun`, `gaibang`) trong `GetFaction() == "..."`; repo lưu tên Hán trong `门派设定.ini` và NPC/script hiện hành. Đổi thành `少林派/天忍教/唐门/峨嵋派/翠烟门/五毒教/昆仑派/丐帮` tương ứng để nhánh `SetRevPos` sau `OpenBox` chạy đúng, khớp `BALING_FACTION_CASES`.
+- **`SetRevPos(<idx>)` 1 tham số — adapt 31 file** (các script `储物箱`): đổi thành `SetRevPos(<world>, <idx>)` với world lấy từ instance thật của script đó trong `Region_S` (ví dụ 汴京 37/23, 成都 11/5, 唐门 25/15, 凤翔…). Lý do: C++ gốc `LuaSetPlayerRevivalPos` (`ScriptFuns.cpp:2120-2150`) hiểu 1 tham số là `(subworld=-1, revid=idx)` (world hiện tại), còn `cb_set_rev_pos` repo hiện đọc arg1 là world, arg2 là idx ⇒ `SetRevPos(23)` sẽ ghi `(23,0)`. **Lỗi engine thật đã gặp, có bằng chứng, không sửa engine theo ràng buộc lát này**; chỉ dữ liệu port mới truyền đủ world để không làm hỏng `rev_pos`. Các script `储物箱` cũ đã có trong repo vẫn dùng 1 tham số (ngoài phạm vi M-obj3, cần lát engine riêng nếu muốn đúng toàn bộ).
+- `SetPropState()` không tham số (2 file `emobj01.lua`, `捡拾_cyl20_大曼陀罗花.lua`) giữ nguyên nghĩa ẩn Prop sau khi nhặt (đã có M-obj2).
+
+### 4. Test chứng minh
+
+- `lua_vm::tests::obj3_ported_scripts_load_and_run_main` (mới): liệt kê đủ 79 đường dẫn script obj; mỗi file phải có BOM UTF-8, decode UTF-8 hợp lệ và chạy `run_script(..., "main")` với nhân vật mặc định trả `Ok` (không lỗi cú pháp/mã hóa/API trên nhánh mặc định). Kiểm thêm `\script\Global\TimerHead.lua` có BOM/UTF-8.
+- `listen::tests::obj3_ported_sign_storage_and_citywar_scripts_run_over_protocol` (mới, map thật 11+37): Box bia `汴京-石碑1` → `dlg_text Thiết Tháp` + `ok obj`; Box `汴京-告示牌2` (ShowLadder đã cắt) → `ok obj` không `fail lua`; Prop rương `西南北区-成都府-储物箱1` → `msg Tính năng rương chứa đồ chưa mở.` + `ok obj` + `rev_pos == (11,5)`; Box `成都府-告示牌1` (dùng `os.date`) → menu `Bảng niêm yết`/`Không màng` + `choose 0` chạy callback `W11_get` → task 11 = 1; Box citywar `citybulletin.lua` → `dlg_text Khu vực không có quản lý. ` + `ok obj`.
+- `listen::tests::obj3_ported_mineral_and_flower_scripts_grant_items_hide_props_and_arm_timer` (mới, map thật 11+154): Prop `emobj01` (template 283, task 1 trong khoảng 10*256..20*256 nhánh AddNote đã cắt) → nhận event item `"118"`, `msg Nhặt được một miếng Lượng Ngân Khoáng. `, Prop bị ẩn (`hidden_until > 0`), bấm lại `fail no_obj`; Prop hoa `捡拾_cyl20_大曼陀罗花` (series 2, faction `翠烟门`, task 6 = `20*256+10`, có `Include TimerHead.lua`) → nhận event item `"1"`, `SetTask(6, 20*256+20)`, timer id 8 interval `3*600*18=32400`, 2 message đúng script, Prop bị ẩn. Đây là test chứng minh `TimerHead.lua` được nạp thật (nếu thiếu `CTime`/`FramePerSec` biểu thức `SetTimer` sẽ lỗi).
+- `listen::tests::obj3_ported_tangmen_stele_task_and_chest_scripts_run_over_protocol` (mới, map thật 25): Box `tmobj01` (task 2=`20*256+20`, có đủ item 37–40) → `dlg_text Cho dù ngươi...`, `DelItem` đủ 4 item, `SetTask(2, 20*256+40)` lưu DB, không lỗi ở nhánh AddNote đã cắt; Prop `西南北区-唐门-储物箱1` với faction `唐门` → `msg OpenBox` + `rev_pos == (25,15)`.
+- Sửa test cũ `listen::tests::tangmen_map_objs_load_from_real_data_including_the_two_portal_instances`: `西南北区-唐门-储物箱1.lua` giờ có trong repo nên kỳ vọng `fail lua` đổi thành `msg Tính năng rương chứa đồ chưa mở.` + `ok obj`, state không đổi.
+- Kết quả: 4 test mới `obj3...` pass; `cargo test -q --workspace` pass (96 + 160 + 15 + 7 + 2 + 1 + 14 + 10 test, 0 fail).
+
+### 5. Còn lại / giới hạn
+
+- **0 script Box/Prop có instance thật còn thiếu trong repo.** Còn 1 instance Prop template 283 `亮银矿` world 78 không có script path trong `Region_S` (không phải script thiếu trong repo; vẫn `fail not_interactive` như M-obj2).
+- Chức năng chưa đầy đủ do API engine chưa có (không sửa engine): bảng xếp hạng `ShowLadder` (10 sign, chỉ `ok obj`), ghi chú `AddNote` (3 file), quản lý thành chiến `citybulletin` (chỉ nhánh không có quản lý), `GetTimerId` xấp xỉ bằng timer hiện có.
+- Lỗi engine `cb_set_rev_pos` 1 tham số: đã ghi bằng chứng trên; các script port mới đã truyền `(world, idx)`, các script `储物箱` cũ trong repo vẫn còn gọi 1 tham số.
+- Không sửa `HANDOFF.md`: đọc toàn bộ không có câu nào nói “script obj còn thiếu” (chỉ có mô tả portal obj đã kích hoạt); theo yêu cầu chỉ sửa câu như vậy nếu có. Số script Lua hiện tại 957 ghi ở đây và ở trên.
+- Commit local-only, chưa push.

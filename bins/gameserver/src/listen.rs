@@ -6432,7 +6432,8 @@ end\n",
         with_role(&world, "tmmiss", |r| (r.world, r.x, r.y) = (25, x, y));
         let before = with_role(&world, "tmmiss", |r| state_sig(r));
         let out = command(&format!("obj {id}"), &mut s, &world);
-        assert!(out.starts_with("fail lua "), "script not shipped in the repo: {out}");
+        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
         with_role(&world, "tmmiss", |r| assert!(state_sig(r) == before));
     }
 
@@ -6686,4 +6687,133 @@ end\n",
         assert_eq!(saved.tasks.get(&47), Some(&2));
         assert_eq!(saved.event_items.get("字画"), Some(&1));
     }
+    #[test]
+    fn obj3_ported_sign_storage_and_citywar_scripts_run_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[11, 37]);
+        let mut s = enter_game(&world, "obj3sign", "Obj3sign");
+
+        let (stele_id, sx, sy) = obj_by_script_in(&world, 37, r"\obj\汴京-石碑1.lua");
+        with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (37, sx, sy));
+        let out = command(&format!("obj {stele_id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Thiết Tháp\n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+
+        let (ladder_id, lx, ly) = obj_by_script_in(&world, 37, r"\obj\汴京-告示牌2.lua");
+        with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (37, lx, ly));
+        let out = command(&format!("obj {ladder_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "ShowLadder cut must still run: {out}");
+        assert!(!out.contains("fail lua"), "{out}");
+
+        let (box_id, bx, by) = obj_by_script_in(&world, 11, r"\地图Obj\西南北区-成都府-储物箱1.lua");
+        with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (11, bx, by));
+        let out = command(&format!("obj {box_id}"), &mut s, &world);
+        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj3sign", |r| assert_eq!(r.stats.rev_pos, (11, 5)));
+
+        let (notice_id, nx, ny) = obj_by_script_in(&world, 11, r"\地图Obj\西南北区-成都府-告示牌1.lua");
+        with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (11, nx, ny));
+        let out = command(&format!("obj {notice_id}"), &mut s, &world);
+        assert!(out.lines().any(|l| l.starts_with("dlg_text Thông cáo:")), "{out}");
+        assert!(out.contains("dlg_opt 0 Bảng niêm yết\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Không màng\n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        let picked = command("choose 0", &mut s, &world);
+        assert!(picked.contains("dlg_text Bạn giật lấy bản thông cáo"), "{picked}");
+        assert!(picked.ends_with("ok choose\n"), "{picked}");
+        with_role(&world, "obj3sign", |r| assert_eq!(r.stats.tasks.get(&11), Some(&1)));
+
+        let (bulletin_id, cx, cy) = obj_by_script_in(&world, 11, r"\missions\citywar_global\citybulletin.lua");
+        with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (11, cx, cy));
+        let out = command(&format!("obj {bulletin_id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Khu vực không có quản lý. \n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+    }
+
+    #[test]
+    fn obj3_ported_mineral_and_flower_scripts_grant_items_hide_props_and_arm_timer() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[11, 154]);
+        let mut s = enter_game(&world, "obj3reward", "Obj3reward");
+
+        let (mineral_id, mx, my) = world
+            .objs
+            .iter()
+            .find(|o| o.world == 11 && o.script.ends_with(r"\地图Obj\emobj01.lua"))
+            .map(|o| (o.id, o.x, o.y))
+            .expect("emobj01 instance");
+        with_role(&world, "obj3reward", |r| {
+            (r.world, r.x, r.y) = (11, mx, my);
+            r.stats.tasks.insert(1, 15 * 256);
+        });
+        let out = command(&format!("obj {mineral_id}"), &mut s, &world);
+        assert!(out.contains("msg Nhặt được một miếng Lượng Ngân Khoáng. "), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj3reward", |r| assert_eq!(r.stats.event_items.get("118"), Some(&1)));
+        assert!(world.objs.iter().find(|o| o.id == mineral_id).expect("mineral").hidden_until.load(Ordering::Relaxed) > 0);
+        assert_eq!(command(&format!("obj {mineral_id}"), &mut s, &world), "fail no_obj\n");
+
+        let (flower_id, fx, fy) = world
+            .objs
+            .iter()
+            .find(|o| o.world == 154 && o.script.ends_with(r"\obj\捡拾_cyl20_大曼陀罗花.lua"))
+            .map(|o| (o.id, o.x, o.y))
+            .expect("flower instance");
+        with_role(&world, "obj3reward", |r| {
+            (r.world, r.x, r.y) = (154, fx, fy);
+            r.stats.series = 2;
+            r.stats.faction = "翠烟门".into();
+            r.stats.tasks.insert(6, 20 * 256 + 10);
+        });
+        let out = command(&format!("obj {flower_id}"), &mut s, &world);
+        assert!(out.contains("msg Hái một bông hoa Đại Man Đà La. "), "{out}");
+        assert!(out.contains("msg Bạn cảm thấy tay bị tê liệt, đã trúng độc rồI. "), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj3reward", |r| {
+            assert_eq!(r.stats.event_items.get("1"), Some(&1));
+            assert_eq!(r.stats.tasks.get(&6), Some(&(20 * 256 + 20)));
+            let timer = r.stats.timer.expect("timer 8 armed via TimerHead globals");
+            assert_eq!((timer.id, timer.interval), (8, 3 * 600 * 18));
+        });
+        assert!(world.objs.iter().find(|o| o.id == flower_id).expect("flower").hidden_until.load(Ordering::Relaxed) > 0);
+    }
+
+    #[test]
+    fn obj3_ported_tangmen_stele_task_and_chest_scripts_run_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[25]);
+        let mut s = enter_game(&world, "obj3tm", "Obj3tm");
+
+        let (stele_id, sx, sy) = obj_by_script_in(&world, 25, r"\obj\tmobj01.lua");
+        with_role(&world, "obj3tm", |r| {
+            (r.world, r.x, r.y) = (25, sx, sy);
+            r.stats.tasks.insert(2, 20 * 256 + 20);
+            for key in ["37", "38", "39", "40"] {
+                r.stats.event_items.insert(key.into(), 1);
+            }
+        });
+        let out = command(&format!("obj {stele_id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Cho dù ngươi"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj3tm", |r| {
+            assert_eq!(r.stats.tasks.get(&2), Some(&(20 * 256 + 40)));
+            for key in ["37", "38", "39", "40"] {
+                assert_eq!(r.stats.event_items.get(key), Some(&0), "{key}");
+            }
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!(saved.tasks.get(&2), Some(&(20 * 256 + 40)));
+
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 25, r"\obj\西南北区-唐门-储物箱1.lua");
+        with_role(&world, "obj3tm", |r| {
+            (r.world, r.x, r.y) = (25, cx, cy);
+            r.stats.faction = "唐门".into();
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj3tm", |r| assert_eq!(r.stats.rev_pos, (25, 15)));
+    }
+
 }

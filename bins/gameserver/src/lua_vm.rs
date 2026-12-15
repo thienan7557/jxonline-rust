@@ -4236,4 +4236,104 @@ mod tests {
         assert!(missions.mission(53, 2).is_some_and(|m| m.timers.iter().any(|t| t.id == 5)));
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[test]
+    fn obj3_ported_scripts_load_and_run_main() {
+        const SCRIPTS: &[&str] = &[
+        r"\script\missions\citywar_global\citybulletin.lua",
+        r"\script\中原北区\天忍教\天忍教室内3\obj\天忍教-储物箱1.lua",
+        r"\script\中原北区\天忍教\天忍教室内3\obj\天忍教-储物箱2.lua",
+        r"\script\中原北区\少林派\少林派\obj\地图_sll50_石头1.lua",
+        r"\script\中原北区\少林派\少林派\obj\地图_sll50_石头2.lua",
+        r"\script\中原北区\少林派\少林派\obj\少林派储物箱1.lua",
+        r"\script\中原北区\少林派\少林派\obj\少林派储物箱2.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-储物箱1.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-储物箱2.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-储物箱4.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-储物箱5.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-告示牌1.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-告示牌2.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-石碑1.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-石碑2.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-路标1.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-路标2.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-路标3.lua",
+        r"\script\中原北区\汴京\汴京\obj\汴京-路标4.lua",
+        r"\script\中原南区\丐帮\丐帮\obj\丐帮储物箱1.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_储物箱1.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_储物箱2.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_告示牌.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_告示牌1.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_路标1.lua",
+        r"\script\中原南区\稻香村\obj\稻香村_路标2.lua",
+        r"\script\江南区\五毒教\五毒教\obj\五毒教储物箱1.lua",
+        r"\script\江南区\五毒教\五毒教\obj\五毒教储物箱2.lua",
+        r"\script\江南区\五毒教\五毒教\obj\路标_五毒教to武夷山.lua",
+        r"\script\西北北区\昆仑派\昆仑派\obj\昆仑派储物箱1.lua",
+        r"\script\西北北区\昆仑派\昆仑派\obj\昆仑派储物箱2.lua",
+        r"\script\西北北区\昆仑派\昆仑派\obj\路标_昆仑派to快活林迷宫.lua",
+        r"\script\西北北区\昆仑派\昆仑派\obj\路标_昆仑派to龙门镇.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-储物箱1.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-储物箱2.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-储物箱3.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-储物箱4.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-储物箱5.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-告示牌1.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-告示牌2.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-告示牌4.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-路标1.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-路标2.lua",
+        r"\script\西北南区\凤翔\地图Obj\西北南区-凤翔府-路标3.lua",
+        r"\script\西南北区\唐门\唐门\obj\tmobj01.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-储物箱1.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-储物箱2.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌1.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌2.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌3.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌4.lua",
+        r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌5.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-储物箱1.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-储物箱2.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-告示牌1.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-告示牌3.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-告示牌5.lua",
+        r"\script\西南北区\峨嵋派\峨嵋派\Obj\西南北区-峨嵋派-告示牌7.lua",
+        r"\script\西南北区\成都\成都\地图Obj\emobj01.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-储物箱1.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-储物箱2.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-储物箱3.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-储物箱4.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-储物箱5.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-告示牌1.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-告示牌2.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-告示牌3.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-告示牌4.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-告示牌5.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标1.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标2.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标3.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标4.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标5.lua",
+        r"\script\西南北区\成都\成都\地图Obj\西南北区-成都府-路标6.lua",
+        r"\script\西南南区\翠烟门\翠烟门\obj\捡拾_cyl20_大曼陀罗花.lua",
+        r"\script\西南南区\翠烟门\翠烟门\obj\翠烟门储物箱1.lua",
+        r"\script\西南南区\翠烟门\翠烟门\obj\翠烟门储物箱2.lua",
+        r"\script\西南南区\翠烟门\翠烟门\obj\路标_翠烟门to大理府.lua",
+        ];
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let worlds = travel_worlds(&[53]);
+        for script in SCRIPTS {
+            let bytes = root.read(script).unwrap_or_else(|e| panic!("{script}: {e}"));
+            assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "{script}: UTF-8 BOM expected");
+            assert!(std::str::from_utf8(&bytes[3..]).is_ok(), "{script}: UTF-8 body expected");
+            let mut pv = grant_view(&tables, 0, 0);
+            let out = run_script(&root, &tables, &worlds, script, "main", &mut pv);
+            assert!(out.is_ok(), "{script}: {out:?}");
+        }
+        let timer_head = r"\script\Global\TimerHead.lua";
+        let bytes = root.read(timer_head).expect("TimerHead.lua included by the flower obj");
+        assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "{timer_head}: UTF-8 BOM expected");
+        assert!(std::str::from_utf8(&bytes[3..]).is_ok(), "{timer_head}: UTF-8 body expected");
+    }
+
 }
