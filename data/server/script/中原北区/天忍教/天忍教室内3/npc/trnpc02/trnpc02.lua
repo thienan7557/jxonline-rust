@@ -28,8 +28,9 @@ function LearnSkills()
 		{147, 40, "玄冥吸星"},
 		{148, 50, "七杀神拳"},
 		{149, 50, "蚀骨血刃"},
+		{150, 60, "天魔解体"},
 	}
-	for i = 1, 18 do
+	for i = 1, 19 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会天忍技能："..tbSkill[i][3])

@@ -26,8 +26,9 @@ function LearnSkills()
 		{181, 40, "弃心符"},
 		{183, 50, "岁月无情符"},
 		{184, 50, "金蝉脱壳"},
+		{182, 60, "五雷正法"},
 	}
-	for i = 1, 16 do
+	for i = 1, 17 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会昆仑技能："..tbSkill[i][3])

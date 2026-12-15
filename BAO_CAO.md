@@ -2562,3 +2562,41 @@ Loại id 112 `碧海潮生b`: trong `Skills.txt` nó là chiêu con phát sinh 
 ### Gate / phạm vi
 
 `cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 195, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.
+
+## T3-4 — trainer dạy chiêu ReqLevel 51..60 theo cấp cho 10 phái
+
+### Tập đích (suy từ `data/server/settings/Skills.txt` của repo, lập trước khi sửa script)
+
+Quy tắc như T2-3a/T3-1/T3-2/T3-3: id trong dải liên tục của phái, nay lấy `51 ≤ ReqLevel ≤ 60`, bỏ tên chứa `取消`, id 94 và mọi id được dòng khác trỏ tới ở cột `VanishedSkillId`. Trong cả 10 dải, mọi chiêu đích rơi vào 51..60 đều có Req đúng 60.
+
+| Phái (dải) | Chiêu Req 51..60: id tên (Req, SkillStyle) | Đã có từ nhập môn | Trainer dạy thêm ở lát này |
+|---|---|---|---|
+| Thiếu Lâm (3–21) | 21 易筋经 (60, 3) | — | 21 — 方丈玄因 world 109 `路人_方丈玄因.lua` |
+| Thiên Vương (23–42) | 42 金钟罩 (60, 2) | — | 42 — 王佐 world 60 `twnpc02.lua` |
+| Đường Môn (43–59) | không có chiêu 51..60 trong dải (dải kết thúc ở 57–59 Req 50) | — | không thêm; đệ tử Ba Lăng `巴陵县_唐门弟子对话.lua` giữ nguyên |
+| Ngũ Độc (60–76) | 76 移花接玉 (60, 2) | — | 76 — 桑珠 world 186 `路人_桑珠.lua` |
+| Nga Mi (77–94) | 92 佛心慈佑 (60, 2) | — | 92 — 妙隐 world 16 `emnpc07.lua` (`emnpc09` giữ nguyên, chỉ dạy 82) |
+| Thúy Yên (95–114) | 111 碧海潮生 (60, 0, HorseLimit 1) | — | 111 — 尹含烟 world 161 `路人_尹含烟.lua` |
+| Cái Bang (115–130) | 128 亢龙有悔 (60, 0, HorseLimit 1) | — | 128 — 何人我 world 115 `路人_何人我.lua` |
+| Thiên Nhẫn (131–150) | 150 天魔解体 (60, 2) | — | 150 — 火堂堂主 world 49 `trnpc02.lua` |
+| Võ Đang (151–166) | 166 太极神功 (60, 3) | — | 166 — 道一真人 world 84 `wdnpc02.lua` |
+| Côn Lôn (167–184) | 182 五雷正法 (60, 0, HorseLimit 1) | — | 182 — 小寒 world 131 `路人_小寒.lua` |
+
+Tổng 9 chiêu trong khoảng, không chiêu nào đã có từ nhập môn, cả 9 thêm vào bảng trainer. Cả 9 có `EqtLimit -2`; chiêu không ghi `HorseLimit` trong bảng có `HorseLimit 0`. 111 `碧海潮生` là chiêu gốc (`VanishedSkillId=112`) nên được dạy ở lv60; 112 `碧海潮生b` là chiêu con phát sinh, vẫn không dạy ở bất kỳ mốc nào.
+
+### Thay đổi
+
+- 9 script trainer ở bảng trên (Đường Môn không đổi): chỉ thêm một dòng `{id, 60, tên}` vào cuối `tbSkill` và tăng cận `for i = 1, N` thêm 1. Vá bằng bytes, giữ GB18030 (`twnpc02`, `wdnpc02`) hoặc UTF-8+BOM (7 file còn lại), CRLF; kiểm `encode(decode(x)) == x` và gỡ phần thêm thì ra đúng bytes cũ. Dòng Req≤50, cơ chế, câu thoại, tiền tố thông báo không đổi; `emnpc09` không đổi.
+- `data/vi/overlay.tsv`: thêm 9 khóa tên chiêu (600 → 609 mục; tiền tố thông báo dùng lại). Tên Việt là Hán-Việt theo chữ Hán của repo; lát này không đối chiếu TCVN3 của server1.
+- Không sửa engine, combat, map data. `HANDOFF.md` không có câu nào nói trainer chỉ dạy tới Req50 nên không sửa.
+
+### Test
+
+- `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction` (mở rộng): tập kỳ vọng từ `Skills.txt` nay tới Req 60, chạy từng cấp 1..60; nhập môn thật + trainer ở các mốc cũ tới lv50, thêm lv59 (không thêm gì so với lv50) và lv60.
+- `lua_vm::tests::trainers_open_every_req_21_to_60_skill_at_its_req_level_for_all_ten_factions` (mở rộng và đổi tên từ `..._21_to_50_...`, gồm Đường Môn): tập 31..60 suy từ `Skills.txt`, cùng predicate với test trên (`取消`, 94, 53, `vanished_child_skill_ids`); ghim tổng 51..60 = {21, 42, 76, 92, 111, 128, 150, 166, 182}, Đường Môn rỗng, Thúy Yên = {111}; đi từng cấp 31..60 khẳng định chỉ học chiêu có `ReqLevel` đúng cấp đó; tại lv40, lv50, lv60 mỗi chiêu Req≤cấp của dải có đúng một bản và không có chiêu vượt cấp; không trainer nào có dòng cho chiêu con phát sinh và 112 chưa học ở lv60; 9 phái khác và người chưa có phái ở lv60 không học chiêu đích.
+- `listen::tests::baling_recruit_then_cai_bang_home_trainer_teaches_req_60_skills_at_lv60_and_survives_relog` (mới, giao thức): nhập Cái Bang qua NPC thật ở Ba Lăng, `talk` 何人我 của world 115 đã nạp: lv59 có 115–127, 129, 130 (chưa có 128), lv60 học đúng 128 với thông báo `Kháng Long Hữu Hối`; DB lưu đủ 115–130; logout + đăng nhập lại còn nguyên, nói lại không nhân đôi. Test giao thức mốc 30, 40, 50 giữ nguyên.
+- Fail-trước: ba test trên rớt khi chạy với script chưa vá, xanh sau khi vá.
+
+### Gate / phạm vi
+
+`cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 196, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.

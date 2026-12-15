@@ -24,8 +24,9 @@ function LearnSkills()
 		{127, 40, "滑不留手"},
 		{129, 50, "化险为夷"},
 		{130, 50, "醉蝶狂舞"},
+		{128, 60, "亢龙有悔"},
 	}
-	for i = 1, 14 do
+	for i = 1, 15 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会丐帮技能："..tbSkill[i][3])

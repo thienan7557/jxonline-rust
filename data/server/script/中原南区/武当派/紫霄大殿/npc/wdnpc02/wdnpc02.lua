@@ -25,8 +25,9 @@ function LearnSkills()
 		{163, 40, "人剑合一"},
 		{164, 50, "剥及而复"},
 		{165, 50, "无我无剑"},
+		{166, 60, "太极神功"},
 	}
-	for i = 1, 15 do
+	for i = 1, 16 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会武当技能："..tbSkill[i][3])
