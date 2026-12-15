@@ -486,7 +486,38 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 
 ### Giới hạn còn lại
 
-- Chưa có đường ghi `return_pos` (土地符/item-use), chưa có xa phu Thành Đô và các thành khác trong repo (凤翔/汴京/永乐/朱仙镇/稻香村 chưa có script và world chưa nạp).
+- Chưa có đường ghi `return_pos` (土地符/item-use), xa phu Thành Đô đã có ở M4.2b; các thành khác (凤翔/汴京/永乐/朱仙镇/稻香村) chưa có script và world chưa nạp.
 - Giá `WayPointPrice` (`GetPrice2WayPoint`) chưa cài vì script repo không gọi; `WayPointFun` miễn phí đúng như script.
 - `Say(<id chuỗi>)` còn hiện số (chưa nối translate); `SetLogoutRV` chưa cài (chiến trường Tống–Kim).
 - `GetStationPos`/`GetWharfPos` chọn ngẫu nhiên giống gốc nên test chấp nhận tập điểm hợp lệ, không cố định.
+
+## M4.2b — xa phu Thành Đô (成都府 驿站车夫) đóng khứ hồi Đường Môn → Thành Đô → Giang Tân → Ba Lăng
+
+### Cơ chế gán dialog (đã tra, không cần sửa `NpcS.txt`)
+
+- Script hội thoại của NPC **không** lấy từ `NpcS.txt`: bảng đó không có cột script hội thoại (chỉ `ActionScript`/`LevelScript` của combat; template 238 = `车夫乙三`, `Kind` 3, hai cột này trống). Đường script nằm **trong từng NPC instance của file map**: `region.rs::npcs_in_region` đọc `KSPNpc` (`template`, `x`, `y`, tên, `kind`, chuỗi script) → `NpcSpawn.script` → `build_npcs` → `NpcInstance.script`; `talk <id>` chạy đúng chuỗi đó (`listen.rs`, nhánh `talk`).
+- World 11 có 4 NPC `车夫` (template 238, kind 3) có sẵn trong dữ liệu map, cùng script `\script\西南北区\成都\成都\职能npc\西南北区-成都府--驿站车夫对话.lua`, toạ độ `(104395,160114) (96559,162841) (102326,166191) (96892,158668)`; script nằm cạnh `西南北区-成都府--驿站驿官对话.lua` (驿官, chưa port). Repo chưa có thư mục `职能npc` của Thành Đô, nên lát này chỉ cần **tạo file script đúng đường dẫn đó**. `NpcS.txt` giữ nguyên (không patch GB18030).
+- Điểm đáp từ Giang Tân (`Station.txt` id 2 → `11, 3193×32, 5192×32`) cách xa phu `(102326,166191)` khoảng 157 đơn vị ⇒ người chơi vừa tới là nói chuyện được ngay (`talk` yêu cầu ≤ 400).
+
+### Script port (UTF-8 + BOM, CRLF)
+
+`data/server/script/西南北区/成都/成都/职能npc/西南北区-成都府--驿站车夫对话.lua`, nguồn `server1/script/西南北区/成都/成都/职能npc/西南北区-成都府--驿站车夫对话.lua` (276 byte: `CurStation = 2`, `Include(station.lua)`, `main` gọi `CityStationCommon(<câu chào>)`).
+
+- **Không tái dùng nguyên script xa phu Giang Tân/Ba Lăng của repo**: hai script đó có `AddStation(...)` riêng, kiểm cấp `GetLevel() >= 10`, menu “前往五大門派” (`NewWorld` cứng) và lời thoại Trung; server1 Thành Đô khác hẳn (không có các thứ đó). Mẫu dùng chung giữa các xa phu repo là `CurStation = <id trạm>` + `Include Station.lua` + menu gọi `WayPointFun`/`StationFun`/`TownPortalFun`; script mới theo đúng mẫu đó với `CurStation = 2`.
+- **Phần cắt**: bản server1 gọi `CityStationCommon` trong `Global/Station.lua` của server1 (hàm không có trong `Global/Station.lua` của repo, kéo theo `DailogClass`, `G_ACTIVITY:OnMessage("ClickNpc")`, `GetLastDiagNpc`, `NpcName2Replace` và hàng Include sự kiện/chiến trường). Đã cắt: toàn bộ hook sự kiện (`G_ACTIVITY`), các mục menu của `CITY_OPTIONS` ngoài 3 mục lõi — Hoa Sơn cảnh kỹ trường (`go_HSBattle`), chiến trường công thành/huấn luyện (`GoCityWar`/`GoDemoWar`, điều kiện `WhichWarBegin`/`GetGlbValue(2)`), đảo Tẩy Tuỷ (`GotoClearSkillMap`), nhiệm vụ Dã Tẩu (`tl_moveToTaskMap`, `GetTask(1021)`), Tín Sứ (`messenger_wagoner`, `GetTask(1204)`), Chiến Long Động (`OnGoToNewLiangShuiDong`) — cùng `SetProtectTime`/`AddSkillState(963)`/xử lý tired-time của bản `SelStation` server1 (repo dùng `Station.lua` gốc). Giữ: `CurStation = 2`, `Include("\\Script\\Global\\station.lua")`, 3 mục lõi `WayPointFun`/`StationFun`/`TownPortalFun` và nhánh huỷ.
+- Chữ: server1 lưu tiếng Việt TCVN3 (đọc bằng GB18030 ra chữ rác); câu chào và nhãn menu được giải mã bằng bảng TCVN3 của `vi_overlay.rs` (Thật chán quá, đợi cả ngày rồi cũng không có ai đi xe, tên nhóc kia muốn đi đâu? / Những nơi đã đi qua / Những thành thị đã đi qua / Trở lại địa điểm cũ) rồi ghi UTF-8. Câu huỷ lấy từ `StationOnCancel` của server1 (Có tiền thì hãy quay lại nhé!) đặt thành `OnCancel` (nhãn “Không cần đâu”). Không kiểm cấp 10 (server1 Thành Đô không kiểm).
+
+### Tuyến từ Thành Đô (id 2) — đọc từ `Station.txt`/`StationPrice.txt` (ô = hàng đích, cột đi; × 10)
+
+`GetStation` lọc trạm có giá > 0 và `StationFun` chỉ lấy 6 mục đầu (`Num = min(Count, 6)`, giới hạn sẵn có của `Station.lua`), nên menu thật là: 凤翔府 200, 汴京府 300, 襄阳府 300, 扬州府 400, **江津村 100**, 稻香村 500 (永乐镇 300, 朱仙镇 400 có giá nhưng bị cắt khỏi 6 mục đầu). Ba Lăng↔Thành Đô vẫn là `-1`; đường về Ba Lăng = Thành Đô → 江津村 (100, `Station.txt` id 8 → world 20 `(3450,6106)×32`) rồi thuyền 江津村 → 巴陵县 (`WharfPrice`: hàng 巴陵县, cột 江津村 = 40 ⇒ **400**, `CurWharf = 2`, cần cấp ≥ 10; điểm đáp `Wharf.txt` id 5: world 53 `(1519,2894)` hoặc `(1803,3148)` ×32). Đích 凤翔/汴京 (world 1, 37) chưa nạp ⇒ chọn thì hoàn tiền như M4.2; 襄阳/扬州/稻香村 đã nạp.
+
+### Test giao thức (server thật qua TCP, không `JX_DEV`, NPC thật nạp từ map) — `bins/gameserver/tests/protocol_persistence.rs`
+
+- `chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs`: nhân vật đặt (qua DB, cách `baling_smith_sale…` làm) tại điểm đáp Thành Đô, cấp 10, 1000 lượng → `npcs` tìm `车夫` thật → `talk` → menu 3 mục → `choose` StationFun → danh sách đúng 6 mục như trên, không có giá âm → chọn `江津村[100两]` → `warp 20 110400 195392`, tiền 1000→900 (cả `stats` lẫn SQLite, world 20) → `logout`/`login`, đặt vị trí cạnh `船夫` thật của Giang Tân `(107537,201049)` (đi bộ từ bến xe tới bến thuyền chưa phải việc của lát này) → `talk` → `坐船` → `巴陵县[400两]` → `warp 53 …` một trong hai điểm bến, tiền 900→500 (stats + SQLite, world 53).
+- `chengdu_driver_without_100_cash_neither_charges_nor_warps`: 99 lượng, chọn `江津村[100两]` ⇒ không `warp`, tiền 99, SQLite vẫn world 11 đúng toạ độ cũ.
+- Phá thử (rồi hoàn lại): bỏ file script ⇒ cả hai fail; đổi `CurStation = 2` thành `3` ⇒ cả hai fail.
+
+### Giới hạn
+
+- `Say(<id>)` của `Station.lua` (13968/13969…) vẫn hiện số (xem M4.2). Danh sách trạm bị cắt ở 6 mục. 驿站驿官 (`西南北区-成都府--驿站驿官对话.lua`) và các NPC khác của Thành Đô chưa port.
+- Chuyến Đường Môn → Thành Đô đã có test `tangmen_to_chengdu_trap_warps_into_loaded_world_11_over_protocol` (listen.rs); lát này nối tiếp từ điểm đáp Thành Đô, hai đoạn chưa chạy liền một test.

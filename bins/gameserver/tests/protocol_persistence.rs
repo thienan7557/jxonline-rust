@@ -1551,3 +1551,148 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
     assert_eq!(client.command("quit")?, ["bye"]);
     Ok(())
 }
+
+fn dlg_opt_index(lines: &[String], label: &str) -> Option<usize> {
+    lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("dlg_opt "))
+        .find_map(|rest| {
+            let (idx, text) = rest.split_once(' ')?;
+            (text == label).then(|| idx.parse().ok())?
+        })
+}
+
+fn warp_of(lines: &[String]) -> Option<(i32, i32, i32)> {
+    let rest = lines.iter().find_map(|l| l.strip_prefix("warp "))?;
+    let mut it = rest.split_whitespace().map(|v| v.parse::<i32>());
+    Some((it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?))
+}
+
+const CHENGDU_LANDING: (i32, i32) = (3193 * 32, 5192 * 32);
+const JIANGJIN_LANDING: (i32, i32) = (3450 * 32, 6106 * 32);
+const JIANGJIN_FERRYMAN: (i32, i32) = (107537, 201049);
+
+fn chengdu_driver_id(client: &mut Client) -> Result<String, String> {
+    let npcs = client.command(&format!("npcs {} {} 600", CHENGDU_LANDING.0, CHENGDU_LANDING.1))?;
+    npc_id_named(&npcs, " 车夫").ok_or_else(|| format!("Chengdu driver not found: {npcs:?}"))
+}
+
+#[test]
+fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs() -> Result<(), String> {
+    let (db, root) = fixture("chengdudriver");
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register cd pw")?;
+    assert_eq!(a.command("login cd pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    conn.execute(
+        &format!(
+            "UPDATE characters SET level=10,cash=1000,world=11,x={},y={}",
+            CHENGDU_LANDING.0, CHENGDU_LANDING.1
+        ),
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        a.command("selectchar Hero")?,
+        [format!("ok Hero 11 {} {}", CHENGDU_LANDING.0, CHENGDU_LANDING.1)]
+    );
+
+    let driver = chengdu_driver_id(&mut a)?;
+    let talk = a.command(&format!("talk {driver}"))?;
+    let stations = dlg_opt_index(&talk, "Những thành thị đã đi qua").ok_or_else(|| format!("{talk:?}"))?;
+    assert!(dlg_opt_index(&talk, "Những nơi đã đi qua").is_some(), "{talk:?}");
+    assert!(dlg_opt_index(&talk, "Trở lại địa điểm cũ").is_some(), "{talk:?}");
+    assert!(!talk.iter().any(|l| l.starts_with("warp ")), "{talk:?}");
+
+    let list = a.command(&format!("choose {stations}"))?;
+    assert!(!list.iter().any(|l| l.starts_with("warp ")), "{list:?}");
+    assert_eq!(cash_of(&a.command("stats")?), Some(1000));
+    assert!(
+        !list.iter().any(|l| l.contains("[-")),
+        "unpriced route listed: {list:?}"
+    );
+    let to_jiangjin = dlg_opt_index(&list, "江津村[100两]").ok_or_else(|| format!("{list:?}"))?;
+
+    let go = a.command(&format!("choose {to_jiangjin}"))?;
+    assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
+    assert_eq!(warp_of(&go), Some((20, JIANGJIN_LANDING.0, JIANGJIN_LANDING.1)), "{go:?}");
+    assert_eq!(cash_of(&a.command("stats")?), Some(900));
+    let (world_id, cash): (i64, i64) = conn
+        .query_row("SELECT world,cash FROM characters", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!((world_id, cash), (20, 900));
+
+    assert_eq!(a.command("logout")?, ["ok logout"]);
+    conn.execute(
+        &format!("UPDATE characters SET x={},y={}", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1),
+        [],
+    )
+    .unwrap();
+    assert_eq!(a.command("login cd pw")?, ["ok"]);
+    assert_eq!(
+        a.command("selectchar Hero")?,
+        [format!("ok Hero 20 {} {}", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1)]
+    );
+    let npcs = a.command(&format!("npcs {} {} 600", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1))?;
+    let ferryman = npc_id_named(&npcs, " 船夫").ok_or_else(|| format!("{npcs:?}"))?;
+    let talk = a.command(&format!("talk {ferryman}"))?;
+    let board = dlg_opt_index(&talk, "坐船").ok_or_else(|| format!("{talk:?}"))?;
+    let list = a.command(&format!("choose {board}"))?;
+    let to_baling = dlg_opt_index(&list, "巴陵县[400两]").ok_or_else(|| format!("{list:?}"))?;
+    let go = a.command(&format!("choose {to_baling}"))?;
+    assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
+    let (w, x, y) = warp_of(&go).ok_or_else(|| format!("no warp: {go:?}"))?;
+    assert!(
+        (w, x, y) == (53, 1519 * 32, 2894 * 32) || (w, x, y) == (53, 1803 * 32, 3148 * 32),
+        "{go:?}"
+    );
+    assert_eq!(cash_of(&a.command("stats")?), Some(500));
+    let (world_id, cash): (i64, i64) = conn
+        .query_row("SELECT world,cash FROM characters", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!((world_id, cash), (53, 500));
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn chengdu_driver_without_100_cash_neither_charges_nor_warps() -> Result<(), String> {
+    let (db, root) = fixture("chengdupoor");
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register poor pw")?;
+    assert_eq!(a.command("login poor pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    conn.execute(
+        &format!(
+            "UPDATE characters SET cash=99,world=11,x={},y={}",
+            CHENGDU_LANDING.0, CHENGDU_LANDING.1
+        ),
+        [],
+    )
+    .unwrap();
+    a.command("selectchar Hero")?;
+    let driver = chengdu_driver_id(&mut a)?;
+    let talk = a.command(&format!("talk {driver}"))?;
+    let stations = dlg_opt_index(&talk, "Những thành thị đã đi qua").ok_or_else(|| format!("{talk:?}"))?;
+    let list = a.command(&format!("choose {stations}"))?;
+    let to_jiangjin = dlg_opt_index(&list, "江津村[100两]").ok_or_else(|| format!("{list:?}"))?;
+    let refused = a.command(&format!("choose {to_jiangjin}"))?;
+    assert_eq!(refused.last().unwrap(), "ok choose", "{refused:?}");
+    assert!(warp_of(&refused).is_none(), "{refused:?}");
+    assert_eq!(cash_of(&a.command("stats")?), Some(99));
+    let (world_id, x, y, cash): (i64, i64, i64, i64) = conn
+        .query_row("SELECT world,x,y,cash FROM characters", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!(
+        (world_id, x, y, cash),
+        (11, i64::from(CHENGDU_LANDING.0), i64::from(CHENGDU_LANDING.1), 99)
+    );
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
