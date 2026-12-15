@@ -1,6 +1,6 @@
 # HANDOFF — JX Online Rewrite (macOS playable build)
 
-Tài liệu bàn giao để nghiệm thu và phát triển sâu tiếp. Viết tại HEAD `aacc2b06` (+ `4f23252c` ngay sau đó),
+Tài liệu bàn giao để nghiệm thu và phát triển sâu tiếp. Cập nhật tại lát M7-playtest (trên HEAD `3f272b2d`),
 branch `dev`, repo riêng tư https://github.com/thienan7557/jxonline-rewrite
 
 ---
@@ -59,14 +59,15 @@ crates/jx-spr      Parser sprite SPR dùng chung
 crates/jx-data     Đọc TabFile/INI/data roots dùng chung
 crates/jx-pak      Định dạng/trích xuất pak dùng chung
 data/client        Dữ liệu client đã trích + sprite bổ sung chọn lọc (~1.1G, toàn bộ được git theo dõi: 21.836 file)
-data/server        Settings/script/map của server (861 script Lua gốc)
+data/server        Settings/script/map của server (861 script Lua gốc, 53 file settings; world 47 listed / 43 loaded gồm 25 Đường Môn và 11 Thành Đô)
 packaging/macos    build_app.sh + Info.plist + JXOnline.icns
 ```
 
 Lưu trữ: SQLite qua trait `Store` (2 impl: SqliteStore + InMemoryStore cho test).
-Schema hiện tại **v4** (v3 them cột mirror JSON typed cho skills/bag/equipped/tasks/event_items —
-decode fail-closed; v4 thêm bảng `personal_notes`). Mọi thay đổi trạng thái nhân vật đi qua
-pattern clone-before → mutate → `commit_change` (rollback khi lưu lỗi).
+Schema hiện tại **v5** (v3 thêm cột mirror JSON typed cho skills/bag/equipped/tasks/event_items —
+decode fail-closed; v4 thêm bảng `personal_notes`; v5 thêm `return_world`/`return_x`/`return_y` cho điểm quay về
+town-portal). Mọi thay đổi trạng thái nhân vật đi qua pattern clone-before → mutate → `commit_change`
+(rollback khi lưu lỗi).
 
 ## 3. Client UI — các module chính (`bins/client/src/`)
 
@@ -124,18 +125,27 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 18. **Icon ứng dụng** — `JXOnline.icns` tự vẽ (nền mực đậm, hình thoi kiếm vàng, chữ JX), `CFBundleIconFile`, copy vào bundle lúc đóng gói.
 19. **Vòng đối chiếu toàn màn hình** — chụp đủ 10 màn hình 800×600 đối chiếu INI gốc: vá rò rỉ lớp đăng nhập qua màn chọn nhân vật + tofu font login.
 20. **Bundle release** — build full-copy từ HEAD, chạy binary trong bundle từ thư mục khác (tự tìm data qua Resources), chụp trong game thành công. Phát hiện+và sửa lỗi phân loại tham số dòng lệnh (host:port đứng một mình bị nhận nhầm thành đường dẫn data).
+21. **Các hệ gameplay M0–M6** — Station/WayPoint/Wharf + `PrePay` (trừ tiền/hoàn tiền, trạm đã đi qua lưu tasks 201-203/210-217, xa phu Thành Đô port); hẹn giờ theo nhân vật (`SetTimer`/`StopTimer`/`GetRestTime`, callback `OnTimer` qua `TimerTask.txt`, lưu tasks 220/221); công thức sát thương/mana chiêu chủ động `GetSkillLevelData` tiền tính lúc boot + hiệu ứng đạn client cho 45/47; lớp phủ Việt hoá `data/vi/overlay.tsv` (308 mục) + `data/vi/string_ids.tsv` (8 id `Say` của `Station.lua`); công cụ manifest parity `scripts/parity/scan.py` + `data/parity/*.csv`; kịch bản chơi thử tự động `scripts/playtest/` (`run.sh` một lệnh, `smoke.py` Python stdlib).
 
 ## 5. Kiểm chứng hiện tại (tại HEAD)
 
-- `cargo test -p client`: **81 passed**
-- `cargo test -p gameserver`: **41 lib + 5 integration passed** (gồm store, protocol persistence, shop, chat, delchar, notes)
+- `cargo test -p client`: **92 passed**
+- `cargo test -p gameserver`: **115 lib + 10 integration passed** (gồm store, protocol persistence, shop, chat, delchar, notes, leveling, travel, timer, overlay)
 - Gate bắt buộc trước khi tuyên bố xong bất kỳ lát nào: `~/harness/gates/verify.sh .` → `PASS`
   (harness cá nhân nằm ngoài repo tại `~/harness/`; CI GitHub cũng chạy cùng bộ test)
+- Playtest tier 1 một lệnh: `bash scripts/playtest/run.sh` (build gameserver, DB tạm `mktemp -d`, `JX_DEV=1` chỉ cho server cổng 0, chạy `smoke.py` qua TCP thật; đã PASS hai lần liên tiếp với DB tạm mới)
 - Mỗi lát UI đều có ảnh chụp thật 800×600 bằng client chạy thật (binary trực tiếp; script chụp
   nằm ngoài repo ở thư mục tạm của máy phát triển — xem mục 7 để tái tạo)
 - Mỗi lát đều qua verifier độc lập khác họ model với bên viết; các verdict FAIL điển hình đã vá:
   click xuyên UI làm nhân vật đi bộ, mua đồ ngoài danh sách shop, gõ chat điều khiển nhân vật,
   reply thiếu terminator gây deadlock luồng mạng, vùng giới tính che nút tạo nhân vật
+
+## 5.1 Tình trạng tier 1 (1–20)
+
+- Đã chạy trọn tuyến chính qua giao thức thật (`scripts/playtest/smoke.py`): tạo nhân vật hệ Mộc ở Ba Lăng (world 53) → giết hươu thật lên cấp 2 (EXP tăng từng kill) → `addexp` dev lên cấp 10 → talk đệ tử Đường Môn nhập phái (nhận 43,44,45,46; chưa có 47,48) → quit/relogin giữ world 25 + phái + kỹ năng → move qua trap `唐门to成都.lua` (ô trap suy từ `Region_S.dat` nhị phân) → Thành Đô (world 11) → xa phu Thành Đô chọn Giang Tân trừ đúng 100 lượng → thuyền phu Giang Tân về Ba Lăng trừ đúng 400 lượng → giết hươu quanh Ba Lăng EXP tăng.
+- Combat thật kiểm được: quái `梅花鹿`/`白猪`/`金猫` tầm cấp 1–5 quanh Ba Lăng, rơi tiền/trang bị, nhặt, mặc trang bị, công thức chỉ số và `stat_line` (test `leveling_loop_kill_loot_equip_stats_and_relog`); hồi sinh theo `RevivePos.ini`; chiêu 45/47 dùng công thức thật cấp 1..20 (47/48 học ở lv20 bằng test giao thức, chưa nằm trong playtest một lệnh).
+- Việt hoá đã phủ tuyến tân thủ Ba Lăng + thuyền phu Giang Tân + xa phu Thành Đô (`overlay.tsv` 308 mục, `string_ids.tsv` 8 mục); tên bản đồ tier 1 trên minimap/title đã tiếng Việt.
+- Giới hạn còn lại chính: **obj tương tác chưa có** — portal obj của Đường Môn (`传送门1/2`) chưa kích hoạt thật trong game dù `ReturnFromPortal()` đã đúng ngữ nghĩa town-portal một lần và đã lưu điểm qua relog; **mission API chưa có** (`GetMissionV`/`SetMissionV`/`StartMissionTimer`… mới có hẹn giờ nhân vật `SetTimer`); **EqtLimit** (yêu cầu vũ khí phi tiêu của 47), **DoT/buff** (`poisondamage_v`, `add*damage_v`), **kháng hệ** của quái chưa có; chưa có đường dùng 土地符/item-use nên `return_pos` luôn 0; danh sách trạm bị cắt 6 mục theo `Station.lua`; quét Việt hoá toàn bộ 861 script (M6 đầy đủ) chưa xong, mới phủ tuyến chính.
 
 ## 6. Việc còn vướng (đã biết, có chủ ý để lại)
 
@@ -150,6 +160,8 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 4. **Nút Xóa Nhân Vật / tab Cá nhân** — đã hoạt động thật (xóa) / hiển thị+ghi được (notes);
    riêng nút Xóa trong màn chọn nhân vật là bản thân của protocol `delchar`, còn nút "Xóa" vẽ sẵn
    trong khung Nhật ký (trang Hệ thống) là trang trí theo khung gốc, không có chức năng xóa dòng nhật ký.
+5. **Tier 1 còn thiếu** — obj tương tác (portal Đường Môn chưa kích hoạt thật), mission API, `EqtLimit`/DoT/kháng hệ,
+   đường dùng 土地符 (`return_pos` luôn 0), quét Việt hoá toàn bộ 861 script chưa xong (xem mục 5.1).
 
 ## 7. Cách phát triển sâu tiếp (gợi ý theo thứ tự giá trị)
 
@@ -184,6 +196,11 @@ JX_OPEN_SETTINGS=1 JX_BRIGHTNESS=90       # mở cài đặt với độ sáng �
 JX_ARM_DELETE=1                           # nút Xóa Nhân Vật ở trạng thái chờ xác nhận (chụp ảnh)
 JX_SHOT=/path/shot.png                    # client tự chụp rồi thoát khi vào game xong
 JX_AUTOLOGIN=user:pass                    # tự đăng nhập + chọn nhân vật đầu tiên
+bash scripts/playtest/run.sh              # playtest tự động tier 1 một lệnh (DB tạm, server cổng 0, JX_DEV=1 cho server)
+JX_DEV=1                                  # bật lệnh dev addexp/openshop (server + client F9; mặc định tắt)
+JX_DB_PATH=/path/file.sqlite              # đổi file SQLite (mặc định data/server.sqlite; playtest dùng DB tạm)
+JX_VI_OVERLAY=/path/overlay.tsv           # đổi file lớp phủ Việt hoá (mặc định <data_root>/../vi/overlay.tsv)
+JX_VI_STRING_IDS=/path/string_ids.tsv     # đổi bảng id→chữ của Say(<số>) (mặc định <data_root>/../vi/string_ids.tsv)
 ```
 
 Phím tắt trong game: F3 thuộc tính · F4 hành trang · F5 võ công · F6 nhật ký · F10 cài đặt ·
