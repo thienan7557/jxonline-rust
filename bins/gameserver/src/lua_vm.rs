@@ -2077,6 +2077,8 @@ mod tests {
 
     struct BalingFactionCase {
         file: &'static str,
+        gate: &'static str,
+        block_skill: Option<u16>,
         faction: &'static str,
         series: u8,
         blocked_sex: Option<i32>,
@@ -2095,6 +2097,8 @@ mod tests {
     const BALING_FACTION_CASES: &[BalingFactionCase] = &[
         BalingFactionCase {
             file: "巴陵县_峨嵋弟子对话.lua",
+            gate: "yes",
+            block_skill: None,
             faction: "峨嵋派",
             series: 2,
             blocked_sex: Some(0),
@@ -2111,6 +2115,8 @@ mod tests {
         },
         BalingFactionCase {
             file: "巴陵县_武当弟子对话.lua",
+            gate: "yes",
+            block_skill: None,
             faction: "武当派",
             series: 4,
             blocked_sex: None,
@@ -2127,6 +2133,8 @@ mod tests {
         },
         BalingFactionCase {
             file: "巴陵县_天忍教徒对话.lua",
+            gate: "yes",
+            block_skill: None,
             faction: "天忍教",
             series: 3,
             blocked_sex: None,
@@ -2143,6 +2151,8 @@ mod tests {
         },
         BalingFactionCase {
             file: "巴陵县_天王帮众对话.lua",
+            gate: "yes",
+            block_skill: None,
             faction: "天王帮",
             series: 0,
             blocked_sex: Some(1),
@@ -2155,6 +2165,96 @@ mod tests {
             camp: 3,
             rank: 43,
             fight_state: 1,
+            join_messages: 1,
+        },
+        BalingFactionCase {
+            file: "巴陵_职能_少林罗汉.lua",
+            gate: "enroll_select",
+            block_skill: Some(29),
+            faction: "少林派",
+            series: 0,
+            blocked_sex: None,
+            task_slot: 7,
+            skills: &[(14, "行龙不雨", 30), (10, "金刚伏魔", 10)],
+            world: 103,
+            tx: 1845,
+            ty: 2983,
+            rev: (103, 51),
+            camp: 1,
+            rank: 1,
+            fight_state: 0,
+            join_messages: 1,
+        },
+        BalingFactionCase {
+            file: "巴陵_职能_五毒散人.lua",
+            gate: "enroll_select",
+            block_skill: None,
+            faction: "五毒教",
+            series: 1,
+            blocked_sex: None,
+            task_slot: 10,
+            skills: &[(63, "毒砂掌", 10), (65, "血手毒杀", 20)],
+            world: 183,
+            tx: 1746,
+            ty: 2673,
+            rev: (183, 70),
+            camp: 2,
+            rank: 49,
+            fight_state: 0,
+            join_messages: 1,
+        },
+        BalingFactionCase {
+            file: "巴陵_职能_翠烟花使.lua",
+            gate: "enroll_select",
+            block_skill: None,
+            faction: "翠烟门",
+            series: 2,
+            blocked_sex: None,
+            task_slot: 6,
+            skills: &[(99, "风花雪月", 10), (102, "风卷残雪", 20)],
+            world: 154,
+            tx: 403,
+            ty: 1361,
+            rev: (154, 61),
+            camp: 3,
+            rank: 31,
+            fight_state: 0,
+            join_messages: 1,
+        },
+        BalingFactionCase {
+            file: "巴陵_职能_昆仑护法.lua",
+            gate: "enroll_select",
+            block_skill: None,
+            faction: "昆仑派",
+            series: 4,
+            blocked_sex: None,
+            task_slot: 9,
+            skills: &[(169, "呼风法", 10), (179, "狂雷震地", 40)],
+            world: 131,
+            tx: 1582,
+            ty: 3175,
+            rev: (131, 57),
+            camp: 3,
+            rank: 19,
+            fight_state: 0,
+            join_messages: 1,
+        },
+        BalingFactionCase {
+            file: "巴陵_职能_丐帮弟子.lua",
+            gate: "enroll_select",
+            block_skill: None,
+            faction: "丐帮",
+            series: 3,
+            blocked_sex: None,
+            task_slot: 8,
+            skills: &[(122, "见人伸手", 30), (119, "沿门托钵", 20)],
+            world: 115,
+            tx: 1501,
+            ty: 3672,
+            rev: (115, 53),
+            camp: 1,
+            rank: 37,
+            fight_state: 0,
             join_messages: 1,
         },
     ];
@@ -2191,10 +2291,11 @@ mod tests {
         tables: &PlayerTables,
         loaded: &HashMap<i32, (i32, i32)>,
         script: &str,
+        gate: &str,
         mut pv: ScriptPlayerView,
         label: &str,
     ) {
-        let out = run_script(root, tables, loaded, script, "yes", &mut pv).unwrap();
+        let out = run_script(root, tables, loaded, script, gate, &mut pv).unwrap();
         let Some(LuaDialog::Select { options, .. }) = out.dialog else {
             panic!("{label}: expected a refusal Say dialog, got {:?}", out.dialog);
         };
@@ -2245,14 +2346,15 @@ mod tests {
                 assert_eq!(*txt_req, req, "{label}: skill {id} ReqLevel in Skills.txt");
             }
 
-            assert_join_blocked(&root, &tables, &only_baling, &script, baling_view(&tables, case.series, ok_sex, 9), &format!("{label} lv9"));
-            assert_join_blocked(&root, &tables, &only_baling, &script, baling_view(&tables, case.series, ok_sex, 1), &format!("{label} lv1"));
+            assert_join_blocked(&root, &tables, &only_baling, &script, case.gate, baling_view(&tables, case.series, ok_sex, 9), &format!("{label} lv9"));
+            assert_join_blocked(&root, &tables, &only_baling, &script, case.gate, baling_view(&tables, case.series, ok_sex, 1), &format!("{label} lv1"));
             for wrong in (0u8..=4).filter(|s| *s != case.series) {
                 assert_join_blocked(
                     &root,
                     &tables,
                     &only_baling,
                     &script,
+                    case.gate,
                     baling_view(&tables, wrong, ok_sex, 10),
                     &format!("{label} series {wrong}"),
                 );
@@ -2261,6 +2363,7 @@ mod tests {
                     &tables,
                     &only_baling,
                     &script,
+                    case.gate,
                     baling_view(&tables, wrong, ok_sex, 60),
                     &format!("{label} lv60 series {wrong}"),
                 );
@@ -2271,34 +2374,64 @@ mod tests {
                     &tables,
                     &only_baling,
                     &script,
+                    case.gate,
                     baling_view(&tables, case.series, bad, 10),
                     &format!("{label} sex {bad}"),
                 );
             } else {
                 let mut pv = baling_view(&tables, case.series, 1, 10);
-                let out = run_script(&root, &tables, &only_baling, &script, "yes", &mut pv).unwrap();
+                let out = run_script(&root, &tables, &only_baling, &script, case.gate, &mut pv).unwrap();
                 let Some(LuaDialog::Select { options, .. }) = out.dialog else {
                     panic!("{label}: expected confirm dialog for female");
                 };
                 assert_eq!(options.first().map(|o| o.1.as_str()), Some("go"), "{label}: no sex condition");
             }
 
+            if let Some(sk) = case.block_skill {
+                let mut pb = baling_view(&tables, case.series, ok_sex, 10);
+                pb.stats.learn_magic(sk, 0);
+                let out = run_script(&root, &tables, &only_baling, &script, case.gate, &mut pb).unwrap();
+                let Some(LuaDialog::Select { options, .. }) = out.dialog else {
+                    panic!("{label}: expected refusal when skill {sk} is already known");
+                };
+                assert!(options.is_empty(), "{label}: skill {sk} must block joining");
+                assert_eq!(pb.stats.faction, "", "{label}");
+                assert_eq!(learned_non_basic(&pb), vec![sk], "{label}");
+                assert!(!out.skills_changed && out.warped.is_none(), "{label}");
+            }
+            if case.gate != "yes" {
+                let src = root.read_text(&script).unwrap();
+                let at = |needle: &str| src.rfind(needle).unwrap_or_else(|| panic!("{label}: {needle} missing"));
+                assert!(
+                    at("SetFaction(") < at("AddMagic(") && at("AddMagic(") < at("Msg2Player(") && at("Msg2Player(") < at("NewWorld("),
+                    "{label}: state must be written before NewWorld"
+                );
+            }
+
             let mut pv = baling_view(&tables, case.series, ok_sex, 10);
             let out_main = run_script(&root, &tables, &only_baling, &script, "main", &mut pv).unwrap();
-            let yes_dialog = match out_main.dialog {
-                Some(LuaDialog::Talk { callback, .. }) => {
-                    assert_eq!(callback, "select", "{label}");
-                    let sel = run_script(&root, &tables, &only_baling, &script, "select", &mut pv).unwrap();
-                    let Some(LuaDialog::Select { options, .. }) = sel.dialog else {
-                        panic!("{label}: select must offer join/no");
-                    };
-                    options
-                }
-                Some(LuaDialog::Select { options, .. }) => options,
-                other => panic!("{label}: unexpected main dialog {other:?}"),
+            let out_yes = if case.gate == "yes" {
+                let yes_dialog = match out_main.dialog {
+                    Some(LuaDialog::Talk { callback, .. }) => {
+                        assert_eq!(callback, "select", "{label}");
+                        let sel = run_script(&root, &tables, &only_baling, &script, "select", &mut pv).unwrap();
+                        let Some(LuaDialog::Select { options, .. }) = sel.dialog else {
+                            panic!("{label}: select must offer join/no");
+                        };
+                        options
+                    }
+                    Some(LuaDialog::Select { options, .. }) => options,
+                    other => panic!("{label}: unexpected main dialog {other:?}"),
+                };
+                assert_eq!(yes_dialog.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["yes", "no"], "{label}");
+                run_script(&root, &tables, &only_baling, &script, "yes", &mut pv).unwrap()
+            } else {
+                let Some(LuaDialog::Talk { callback, .. }) = out_main.dialog else {
+                    panic!("{label}: main must open the intro talk, got {:?}", out_main.dialog);
+                };
+                assert_eq!(callback, case.gate, "{label}");
+                run_script(&root, &tables, &only_baling, &script, case.gate, &mut pv).unwrap()
             };
-            assert_eq!(yes_dialog.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["yes", "no"], "{label}");
-            let out_yes = run_script(&root, &tables, &only_baling, &script, "yes", &mut pv).unwrap();
             let Some(LuaDialog::Select { options, .. }) = out_yes.dialog else {
                 panic!("{label}: expected confirm dialog at lv10");
             };
@@ -2350,7 +2483,11 @@ mod tests {
                 let out_o = run_script(&root, &tables, &only_baling, &script, "main", &mut po).unwrap();
                 assert!(!out_o.skills_changed, "{label}: {} member must not receive skills", other.faction);
                 assert!(learned_non_basic(&po).is_empty(), "{label}/{}", other.faction);
-                assert!(matches!(out_o.dialog, Some(LuaDialog::Select { .. })), "{label}/{}", other.faction);
+                assert!(
+                    matches!(out_o.dialog, Some(LuaDialog::Select { .. } | LuaDialog::Talk { .. })),
+                    "{label}/{}",
+                    other.faction
+                );
             }
         }
     }

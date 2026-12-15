@@ -906,7 +906,7 @@ Playtest một lệnh từ DB trống/tạm đã PASS toàn bộ a–i hai lần
 
 ### Kiểm kê
 
-Trong `data/server/script/两湖区/巴陵县/npc` chỉ có **5** script gọi `SetFaction` (kiểm bằng grep; bản server1 cùng thư mục cũng đúng 5 file, nhưng dùng `Include` mẫu `global/各派接引弟子/*.lua` kiểu “体服技能全开”, khác cấu trúc nên chỉ dùng để đối chiếu lệnh bị mất): 唐门 (đã đóng băng ở tier 1) và 4 phái dưới đây. Năm phái còn lại trong menu 10 phe (少林派, 五毒教, 翠烟门, 昆仑派, 丐帮) **không có NPC tuyển ở Ba Lăng** trong repo lẫn server1, nên không thuộc lát này.
+Trước lát T2-1fix, `data/server/script/两湖区/巴陵县/npc` trong repo có **5** script gọi trực tiếp `SetFaction` (kiểm bằng grep): 唐门 (đã đóng băng ở tier 1) và 4 phái dưới đây. Bản server1 cùng thư mục có **10** script tuyển đệ tử: 5 file gốc tương ứng (dùng cho đối chiếu) cộng 5 file `巴陵_职能_*.lua` (少林罗汉, 五毒散人, 翠烟花使, 昆仑护法, 丐帮弟子) `Include` mẫu `global/各派接引弟子/<phái>接引弟子.lua` cho 5 phái còn lại (少林派, 五毒教, 翠烟门, 昆仑派, 丐帮); nay 5 NPC đó đã có script trong repo, viết lại theo mẫu 5 script repo ở mục **T2-1fix** bên dưới (không chép template server1). Phần bảng/test của mục T2-1 này chỉ nói về 4 phái đầu.
 
 Quy tắc chọn tập chiêu kỳ vọng: **đúng những `AddMagic` mà `go()` của script chạy** (script là nguồn sự thật; không thêm cho giống mẫu Đường Môn, vì Đường Môn là script đã được vá riêng ở M2.4). `Skills.txt` chỉ dùng để đối chiếu: test đọc `\settings\Skills.txt` thật, kiểm mỗi id kỳ vọng có tên Hán đúng và `ReqLevel` đúng như bảng. Series theo `settings/faction/门派设定.ini` khớp điều kiện script (金0 天王, 水2 Nga Mi, 火3 Thiên Nhẫn, 土4 Võ Đang); `SetCamp` khớp cột Camp (正派1, 邪派2, 中立3).
 
@@ -921,7 +921,7 @@ Chung cho cả bốn: `go()` đặt `SetTask(<slot>,10)`, `SetFaction(<tên Hán
 
 ### Vá
 
-- **`巴陵县_天王帮众对话.lua`, `go()`**: bỏ dấu comment `--SetRank(43)` (1 dòng; thay đúng 13 byte `--SetRank(43)` → `SetRank(43)`, file giữ nguyên GB18030/CRLF). Bằng chứng lệch: server1 cùng đường dẫn (qua `global/各派接引弟子/天王接引弟子.lua`) chạy `SetRank(43)` khi nhập môn, và chính thông báo của repo là “先从一个小小的侍卫做起吧” (rank 43 = 侍卫 trong `RankSetting.txt`); nhân vật Thiên Vương trước đó vào phái với `rank=0`. Fail-trước: test ma trận `baling_faction_recruiters_matrix_gate_join_skills_and_warp` rớt ở `assert_eq!(pv.stats.rank, 43)` (`left: 0, right: 43`) trước khi sửa; pass sau khi sửa.
+- **`巴陵县_天王帮众对话.lua`, `go()`**: bỏ dấu comment `--SetRank(43)` (1 dòng; bỏ đúng 2 byte `--` khỏi token 13 byte `--SetRank(43)`, file 3783→3781 byte — kiểm bằng `git show ab84fb1fb~1:` / `git show ab84fb1fb:` + `wc -c`; file giữ nguyên GB18030/CRLF). Bằng chứng lệch: server1 cùng đường dẫn (qua `global/各派接引弟子/天王接引弟子.lua`) chạy `SetRank(43)` khi nhập môn, và chính thông báo của repo là “先从一个小小的侍卫做起吧” (rank 43 = 侍卫 trong `RankSetting.txt`); nhân vật Thiên Vương trước đó vào phái với `rank=0`. Fail-trước: test ma trận `baling_faction_recruiters_matrix_gate_join_skills_and_warp` rớt ở `assert_eq!(pv.stats.rank, 43)` (`left: 0, right: 43`) trước khi sửa; pass sau khi sửa.
 - Không phát hiện hàm Lua chưa cài hay lệch engine ở tầng dùng chung cho bốn phái này (không `fail lua`; `NewWorld`, `SetRevPos`, `SetFightState`, `SetCamp`, `SetCurCamp`, `SetRank`, `AddMagic`, `GetSex`, `GetSeries` đều đã có). Không sửa engine.
 - Không vá và ghi nhận: Nga Mi/Võ Đang/Thiên Nhẫn chỉ học 1 chiêu khi nhập môn (script gốc), khác với Đường Môn (6 chiêu nhờ vá M2.4) và khác server1 (`add_em/add_wd/add_tr(10)` còn thêm 85, 155, 145 — id mà `Skills.txt` repo ghi Req 30/20/40 — nên không đem sang). Chiêu `Req=10` khác của mỗi phái trong `Skills.txt` (Nga Mi 77/79/81, Võ Đang 151/152/154, Thiên Nhẫn 131/132/134/136/137, Thiên Vương 23/24/26) hiện **không** được học khi nhập môn; nếu cần giống Đường Môn thì là quyết định thiết kế riêng (nới `go()` theo bảng `{id, cấp, tên}`).
 
@@ -930,3 +930,59 @@ Chung cho cả bốn: `go()` đặt `SetTask(<slot>,10)`, `SetFaction(<tên Hán
 - `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp` (mới, ma trận 4 phái, đọc script thật + `Skills.txt` thật): với mỗi phái — tên/ReqLevel từng chiêu khớp `Skills.txt`; lv1 và lv9 đúng hệ bị chặn; mọi hệ sai (cả lv10 và lv60) bị chặn; sai giới tính bị chặn (Nga Mi nam, Thiên Vương nữ) còn Võ Đang/Thiên Nhẫn nữ vẫn được (“không có điều kiện giới tính”); chuỗi `main`→(`select`)→`yes`→`go` ở lv10 đúng hệ/giới; sau `go`: đúng tên Hán phái, task slot=10, camp/cur_camp, rank, rev_pos, fight_state, tập chiêu non-basic **đúng bằng** tập kỳ vọng (không thừa/thiếu, cấp 0), số thông báo nhập môn đúng và không còn chữ Hán; `go` lặp không nhân đôi; world chưa nạp → `warped=None`, người chơi ở world 53 + thông báo “chưa được tải”; world đích có trong tập nạp → `warped=Some((world, x*32, y*32))`; người đã thuộc phái khác (lv30) nói chuyện không nhận chiêu.
 - `listen::tests::baling_main_route_dialogs_have_no_han_over_protocol` (mở rộng): qua giao thức thật, mỗi phái (kể cả Đường Môn) khẳng định thêm tập chiêu non-basic đúng (43-46 / 135 / 29,30,31 / 80 / 153).
 - Hồi quy: `tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10`, `tangmen_disciple_learns_all_skills_over_protocol_and_can_attack_with_them`, `tangmen_guard_dialog_is_vietnamese_over_protocol_and_keeps_callbacks`, `baling_main_route_dialogs_have_no_han_over_protocol` (menu võ sư 10 phe phái) chạy nguyên văn, xanh.
+
+## T2-1fix — 5 NPC tuyển đệ tử còn lại ở Ba Lăng (Thiếu Lâm, Ngũ Độc, Thúy Yên, Côn Lôn, Cái Bang)
+
+### Quyết định thiết kế (phương án B) và bằng chứng
+
+Template server1 `script/global/各派接引弟子/<phái>接引弟子.lua` **không port nguyên văn được vào repo**: (1) `SetFaction("shaolin"/"wudu"/"cuiyan"/"kunlun"/"gaibang")` dùng tên pinyin của server1 (`settings/faction/门派设定.ini` của server1 có `Name=shaolin`), còn repo dùng tên Hán `少林派/五毒教/翠烟门/昆仑派/丐帮` (`data/server/settings/faction/门派设定.ini`, 5 script cũ và test); (2) `go()` của template không có `AddMagic` nào mà gọi `add_sl/add_wu/add_cy/add_kl/add_gb(10)` trong `global/skills_table.lua`; (3) mỗi template `Include` 7 file không có trong repo (`newtask_head`, `knowmagic`, `skills_table`, `map_helper`, `freshman_match/head`, `cfg_server`, `thattruyen_head`) và dùng API chưa cài (`nt_getTask/nt_setTask`, `GetLastFactionNumber/SetLastFactionNumber`, `Msg2Faction`, `AddNote`, `CFG_SkillNhapMon`); `cb_include` nuốt lỗi khi thiếu file nên script sẽ chạy hỏng ngầm. Quyết định: giữ đúng tên/đường dẫn 5 file `巴陵_职能_*.lua`, viết `go()` trực tiếp theo mẫu 5 script repo với hằng lấy từ template server1 + `skills_table.lua`; không port template, không thêm Include, không sửa engine.
+
+Nguồn hằng (chỉ đọc, `server clone/server1/script/`): `global/各派接引弟子/{少林,五毒,翠烟,昆仑,丐帮}接引弟子.lua` (`enroll_select`, `go`, `default_talk`) và `global/skills_table.lua` (`add_sl` dòng 444, `add_wu` 586, `add_cy` 742, `add_gb` 876, `add_kl` 998). Quy ước series khớp engine repo (0 Kim, 1 Mộc, 2 Thủy, 3 Hỏa, 4 Thổ — đúng như 5 script cũ: Thiên Vương 0, Đường Môn 1, Nga Mi 2, Thiên Nhẫn 3, Võ Đang 4). Template không có điều kiện giới tính ở bất kỳ phái nào (kiểm cả `enroll_select`/`go` của Thiếu Lâm).
+
+### `add_xx(10)` — chiêu thực thi ở mốc lv10 (template gọi `add_xx(10)` khi `CFG_SkillNhapMon` bằng 0 hoặc không khớp; các nhánh 1–3 gọi `(70)`/nhiều phái là cấu hình “thể nghiệm”, không đem sang)
+
+Trong mỗi hàm chỉ khối `if (lvl >= 10)` chạy ở lv10 (các khối `>=20/30/…/90` không chạy); mỗi khối gồm hai `AddMagic` (kèm `HaveMagic(id) == -1`):
+
+| Phái | `add_xx(10)` | id (thứ tự trong hàm) | Skills.txt repo: tên / ReqLevel |
+|---|---|---|---|
+| 少林派 | `add_sl` 445-452 | 14, 10 | 14 行龙不雨 / **30**; 10 金刚伏魔 / 10 |
+| 五毒教 | `add_wu` 587-594 | 63, 65 | 63 毒砂掌 / 10; 65 血手毒杀 / **20** (comment server1 ghi 血刀毒杀; thông báo Việt giữ “Huyết Đao Độc Sát” của template) |
+| 翠烟门 | `add_cy` 743-750 | 99, 102 | 99 风花雪月 / 10; 102 风卷残雪 / **20** |
+| 昆仑派 | `add_kl` 999-1006 | 169, 179 | 169 呼风法 / 10; 179 狂雷震地 / **40** |
+| 丐帮 | `add_gb` 877-884 | 122, 119 | 122 见人伸手 / **30**; 119 沿门托钵 / **20** |
+
+Script (như Thiên Vương 31) dạy sớm các chiêu có `ReqLevel` > 10 (14, 65, 102, 179, 122, 119); giữ đúng như template, ghi nhận.
+
+### Bảng 5 phái (điều kiện / chiêu / warp / rank)
+
+| Phái (NPC, file) | Điều kiện (template → script) | `go()` | Đích `NewWorld` / rev | Boot hiện tại |
+|---|---|---|---|---|
+| 少林派 (少林罗汉, `巴陵_职能_少林罗汉.lua`) | `GetSeries()==0`; `GetLevel()>=10` **và `HaveMagic(29)==-1`** (template chặn người đã có 斩龙决; sai thì hiện câu “căn bản còn kém”); không giới tính | `SetRevPos(103,51)`, `SetTask(7,10)`, `SetFaction("少林派")`, camp 1, rank 1, `AddMagic` 14,10, `Msg2Player`, `NewWorld` | world 103 `(1845,2983)`, rev `(103,51)` | world 103 **không** có trong `WorldSet.ini` → `warped=None` + “Bản đồ 103 chưa được tải” |
+| 五毒教 (五毒散人, `巴陵_职能_五毒散人.lua`) | `GetSeries()==1`; `GetLevel()>=10`; không giới tính | `SetRevPos(183,70)`, `SetTask(10,10)`, `SetFaction("五毒教")`, camp 2, rank 49, `AddMagic` 63,65 | world 183 `(1746,2673)`, rev `(183,70)` | không nạp → `warped=None` |
+| 翠烟门 (翠烟花使, `巴陵_职能_翠烟花使.lua`) | `GetSeries()==2`; `GetLevel()>=10`; không giới tính (script không chặn nam dù lore toàn nữ — như template) | `SetRevPos(154,61)`, `SetTask(6,10)`, `SetFaction("翠烟门")`, camp 3, rank 31, `AddMagic` 99,102 | world 154 `(403,1361)`, rev `(154,61)` | không nạp → `warped=None` |
+| 昆仑派 (昆仑护法, `巴陵_职能_昆仑护法.lua`) | `GetSeries()==4`; `GetLevel()>=10`; không giới tính | `SetRevPos(131,57)`, `SetTask(9,10)`, `SetFaction("昆仑派")`, camp 3, rank 19, `AddMagic` 169,179 | world 131 `(1582,3175)`, rev `(131,57)` | không nạp → `warped=None` |
+| 丐帮 (丐帮三袋弟子, `巴陵_职能_丐帮弟子.lua`) | `GetSeries()==3`; `GetLevel()>=10`; không giới tính | `SetRevPos(115,53)`, `SetTask(8,10)`, `SetFaction("丐帮")`, camp 1, rank 37, `AddMagic` 122,119 | world 115 `(1501,3672)`, rev `(115,53)` | không nạp → `warped=None` |
+
+Slot task `7/10/6/9/8` = `nt_getTask(7/10/6/9/8)` của template (`UTask_sl/wu/cy/kl/gb`), ghi giá trị 10 theo mã hoá của repo (template ghi `10*256`, mã hoá `nt_*` không có trong repo; 5 script cũ cũng dùng `SetTask(slot,10)`; 0 = chưa nhập, 70 = xuất sư). Khác 4 script cũ: `NewWorld` đặt **cuối** `go()` (đúng thứ tự template) nên phái/chiêu/rank/rev ghi xong rồi mới warp; không gọi `SetFightState` (template không có; fight_state giữ 0). Luồng: `main` → (chưa nhập, `GetTask(slot)==0`) `Talk(1,"enroll_select",…)` → `enroll_select()` kiểm hệ/cấp → `Say(…,2,"加入…/go","让我再仔细想想/no")` → `go`; sai hệ hoặc chưa đủ cấp chỉ hiện `Say(…,0)` không có lựa chọn `go`. Người đã thuộc phái khác nói đúng câu xã giao của template theo 10 phái (người cùng phái chỉ nghe câu chào, không có menu về phái).
+
+### Đã cắt khỏi template (hook/event/hoạt động, không nằm trong lõi enroll_select/go/menu)
+
+`default_talk` kiểm `ThoiGianHetHanDiemTP`/`ThoiGianOpenStr` (khoá giờ mở máy); nhánh `Uworld1000` + `GetLastFactionNumber` (giáo dục tân thủ “Long Ngũ”); `nt_getTask(75)==255` (野球拳); nhánh xuất sư `>=70*256` có nút `return_yes` (đưa về phái), `map_help`, `skill_help`, `tt_learn` (Thất Truyền), `Uworld1000_knowmagic`; `defection_get/defection_no` (chuyển phái, cả phần comment); `*_check_yes` (phục hồi biến nhiệm vụ; chỉ lấy câu “khác hệ” làm lời từ chối sai hệ — template im lặng khi sai hệ, repo có lời từ chối rõ); `nt_setTask(1000,260)`, `nt_setTask(137,…)`, `SetLastFactionNumber`, `Msg2Faction`, `AddNote`; các nhánh `CFG_SkillNhapMon` 1–3 (`(70)` và nhiều phái). Không đưa vào: kiểm chéo quest nhập môn của phái anh em (`UTask_tw/tm/em/wd/tr` trong khoảng quest) và `GetCamp()==0` — mã hoá `*256` không có trong repo và người chưa có phái luôn camp 0; ghi nhận là khác biệt có chủ ý. Sửa lỗi gõ `Họcđược` → `Học được` ở lời chào Thúy Yên.
+
+### Chữ hiển thị và overlay
+
+Script mới viết bằng chữ Hán (UTF-8 BOM, CRLF, theo mẫu 5 script cũ); câu Hán do người port soạn theo nghĩa câu server1 vì server1 chỉ có bản TCVN3. Bản Việt trong `data/vi/overlay.tsv` là câu TCVN3 của template giải bằng bảng T3 của `vi_overlay.rs`/`scan.py` (chuẩn hoá khoảng trắng thừa, thêm tiền tố người nói theo thói quen overlay). Thêm **92** mục (308 → **400**): 5 NPC × (10 câu theo phái + câu giới thiệu + câu hỏi + câu thiếu cấp + câu sai hệ + câu đang làm nhiệm vụ + câu đã xuất sư + thông báo nhập môn + nhãn `加入…/go`) + trang 2 của Thúy Yên với Cái Bang + nhãn dùng chung `让我再仔细想想/no`. Các khoá đều xuất hiện nguyên văn trong script (test `real_overlay_and_keys_in_repository_scripts` xanh).
+
+### Kích hoạt NPC (xác minh)
+
+Quét chuỗi đường dẫn GBK `\script\…\巴陵_职能_*.lua` trong toàn bộ 580 file dưới `data/server/maps/两湖区/巴陵县` (`Region_S.dat` v_xxx): **0 kết quả**; map chỉ có 5 NPC tuyển gốc (`巴陵县_{唐门弟子,天王帮众,峨嵋弟子,武当弟子,天忍教徒}对话.lua`, mỗi chuỗi 1 lần). Vậy 5 script mới đã port và test được qua engine nhưng **chưa có NPC instance nào trong map Ba Lăng trỏ tới** — lát map/NPC sau; không tự chế cơ chế gán NPC mới, không sửa dữ liệu map.
+
+### Test
+
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp` mở rộng từ 4 lên 9 phái (thêm trường `gate` — 5 phái mới dùng `enroll_select` thay `yes` — và `block_skill`). Với từng phái mới: tên/ReqLevel từng chiêu khớp `Skills.txt`; lv1 và lv9 đúng hệ bị chặn; mọi hệ sai (lv10 và lv60) bị chặn; nam và nữ đều được (không điều kiện giới tính); Thiếu Lâm có sẵn 斩龙决 (29) ở lv10 bị chặn và không đổi gì; `main`→`Talk(enroll_select)`→`Say(go/no)`; sau `go`: đúng tên Hán, task slot=10, camp/cur_camp, rank, rev_pos đúng hằng, fight_state 0, đúng 1 thông báo nhập môn không chữ Hán, tập chiêu non-basic **đúng bằng** tập `add_xx(10)` (cấp 0); `go` lặp không nhân đôi; world 103/183/154/131/115 chưa nạp → `warped=None`, người chơi còn ở world 53 + “Bản đồ N chưa được tải”, phái/chiêu vẫn ghi; nạp thử world đích → `warped=Some((world,x*32,y*32))`; kiểm văn bản `SetFaction < AddMagic < Msg2Player < NewWorld` (ghi trước warp); người thuộc phái khác (lv30) nói chuyện không nhận chiêu (với Thúy Yên trước Cái Bang là hội thoại `Talk` 2 trang nên điều kiện đối chiếu nới thành `Select|Talk`).
+- `listen::tests::baling_main_route_dialogs_have_no_han_over_protocol` mở rộng 12 → 17 NPC: qua giao thức thật, 10 phái nói chuyện với 5 NPC mới đều hiện tên người nói tiếng Việt, không lộ chữ Hán; nhập môn qua `talk`/`choose 0` ra đúng phái và đúng tập chiêu (10,14 / 63,65 / 99,102 / 169,179 / 119,122) kèm thông báo “Hoan nghênh bạn …”.
+- Fail-trước: đổi tạm `rank: 49` thành 48 ở case Ngũ Độc làm ma trận rớt ở `assert_eq!(pv.stats.rank, …)` (`left 49, right 48`), đổi lại thì xanh.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q` trực tiếp: mọi nhóm test `ok`, 0 failed (gameserver 125, jx-data 92, giao thức 10, còn lại 7/2/1/14/10).

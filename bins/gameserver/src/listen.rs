@@ -4339,7 +4339,7 @@ mod tests {
     #[test]
     fn baling_main_route_dialogs_have_no_han_over_protocol() {
         let Some(world) = test_world() else { return };
-        let ids: [(u32, &str); 12] = [
+        let ids: [(u32, &str); 17] = [
             (9301, "巴陵县武师.lua"),
             (9302, "巴陵县_唐门弟子对话.lua"),
             (9303, "巴陵县_铁匠对话.lua"),
@@ -4352,6 +4352,11 @@ mod tests {
             (9310, "巴陵县_天忍教徒对话.lua"),
             (9311, "巴陵县_峨嵋弟子对话.lua"),
             (9312, "巴陵县_武当弟子对话.lua"),
+            (9313, "巴陵_职能_少林罗汉.lua"),
+            (9314, "巴陵_职能_五毒散人.lua"),
+            (9315, "巴陵_职能_翠烟花使.lua"),
+            (9316, "巴陵_职能_昆仑护法.lua"),
+            (9317, "巴陵_职能_丐帮弟子.lua"),
         ];
         {
             let mut npcs = world.npcs.lock().expect("npcs");
@@ -4403,6 +4408,11 @@ mod tests {
             (9310, "Thiên Nhẫn tử sĩ:"),
             (9311, "Nga Mi cẩm y ni:"),
             (9312, "Võ Đang đạo nhân:"),
+            (9313, "Thiếu Lâm La Hán:"),
+            (9314, "Ngũ Độc Tản Nhân:"),
+            (9315, "Thúy Yên Hoa Sứ:"),
+            (9316, "Côn Lôn Hộ Pháp:"),
+            (9317, "Đệ tử 3 túi Cái Bang:"),
         ] {
             for faction in factions {
                 with_role(&world, "fac", |r| r.stats.faction = faction.to_string());
@@ -4417,6 +4427,11 @@ mod tests {
             ("jtw", 9306, 0, 0, "天王帮", None, vec![29, 30, 31]),
             ("jem", 9311, 2, 1, "峨嵋派", None, vec![80]),
             ("jwd", 9312, 4, 0, "武当派", None, vec![153]),
+            ("jsl", 9313, 0, 0, "少林派", None, vec![10, 14]),
+            ("jwu", 9314, 1, 0, "五毒教", None, vec![63, 65]),
+            ("jcy", 9315, 2, 1, "翠烟门", None, vec![99, 102]),
+            ("jkl", 9316, 4, 0, "昆仑派", None, vec![169, 179]),
+            ("jgb", 9317, 3, 0, "丐帮", None, vec![119, 122]),
         ] {
             let mut s = enter_with(&world, acct, series, sex);
             with_role(&world, acct, |r| r.stats.level = 10);
@@ -4441,6 +4456,9 @@ mod tests {
             if let Some(prefix) = skill_msg {
                 has(&all, prefix);
                 has(&all, "Phích Lịch Đạn");
+            }
+            if id >= 9313 {
+                has(&all, "msg Hoan nghênh bạn");
             }
         }
 
