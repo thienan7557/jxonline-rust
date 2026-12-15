@@ -2230,3 +2230,79 @@ Kỳ vọng cũ đổi vì mana: chỉ helper `allowed` trong `skill_eqt_limit_g
 - Giáp vật lý (`m_PhysicsArmor`) và phản damage chưa có.
 
 Commit local-only, chưa push.
+
+## M-obj4 — kiểm kê lại obj Box/Prop của toàn bộ map đã nạp hiện tại; 0 script thiếu, bổ sung test phủ mọi script obj thật
+
+### 1. Kiểm kê lại trước khi xử lý (python đọc `Region_S` section 3 + `ObjData.txt`, đúng layout `KSPObj` 24 byte và so khớp `\`/`/` + ASCII case-insensitive như `DataRoot`)
+
+- Phạm vi: `WorldSet.ini` có **60 slot**; **56 slot** có `.wor` (thiếu 63/64/88/89); **55 map** có thư mục region để quét (world 100 `中原北区\朱仙镇` thiếu thư mục region như M-obj2), trong đó **29 world** có instance Box/Prop. Không có map nào được nạp thêm sau M-obj3 (mọi commit T2-2a..T2-4b là tổ tiên của M-obj2/M-obj3): tập map và 280 instance y hệt số M-obj2/M-obj3.
+- Tổng hiện tại: **280 instance** Box/Prop = Box **128** instance (**100** script distinct) + Prop **152** instance (151 có script path / **70** script distinct; 1 instance template 283 `亮银矿` world 78 `(43598,102469)` không có script path trong `Region_S` như M-obj2).
+- So với repo `data/server/script`: cả **279/279 script path** đều tìm thấy file tương ứng (170 script distinct, 100 Box + 70 Prop); **không có script nào thiếu** trước lát này. File Lua repo: **957** (`git -c core.quotepath=false ls-files 'data/server/script/*.lua' | wc -l` = 957; `find data/server/script -name '*.lua' | wc -l` = 957), không thêm/xóa file Lua nào.
+
+| Kind | Nhóm thư mục | Instance | Distinct script | Thiếu distinct trước | Thiếu instance trước | Đã port | Thiếu sau |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Box | `obj/Obj` | 97 | 76 | 0 | 0 | 0 | 0 |
+| Box | `地图Obj` | 21 | 20 | 0 | 0 | 0 | 0 |
+| Box | `trap` | 3 | 3 | 0 | 0 | 0 | 0 |
+| Box | `missions/citywar_global` (`citybulletin.lua`) | 7 | 1 | 0 | 0 | 0 | 0 |
+| **Box tổng** | | **128** | **100** | **0** | **0** | **0** | **0** |
+| Prop | `obj/Obj` | 127 | 54 | 0 | 0 | 0 | 0 |
+| Prop | `地图Obj` | 24 | 16 | 0 | 0 | 0 | 0 |
+| Prop | `trap` | 0 | 0 | 0 | 0 | 0 | 0 |
+| **Prop tổng** | | **151** (+1 không script) | **70** | **0** | **0** | **0** | **0** |
+| **Tổng** | | **280** | **170** | **0** | **0** | **0** | **0** |
+
+- Chi tiết theo từng world có instance (cột Box/Prop distinct là distinct trong từng world; toàn cục Box 100 do `citybulletin.lua` dùng chung ở 3 world 1/11/37 nên cột distinct theo world cộng lại 102):
+
+| World | Box inst | Box distinct | Box thiếu | Prop inst (có script) | Prop distinct | Prop thiếu | Prop không script |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 4 | 3 | 0 | 7 | 5 | 0 | 0 |
+| 53 | 8 | 8 | 0 | 2 | 2 | 0 | 0 |
+| 54 | 8 | 8 | 0 | 2 | 2 | 0 | 0 |
+| 55 | 1 | 1 | 0 | 1 | 1 | 0 | 0 |
+| 56 | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
+| 59 | 4 | 4 | 0 | 2 | 2 | 0 | 0 |
+| 66 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 67 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 68 | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
+| 70 | 12 | 5 | 0 | 15 | 3 | 0 | 0 |
+| 74 | 12 | 3 | 0 | 0 | 0 | 0 | 0 |
+| 78 | 8 | 5 | 0 | 14 | 8 | 0 | 1 |
+| 80 | 2 | 2 | 0 | 5 | 5 | 0 | 0 |
+| 81 | 6 | 6 | 0 | 2 | 2 | 0 | 0 |
+| 82 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 90 | 1 | 1 | 0 | 12 | 5 | 0 | 0 |
+| 92 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 101 | 4 | 4 | 0 | 2 | 2 | 0 | 0 |
+| 25 | 10 | 8 | 0 | 2 | 2 | 0 | 0 |
+| 11 | 12 | 12 | 0 | 12 | 6 | 0 | 0 |
+| 13 | 4 | 4 | 0 | 2 | 2 | 0 | 0 |
+| 49 | 0 | 0 | 0 | 2 | 2 | 0 | 0 |
+| 103 | 0 | 0 | 0 | 35 | 4 | 0 | 0 |
+| 183 | 1 | 1 | 0 | 2 | 2 | 0 | 0 |
+| 154 | 1 | 1 | 0 | 20 | 3 | 0 | 0 |
+| 131 | 2 | 2 | 0 | 2 | 2 | 0 | 0 |
+| 115 | 0 | 0 | 0 | 1 | 1 | 0 | 0 |
+| 1 | 10 | 7 | 0 | 5 | 5 | 0 | 0 |
+| 37 | 10 | 9 | 0 | 4 | 4 | 0 | 0 |
+| **Tổng** | **128** | **102 theo world / 100 toàn cục** | **0** | **151** (+1 không script) | **70** | **0** | **1** |
+
+- Nhóm map mới được nêu (13 Nga Mi, 49 Thiên Nhẫn, 103 Thiếu Lâm, 183 Ngũ Độc, 154 Thúy Yên, 131 Côn Lôn, 115 Cái Bang, 109/186/16/161 map con, 1 Phụng Tường, 101 Đạo Hương, 37 Biện Kinh): 109/186/16/161 có 0 instance obj; các map còn lại đều đã có 100% script path trong repo. Không có script mới nào cần port nên không có file/thay thế/cắt API mới ở lát này (các Include/cắt `ShowLadder`/`AddNote`/`citybulletin`/tên phái/`SetRevPos`/`GetTimerId` của M-obj3 giữ nguyên).
+
+### 2. Thay đổi
+
+- Không sửa engine, không sửa `Region_S`/`ObjData.txt`/settings, không nạp map mới, không thêm/xóa script Lua, không có Include phụ mới. Chỉ thêm test hồi quy/phủ dữ liệu thật và cập nhật báo cáo.
+
+### 3. Test chứng minh
+
+- `lua_vm::tests::obj4_loaded_world_obj_scripts_all_exist_and_run_main` (mới): quét thật `world::load_worlds` + `region::load_map` + `ObjTemplateTable::load` trên `data/server`, gom mọi instance Box/Prop → đúng **280 instance**, **170 script distinct**; mỗi file phải mở được từ `DataRoot` (file có BOM thì body UTF-8 hợp lệ) và `run_script(..., "main")` trả `Ok` với nhân vật mặc định (không `fail lua`). Phủ toàn bộ script obj của 29 world, gồm cả các map mới nêu trên.
+- `listen::tests::obj4_new_map_box_objs_run_over_protocol` (mới, map thật 101+131): Box `稻香村_告示牌` → `dlg_text Đạo Hương thôn` + `ok obj`; Box `稻香村_告示牌1` (ShowLadder đã cắt) → `ok obj`, không `fail lua`; Box `路标_昆仑派to龙门镇` (world 131) → `dlg_text Đi Long Môn trấn ` + `ok obj`.
+- `listen::tests::obj4_new_map_prop_chests_run_over_protocol` (mới, map thật 103+115): Prop `少林派储物箱1` với phái `少林派` → `msg Tính năng rương chứa đồ chưa mở.` + `ok obj` + `rev_pos == (103,51)`; Prop `丐帮储物箱1` (world 115) với phái `丐帮` → cùng thông điệp + `ok obj` + `rev_pos == (115,53)`.
+- `listen::tests::obj4_map_obj_without_script_still_fails_not_interactive_without_state_change` (mới, map thật 78): instance Prop template 283 `亮银矿` không script path → `obj <id>` trả `fail not_interactive`, `state_sig` trước/sau bằng nhau.
+- Hồi quy chạy lại (xanh): `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time`, `real_tangmen_portal_objs_return_to_the_saved_point_once_over_protocol`, `baling_task_47_runs_through_the_jade_obj_over_protocol`, 4 test `obj3_ported_*`, `obj_command_is_ignored_without_login_or_enter_and_rejects_bad_ids`, `tangmen_map_objs_load_from_real_data_including_the_two_portal_instances`.
+
+### 4. Kết luận / còn lại
+
+- **Thiếu trước = 0, thiếu sau = 0** trên toàn bộ 55 map đã nạp (29 world có obj): không có file nào phải port; `obj <id>` không còn script thiếu trong repo. Còn đúng 1 instance Prop template 283 `亮银矿` world 78 không có script path (vẫn `fail not_interactive` như M-obj2, không phải thiếu file).
+- `HANDOFF.md`: đã đọc, không có câu nào nói script obj còn thiếu; không sửa.
+- Gate và commit local-only, chưa push (kết quả ở báo cáo worker / cuối lát).

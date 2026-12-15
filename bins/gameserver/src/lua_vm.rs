@@ -4536,6 +4536,44 @@ mod tests {
     }
 
     #[test]
+    fn obj4_loaded_world_obj_scripts_all_exist_and_run_main() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let templates = crate::objects::ObjTemplateTable::load(&root);
+        let slots = crate::world::load_worlds(&root);
+        let mut instances = 0usize;
+        let mut scripts = std::collections::BTreeSet::new();
+        let mut worlds = HashMap::new();
+        for slot in &slots {
+            let Some(map) = crate::region::load_map(&root, slot) else { continue };
+            if matches!(slot.state, crate::world::WorldState::Loaded { .. }) {
+                worlds.insert(slot.id, (map.spawn_x, map.spawn_y));
+            }
+            for obj in &map.objs {
+                let Some(template) = templates.get(obj.template) else { continue };
+                if !matches!(template.kind, crate::objects::ObjKind::Box | crate::objects::ObjKind::Prop) {
+                    continue;
+                }
+                instances += 1;
+                if !obj.script.is_empty() {
+                    scripts.insert(obj.script.clone());
+                }
+            }
+        }
+        assert_eq!(instances, 280, "all loaded Box/Prop instances");
+        assert_eq!(scripts.len(), 170, "distinct Box/Prop scripts in loaded maps");
+        for script in &scripts {
+            let bytes = root.read(script).unwrap_or_else(|e| panic!("{script}: {e}"));
+            if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                assert!(std::str::from_utf8(&bytes[3..]).is_ok(), "{script}: UTF-8 body expected");
+            }
+            let mut pv = grant_view(&tables, 0, 0);
+            let out = run_script(&root, &tables, &worlds, script, "main", &mut pv);
+            assert!(out.is_ok(), "{script}: {out:?}");
+        }
+    }
+
+    #[test]
     fn set_rev_pos_one_arg_uses_current_world_and_two_args_keep_world_idx() {
         let Some(real) = server_data() else { return };
         let tables = PlayerTables::load(&real);

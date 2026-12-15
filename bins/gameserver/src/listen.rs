@@ -7263,4 +7263,76 @@ end\n",
         with_role(&world, "obj3tm", |r| assert_eq!(r.stats.rev_pos, (25, 15)));
     }
 
+    #[test]
+    fn obj4_new_map_box_objs_run_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[101, 131]);
+        let mut s = enter_game(&world, "obj4box", "Obj4box");
+
+        let (notice_id, nx, ny) = obj_by_script_in(&world, 101, r"\obj\稻香村_告示牌.lua");
+        with_role(&world, "obj4box", |r| (r.world, r.x, r.y) = (101, nx, ny));
+        let out = command(&format!("obj {notice_id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Đạo Hương thôn\n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+
+        let (ladder_id, lx, ly) = obj_by_script_in(&world, 101, r"\obj\稻香村_告示牌1.lua");
+        with_role(&world, "obj4box", |r| (r.world, r.x, r.y) = (101, lx, ly));
+        let out = command(&format!("obj {ladder_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "ShowLadder cut must still run: {out}");
+        assert!(!out.contains("fail lua"), "{out}");
+
+        let (sign_id, sx, sy) = obj_by_script_in(&world, 131, r"\obj\路标_昆仑派to龙门镇.lua");
+        with_role(&world, "obj4box", |r| (r.world, r.x, r.y) = (131, sx, sy));
+        let out = command(&format!("obj {sign_id}"), &mut s, &world);
+        assert!(out.contains("dlg_text Đi Long Môn trấn \n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+    }
+
+    #[test]
+    fn obj4_new_map_prop_chests_run_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[103, 115]);
+        let mut s = enter_game(&world, "obj4prop", "Obj4prop");
+
+        let (shaolin_id, sx, sy) = obj_by_script_in(&world, 103, r"\obj\少林派储物箱1.lua");
+        with_role(&world, "obj4prop", |r| {
+            (r.world, r.x, r.y) = (103, sx, sy);
+            r.stats.faction = "少林派".into();
+        });
+        let out = command(&format!("obj {shaolin_id}"), &mut s, &world);
+        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj4prop", |r| assert_eq!(r.stats.rev_pos, (103, 51)));
+
+        let (gaibang_id, gx, gy) = obj_by_script_in(&world, 115, r"\obj\丐帮储物箱1.lua");
+        with_role(&world, "obj4prop", |r| {
+            (r.world, r.x, r.y) = (115, gx, gy);
+            r.stats.faction = "丐帮".into();
+        });
+        let out = command(&format!("obj {gaibang_id}"), &mut s, &world);
+        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "obj4prop", |r| assert_eq!(r.stats.rev_pos, (115, 53)));
+    }
+
+    #[test]
+    fn obj4_map_obj_without_script_still_fails_not_interactive_without_state_change() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[78]);
+        let found = world
+            .objs
+            .iter()
+            .find(|o| o.world == 78 && o.template == 283 && o.script.is_empty())
+            .expect("亮银矿 instance without script");
+        assert_eq!(found.kind, crate::objects::ObjKind::Prop);
+        assert_eq!(found.name, "亮银矿");
+        assert!(!found.interactive());
+        let (id, x, y) = (found.id, found.x, found.y);
+        let mut s = enter_game(&world, "obj4none", "Obj4none");
+        with_role(&world, "obj4none", |r| (r.world, r.x, r.y) = (78, x, y));
+        let before = with_role(&world, "obj4none", |r| state_sig(r));
+        assert_eq!(command(&format!("obj {id}"), &mut s, &world), "fail not_interactive\n");
+        with_role(&world, "obj4none", |r| assert!(state_sig(r) == before));
+    }
+
 }
