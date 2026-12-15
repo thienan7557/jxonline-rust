@@ -2379,3 +2379,60 @@ Commit local-only, chưa push.
 - `bins/gameserver/src/combat.rs`: thêm hằng `MIN_HIT_PERCENT = 5`, `MAX_HIT_PERCENT = 95`; tách `hit_percent(ar, def)` (clamp `[5, 95]`, thay `clamp(30, 95)` cũ) và `check_hit_target` gọi lại helper đó. Không đổi công thức tỉ lệ, seed RNG, hay đường damage. AR/DV từng chiều giữ nguyên: người chơi → quái `role.stats.attack_rating()` vs `npc.def` (`listen.rs:2324`), quái → người chơi `npc.ar` vs `role.stats.defense()` (`combat.rs:733`).
 - Mới `combat::tests::hit_percent_clamps_to_cpp_min_max_and_check_hit_target_uses_it`: thô <5 (0/100, 4/96) kẹp 5; 5/95 và 6/94 giữ 5/6; vùng cũ bị kẹp 30 (15/85, 29/71) nay đúng thô; 30/70, 40/60 không đổi; trần 95; đối chiếu `check_hit_target` theo seed có `rng_percent` đúng biên (4 trúng/5 trượt ở 5%, 14 trúng/15+20 trượt ở 15%, 39/40 ở 40%, 94/95 ở 95%).
 - Không phải đổi setup test cũ nào: toàn bộ `cargo test --workspace` xanh (186 test gameserver, 0 fail). Ghi chú lệch còn lại ngoài phạm vi: ca `ar + def == 0` gốc cho 50%, Rust hiện cho 0 → kẹp 5%, chưa sửa ở lát này.
+
+
+## M-mgr — quản lý player trong mission và bảng `PlayerIndex`
+
+### Ngữ nghĩa gốc đã chốt
+
+Trích `original-jxonline-minhphung/shared/Core/Src/` và header thật `server clone/server1/script/missions/宋金战场pk战/宋金战场头文件.lua` (chỉ đọc).
+
+| Điểm | Gốc | Vị trí |
+|---|---|---|
+| `AddMSPlayer` | 3 tham số `(mission, playerIndex, group)`; 2 tham số `(mission, group)` lấy player từ global `PlayerIndex`. Bỏ qua khi `mission < 0`, `index <= 0`, `group < 0`, mission chưa tồn tại trong subworld của script, hoặc slot trống (`m_dwID == 0`). Không tạo mission | `ScriptFuns.cpp` `LuaAddMissionPlayer`, `KMission.h` `AddPlayer` |
+| Xoá player | Tên đăng ký trong gốc là **`DelMSPlayer`** (comment trong C++ ghi `RemoveMSPlayer`, script server1 gọi `DelMSPlayer`). Cùng cách đọc tham số; `group` không tham gia tìm, xoá theo `PlayerIndex` | `ScriptFuns.cpp` `LuaRemoveMissionPlayer`, bảng đăng ký `{"DelMSPlayer", LuaRemoveMissionPlayer}` |
+| Mission đích | id là tham số tường minh; subworld lấy từ global `SubWorldIndex` gán lúc bắt đầu lượt chạy, `NewWorld` giữa lượt không đổi nó | `GetSubWorldIndex`, `KPlayer::ExecuteScript` |
+| `GetMSIdxGroup` | `(mission, dataIndex)` → group của phần tử có data index đó, 0 nếu không có | `LuaGetPlayerMissionGroup` |
+| `GameOver` | **Không phải hàm engine**: là hàm Lua của header. Duyệt `GetNextPlayer(1, idx, 0)`, gán `PlayerIndex = pidx`, trả camp, `SetLogoutRV(0)`, đặt điểm hồi sinh, `NewWorld(44, …)` theo group. Nó không xoá mission; gốc xoá mission ở `CloseMission` (chạy `EndMission` của script → `EndMission` gọi `GameOver()` → `StopMission` + `Remove`) | header dòng 65-105, `LuaCloseMission` |
+| Luồng gia nhập | `InitMission` chỉ mở báo danh (timer 4, `MS_STATE = 1`). `AddMSPlayer(1,1)` / `AddMSPlayer(1,2)` được gọi từ `SJ_JoinS` / `SJ_JoinJ` của header (NPC chủ quản gọi khi nộp phí hoặc khi `CheckLastBattle` cho vào lại) | header dòng 223-273 |
+| `PlayerIndex` | Slot trong `Player[MAX_PLAYER]`, bắt đầu từ 1, cấp ở `KPlayerSet::Add`, trả ở `RemoveQuiting`/`RemoveLoginTimeOut` (đồng thời `m_MissionArray.RemovePlayer(nIndex)`). **Không phải slot trống thấp nhất**: `KLinkArray::Insert` chèn vào đầu free list nên slot vừa trả được dùng lại trước (LIFO); lúc đầu ra 1, 2, 3… | `KPlayerSet.cpp:46-53,109,143-170,376-410`, `KLinkArray.cpp` `Insert` |
+| Global theo loại lượt chạy | talk/choose/trap/timer nhân vật: `KPlayer::ExecuteScript` gán `PlayerIndex`, `PlayerId`, `SubWorldIndex`. Obj: `KObj::ExecScript` gán `PlayerIndex`, `PlayerId`, `ObjIndex`. Timer mission: `KMission::ExecuteScript` chỉ gán `SubWorldIndex`, không gán `PlayerIndex` | `KPlayer.cpp:4620-4730`, `KObj.cpp:1167-1199`, `KMission.cpp` |
+
+### Mô hình Rust
+
+- `lua_vm::PlayerDirectory` nằm trong `MissionState` (field của `World`, cùng mutex `missions`): index → (account, character_id, name). `MissionState::bind_player` cấp slot ở `selectchar`/`enter` (`listen.rs::select_role`), và cấp lười trước lượt chạy script của role dựng thẳng vào map `accounts`. `release_player` chạy ở `close_session` (logout, quit, mất kết nối): trả slot theo LIFO và xoá index khỏi mọi mission. Đổi nhân vật trong cùng account trả slot cũ rồi cấp mới.
+- Mỗi lượt chạy tra index của chính role qua tên trong view và gán global `PlayerIndex` trước khi nạp script. Timer mission chạy với view không tên nên không có `PlayerIndex`, như gốc. Chữ ký `run_script*` và `ScriptWorldEnv` không đổi.
+- `Mission.players` mang `data_index` tăng dần, nên `GetNextPlayer` giữ thứ tự gia nhập và không nhảy người khi `DelMSPlayer` ngay trong vòng lặp. Khoá world của các hàm mission chốt ở đầu lượt chạy (tương đương `SubWorldIndex`).
+- Đã đăng ký: `AddMSPlayer`, `DelMSPlayer`, `RemoveMSPlayer` (alias), `GetMSIdxGroup`. `AddMSPlayer` chống trùng theo index (gốc không chống trùng).
+- `GetName` / `SetLogoutRV`: index của role online khác caller → tên role đó / ghi `logout_rv` lên role đó (qua `ScriptOutcome::logout_rv_writes`, khớp cả account lẫn character_id); slot đã trả → `""` / không ghi ai; index của caller hoặc index chưa từng cấp → giữ hành vi M5.2-fix. `logout_rv` vẫn chỉ là trường in-memory trên stats, không thêm cột DB.
+- `Msg2MSAll` chuyển người nhận từ index sang role qua directory (trước đây so index với `character_id`).
+
+### Header đã port
+
+- `data/server/宋金战场头文件.lua` (UTF-8 BOM, CRLF). Ba script 宋金 trong repo gọi `Include("宋金战场头文件.lua")` bằng tên trần, `DataRoot` phân giải từ gốc `data/server`, nên file đặt ở gốc; không sửa ba script.
+- Chuỗi TCVN3 giải bằng `TCVN3_TABLE` của `vi_overlay.rs` (0 byte ngoài bảng), comment GBK giữ chữ Hán.
+- Giữ: toàn bộ hằng, `sj_aryItems`, `GameOver`, `SJ_JoinS`, `SJ_JoinJ`, `CheckLastBattle`, `GetMinAndSec`, `CheckShowKing`.
+- Cắt cả hàm: `WinBonus` (thưởng, repute, lead exp), `ShowTheKing` (`HideNpc`, `Msg2MSGroup`, tin toàn server), `CheckGoFight` (gọi `RunMission(1)` chưa có), `GiveBackBonus` (gọi `Earn` dưới `PlayerIndex` của người khác; `Earn` chưa tra role đích nên sẽ cộng tiền N lần cho caller).
+- Cắt từng dòng trong hàm giữ lại (hàm engine chưa có): `SetCreateTeam`, `SetDeathScript`, `SetPunish`, `SetPKFlag`, `ForbidChangePK`, `LeaveTeam`, `SetTempRevPos`.
+
+### Lớp nào thắng ở `GameOver`
+
+`run_script_with_env` gọi `register_jx_api` (đặt global `GameOver` = hook Rust) **trước** `exec_chunk` của script. `Include` header chạy trong `exec_chunk` và định nghĩa `function GameOver()`, ghi đè global: **hàm Lua của header thắng**. Script không Include header (hoặc Include hỏng) vẫn gặp hook Rust, hook này đóng mission như M5.2.
+
+### Test
+
+- `lua_vm::tests::real_songjin_header_loads_and_drives_add_del_ms_player_and_game_over`: header thật nạp không lỗi, hằng và hàm sẵn sàng; `SJ_JoinS`/`SJ_JoinJ` đưa hai role vào đúng group; chống trùng, index offline và mission chưa có đều no-op; `DelMSPlayer` 3 tham số và `RemoveMSPlayer` 2 tham số; `GameOver` của header duyệt đủ hai người kể cả khi `NewWorld(44)` ở người đầu; không có header thì hook Rust đóng mission.
+- `lua_vm::tests::getname_and_set_logout_rv_resolve_another_role_through_player_index`: `OnLeave` của script thật trong repo với `RoleIndex` của B → tên B, ghi B, không ghi A; index của chính A; index đã trả.
+- `lua_vm::tests::player_directory_allocates_from_one_reuses_last_freed_and_leaves_missions`, `lua_vm::tests::mission_player_removal_keeps_data_indexes_stable_while_iterating`.
+- `listen::tests::mission_players_added_over_protocol_resolve_by_player_index_and_leave_on_logout`: đăng nhập thật, script NPC của A thêm A rồi B (B có index nhỏ hơn, `character_id` khác index), duyệt ra A/1 B/2; `Msg2MSAll` tới A, B, không tới C; timer mission ghi `logout_rv` lên B; B logout rời mission, D nhận lại slot của B mà không thừa hưởng mission.
+- Test M5.2/M5.2-fix xanh nguyên văn, không đổi kỳ vọng nào.
+
+### Giới hạn còn lại
+
+- Chỉ `GetName` và `SetLogoutRV` tra role theo `PlayerIndex`. `SetFightState`, `NewWorld`, `SetRevPos`, `SetCurCamp`, `GetCamp`, `SetTaskTemp`, `Earn`, `Msg2Player`… vẫn tác động lên view của caller. Vì vậy `GameOver` của header duyệt đúng người và tắt `logout_rv` đúng người, nhưng trả camp / hồi sinh / warp về world 44 hiện rơi vào caller; `RunMission` chỉ bật `fight_state` cho caller. Cần một lát riêng trước khi mở chiến trường cho người chơi.
+- `CloseMission` vẫn như M5.2: xoá mission, không chạy `EndMission` như gốc.
+- `DelMSPlayer`, logout và đổi world không gọi `OnLeave`; đổi world không tự rời mission (gốc rời ở `KNpc::ChangeWorld`).
+- `PlayerId`, `ObjIndex`, `SubWorldIndex` chưa gán thành global Lua.
+- Ghi `logout_rv` chéo role có thể bị đè nếu role đích đang có lượt script chạy dở từ snapshot stats cũ (cùng mô hình snapshot/ghi lại sẵn có của `run_role_script`).
+
+Commit local-only, chưa push.

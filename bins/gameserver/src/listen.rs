@@ -799,6 +799,7 @@ fn close_session(world: &World, session: &mut Session, disconnected: bool) -> bo
                         Some(snapshot(role, world.frames.load(Ordering::Relaxed)));
                 }
                 account.role = None;
+                world.missions.lock().expect("missions").release_player(name);
             }
         }
     }
@@ -1032,6 +1033,11 @@ fn run_role_script(
             .get(acct_name)
             .and_then(|a| a.role.as_ref())
             .ok_or_else(|| "enter first".to_string())?;
+        world
+            .missions
+            .lock()
+            .expect("missions")
+            .bind_player(acct_name, role.character_id, &role.name);
         ScriptPlayerView {
             name: role.name.clone(),
             world: role.world,
@@ -1042,8 +1048,9 @@ fn run_role_script(
         }
     };
     let outcome = run_view_script(world, &mut pv, script, func, sel)?;
-    if !outcome.mission_messages.is_empty() {
+    if !outcome.mission_messages.is_empty() || !outcome.logout_rv_writes.is_empty() {
         let mut accounts = world.accounts.lock().expect("accounts");
+        apply_logout_rv_writes(&mut accounts, &outcome.logout_rv_writes);
         deliver_mission_messages(world, &mut accounts, &outcome.mission_messages);
     }
     Ok((
@@ -1104,6 +1111,18 @@ fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
     }
 }
 
+fn apply_logout_rv_writes(accounts: &mut HashMap<String, Account>, writes: &[(String, i64, i32)]) {
+    for (account, character_id, value) in writes {
+        if let Some(role) = accounts
+            .get_mut(account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == *character_id)
+        {
+            role.stats.logout_rv = *value;
+        }
+    }
+}
+
 fn deliver_mission_messages(
     world: &World,
     accounts: &mut HashMap<String, Account>,
@@ -1123,7 +1142,10 @@ fn deliver_mission_messages(
                 continue;
             };
             if (*mission_world == 0 || role.world == *mission_world)
-                && recipients.contains(&(role.character_id as u64))
+                && missions
+                    .directory
+                    .index_of_character(role.character_id)
+                    .is_some_and(|index| recipients.contains(&(index as u64)))
             {
                 role.pending_msgs.push(text.clone());
                 role.stat_dirty = true;
@@ -1173,7 +1195,8 @@ fn run_view_script(
 
 fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
     let mut pending_mission_msgs: Vec<(i32, i32, String)> = Vec::new();
-    for acc in accounts.values_mut() {
+    let mut pending_logout_rv: Vec<(String, i64, i32)> = Vec::new();
+    for (acct_name, acc) in accounts.iter_mut() {
         let Some(role) = acc.role.as_mut() else {
             continue;
         };
@@ -1189,6 +1212,11 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             eprintln!("timer {} of {} has no TimerTask.txt script", timer.id, role.name);
             continue;
         };
+        world
+            .missions
+            .lock()
+            .expect("missions")
+            .bind_player(acct_name, role.character_id, &role.name);
         let mut pv = ScriptPlayerView {
             name: role.name.clone(),
             world: role.world,
@@ -1213,6 +1241,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
         if !commit_change(world, role, before) {
             continue;
         }
+        pending_logout_rv.extend(outcome.logout_rv_writes);
         role.pending_msgs.extend(outcome.messages);
         match outcome.dialog {
             Some(LuaDialog::Select { text, .. }) if !text.is_empty() => role.pending_msgs.push(text),
@@ -1233,6 +1262,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
         }
         role.stat_dirty = true;
     }
+    apply_logout_rv_writes(accounts, &pending_logout_rv);
     deliver_mission_messages(world, accounts, &pending_mission_msgs);
 }
 
@@ -1291,6 +1321,7 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
             }
         };
         apply_world_effects(world, &mut outcome, now);
+        apply_logout_rv_writes(accounts, &outcome.logout_rv_writes);
         deliver_mission_messages(world, accounts, &outcome.mission_messages);
     }
 }
@@ -1388,6 +1419,11 @@ fn select_role(
     };
     let role = load_role(world, &row);
     let reply = format!("ok {} {} {} {}\n", role.name, role.world, role.x, role.y);
+    world
+        .missions
+        .lock()
+        .expect("missions")
+        .bind_player(name, role.character_id, &role.name);
     record.role = Some(role);
     session.selected = Some(target_id);
     reply
@@ -6601,6 +6637,101 @@ end\n",
         fire(130);
         assert_eq!(world.missions.lock().expect("missions").get_value(53, 1, 1), 2);
         assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.len()), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mission_players_added_over_protocol_resolve_by_player_index_and_leave_on_logout() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-mission-mgr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/join.lua"),
+            "function main()\n\
+  SetMissionV(1, 1)\n\
+  local me = PlayerIndex\n\
+  AddMSPlayer(1, 1)\n\
+  for i = 1, 16 do\n\
+    PlayerIndex = i\n\
+    if GetName() == 'MgrB' then AddMSPlayer(1, i, 2) SetLogoutRV(1) break end\n\
+  end\n\
+  local s, idx, p = '', 0, 0\n\
+  for n = 1, 16 do\n\
+    idx, p = GetNextPlayer(1, idx, 0)\n\
+    if idx == 0 then break end\n\
+    PlayerIndex = p\n\
+    s = s..GetName()..'/'..GetMSIdxGroup(1, idx)..' '\n\
+  end\n\
+  PlayerIndex = me\n\
+  Msg2Player(s..'#'..GetMSPlayerCount(1, 0))\n\
+  Msg2MSAll(1, 'roster')\n\
+end\n",
+        )
+        .expect("script");
+        std::fs::write(
+            dir.join("script/leave.lua"),
+            "function OnTimer()\nPlayerIndex = 1\nSetLogoutRV(0)\nend\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        world.player_tables.timer_scripts =
+            Arc::new(HashMap::from([(9, r"\script\leave.lua".to_string())]));
+        world.npcs.lock().expect("npcs").push(script_npc(9401, r"\script\join.lua"));
+
+        let mut filler = Session::default();
+        assert_eq!(command("register zz pw", &mut filler, &world), "ok register\n");
+        assert_eq!(command("login zz pw", &mut filler, &world), "ok\n");
+        for name in ["FillOne", "FillTwo"] {
+            assert!(command(&format!("createchar {name}"), &mut filler, &world).contains("ok createchar"));
+        }
+        assert_eq!(command("logout", &mut filler, &world), "ok logout\n");
+
+        let mut b = enter_role(&world, "gb", "MgrB");
+        let mut a = enter_role(&world, "ga", "MgrA");
+        let _c = enter_role(&world, "gc", "MgrC");
+        let index_of = |acct: &str| {
+            world.missions.lock().expect("missions").directory.index_of_account(acct)
+        };
+        assert_eq!((index_of("gb"), index_of("ga"), index_of("gc")), (Some(1), Some(2), Some(3)));
+        let id_b = with_role(&world, "gb", |r| r.character_id);
+        assert_ne!(id_b, 1, "PlayerIndex is a slot, not the character id");
+
+        let out = command("talk 9401", &mut a, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        assert!(out.contains("msg MgrA/1 MgrB/2 #2\n"), "{out}");
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.next_player(53, 1, 0, 0), (1, 2));
+            assert_eq!(missions.next_player(53, 1, 1, 0), (2, 1));
+            assert_eq!(missions.next_player(53, 1, 2, 0), (0, 0));
+        }
+        assert_eq!(with_role(&world, "gb", |r| r.stats.logout_rv), 1, "SetLogoutRV landed on B");
+        assert_eq!(with_role(&world, "ga", |r| r.stats.logout_rv), 0, "SetLogoutRV did not hit A");
+        let roster = |acct: &str| with_role(&world, acct, |r| r.pending_msgs.iter().filter(|m| *m == "roster").count());
+        assert_eq!((roster("ga"), roster("gb"), roster("gc")), (1, 1, 0));
+
+        world.missions.lock().expect("missions").start_timer(53, 1, 9, 10, 100);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_mission_timers(&world, &mut accounts, 110);
+        }
+        assert_eq!(with_role(&world, "gb", |r| r.stats.logout_rv), 0, "mission timer script wrote B by index");
+
+        assert_eq!(command("logout", &mut b, &world), "ok logout\n");
+        assert_eq!(index_of("gb"), None);
+        assert_eq!(world.missions.lock().expect("missions").player_count(53, 1, 0), 1);
+        assert_eq!(world.missions.lock().expect("missions").next_player(53, 1, 0, 0), (1, 2));
+
+        let _d = enter_role(&world, "gd", "MgrD");
+        assert_eq!(index_of("gd"), Some(1), "the freed slot is reused first");
+        assert_eq!(
+            world.missions.lock().expect("missions").recipients(53, 1),
+            vec![2],
+            "the new owner of the slot does not inherit the mission"
+        );
+        let _b = relog(&world, "gb", "MgrB");
+        assert_eq!(index_of("gb"), Some(4));
         let _ = std::fs::remove_dir_all(dir);
     }
 
