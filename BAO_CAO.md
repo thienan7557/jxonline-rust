@@ -97,22 +97,41 @@
 - Sửa: thêm cờ `ScriptOutcome.bag_changed` (`lua_vm.rs`), đặt `true` ngay sau `stats.bag.push(item)` trong `cb_add_item`; `emit_script_outcome` gửi `role.stats.inv_lines()` (gồm `bag …` + `inv_end`) khi cờ bật. `DelItem`/`AddEventItem`/`HaveItem` chỉ đụng `event_items` (không phải `stats.bag`) nên không cần cờ; `cb_add_item` là điểm duy nhất trong `lua_vm.rs` sửa `stats.bag`.
 - Test mới (tầng `command`, chạy `talk`/`choose` qua `run_role_script`): `newbie_task_46_reward_over_protocol_resends_bag_to_client` — chuỗi 小渔 → `choose 0` → 天王帮众 → 小渔, nam nhận 草鞋 (5,0,1) và nữ nhận 绣鞋 (5,2,1); khẳng định phản hồi bước nhận thưởng chứa `bag 0 <uid> 5 <particular> …` trước `inv_end`, và lần nói chuyện sau không gửi lại `inv_end`. Đã kiểm: tắt bước gửi `inv_lines` thì test fail.
 
-## M2.2 — đường về Ba Lăng từ Đường Môn: BLOCKED (điều tra) + vá guard `bag_changed`
+## M2.2 — đường về Ba Lăng từ Đường Môn: `ReturnFromPortal` + điểm xuất phát (schema v5) + guard `bag_changed`
 
-### Điều tra đường về (không cài hàm nào, vì không có đường nào tồn tại trong script)
+### Điều tra (bằng chứng script)
 
-- `ReturnFromPortal`: chỉ xuất hiện ở `data/server/script/Global/Station.lua:140` (`TownPortalFun`), được gọi từ mục menu “返回的地点/TownPortalFun” của NPC 驿站车夫 (ví dụ `西南北区--江津村-驿站车夫对话.lua`). Không script nào trong thư mục Đường Môn hay Ba Lăng gọi nó; đó là ngữ nghĩa “về điểm đã đi qua bằng xe” của hệ Station (M4), không phải cửa ra của Đường Môn. `SetLogoutRV` chỉ có ở `missions/宋金战场pk战`. Không cài hàm thừa.
-- Thư mục script Đường Môn (`西南北区/唐门/**`) có đúng 27 file, **toàn trap, không có NPC**. Trap duy nhất đi ra ngoài môn phái là `唐门to成都.lua` → `NewWorld(11, 3224, 5433)` (Thành Đô). World 11 không có trong `WorldSet.ini` (không nạp), nên `cb_new_world` trả 0 với “Bản đồ 11 chưa được tải”; nhân vật không rời world 25. Các trap còn lại là cửa trong/ngoài (`SetPos` + `SetFightState`) hoặc vào phòng phụ 26/29–36 (không nạp). Không trap nào dẫn tới world 53.
-- Ba Lăng → Đường Môn chỉ có chiều đi (`巴陵县_唐门弟子对话.lua` `go()`, 驿站车夫 Giang Tân thôn `tag()`); cả hai chỉ `NewWorld(25, 3982, 5235)`.
-- Điểm lưu: `SetRevPos(25,15)` (trong `go()`) đặt `stats.rev_pos = (25,15)`, khớp `RevivePos.ini` [25] điểm 15 = (128896,165856); không có chỗ nào trong gameserver dùng `rev_pos` để dịch chuyển (chưa có luồng chết/hồi sinh), nên `rev_pos` ở Tangmen chỉ trỏ lại Tangmen — không phải điểm đáng tin cậy để “về”.
-- Kết luận: để nhân vật Đường Môn về Ba Lăng cần một trong: (a) nạp world 11 Thành Đô + chuỗi đường tới Ba Lăng (dữ liệu map mới, bị cấm trong lát này); (b) hệ Station/xe ngựa (M4); (c) một đường engine chưa có script (không có bằng chứng script gốc). Chưa chọn — chờ quyết định.
+- Thư mục script Đường Môn trong repo (`西南北区/唐门/**`) có 27 file, toàn trap, không có NPC. Trap duy nhất ra ngoài môn phái là `唐门to成都.lua` → `NewWorld(11, 3224, 5433)` (Thành Đô, world 11 không nạp ⇒ `cb_new_world` trả 0, nhân vật ở lại). Không trap/NPC trong repo dẫn về world 53.
+- `ReturnFromPortal` chỉ có ở `Global/Station.lua:140` (`TownPortalFun`, menu “返回的地点” của 驿站车夫 Giang Tân thôn) trong repo. Tra server1 (chỉ đọc): `server1/script/西南北区/唐门/唐门/obj/西南北区-唐门-传送门1.lua` (“广场传送门1”) và `…-传送门2.lua` (“后门传送门2”) là hai **vật thể (obj)** của Đường Môn, nội dung đều chỉ có `function main(sel) ReturnFromPortal(); end;`. Đây chính là cửa ra của Đường Môn: engine gốc đưa người chơi về điểm họ đã đi qua trước khi vào (Ba Lăng khi đến từ 唐门弟子).
+- `SetRevPos(25,15)` (trong `go()`) đặt điểm hồi sinh = Đường Môn (M3.1 dùng `rev_pos` khi chết); không phải điểm “về”. `SetLogoutRV` chỉ ở `missions/宋金战场pk战`, không liên quan.
+
+### Quyết định ngữ nghĩa `ReturnFromPortal()` (hệ Station đầy đủ thuộc M4.2)
+
+- Điểm quay về = `(world, x, y)` của nhân vật ngay trước lần `NewWorld` thành công gần nhất (điểm xuất phát của lần warp gần nhất; toạ độ đơn vị engine, không nhân 32 lại).
+- `ReturnFromPortal()` (`lua_vm.rs`, `cb_return_from_portal`): nếu đã có điểm (world ≠ 0) và world đó đã nạp (`loaded_worlds`): ghi điểm đang đứng vào điểm quay về, đổi world/x/y, đặt `outcome.warped`, trả 1. Ngược lại trả 0, không đổi gì (không lỗi). **Ping-pong**: lần return cũng ghi lại điểm vừa rời, gọi tiếp sẽ quay lại nơi vừa rời (chấp nhận theo quyết định điều phối; đủ cho khứ hồi Ba Lăng ↔ Đường Môn của tier 1).
+- Ghi điểm xuất phát đặt trong `cb_new_world` (`lua_vm.rs`), không phải ở `listen.rs`: mọi đường warp bằng `NewWorld` (talk/choose, trap `move`) đều đi qua đây và `run_role_script` trả `stats` về role rồi `commit_change` như cũ, nên không cần sửa từng điểm áp warp. `SetPos` (cùng world) và `pending_warp` hồi sinh không ghi điểm quay về. Với trap, điểm ghi là ô trap vừa bước vào (role.x/y đã cập nhật trước khi chạy script).
+- Điểm xuất phát thật của `go()` ở Ba Lăng là vị trí đứng lúc nói chuyện với 唐门侍卫.
+
+### Schema v5
+
+- `characters` thêm 3 cột `return_world`, `return_x`, `return_y` (`INTEGER NOT NULL DEFAULT 0`); `PRAGMA user_version = 5`. `init_schema` (`store.rs`): nhánh 0/1/2 → lên thẳng 5 (cột v3, bảng notes v4, cột v5; thêm helper `add_missing_columns`), nhánh 3 → notes + cột v5, nhánh 4 → cột v5, 5 = no-op, khác = lỗi như cũ. `PersistedCharacter`, INSERT/SELECT/UPDATE (`save_core`), `load_role`/`persist`/tạo nhân vật (`listen.rs`), `CharacterStats.return_pos` (`player.rs`, mặc định `(0,0,0)`), `StateSig` (listen.rs) đều mang trường mới. Không có mirror JSON cho các trường này (mọi trường nhân vật là cột SQLite thường), nên không có blob cũ cần decode.
+- Test migration: `sqlite_migration_v4_to_v5_adds_return_columns_and_preserves_data` (DB v4 dựng tay có đủ dữ liệu + ghi chú, kiểm cột chưa có trước migrate; sau mở: version 5, `load_character == expected` với return = 0, ghi chú còn, lưu điểm return rồi mở lại idempotent); các test cũ đổi sang chuỗi nâng cấp tới 5: `sqlite_migration_v1_to_v5`, `sqlite_migration_v3_to_v5_preserves_data` (giữ nguyên khẳng định giữ dữ liệu), `migrates_existing_v2_rows_once` (thêm round-trip return_*).
+
+### Kích hoạt trong game
+
+- Port 2 script obj vào repo (UTF-8 BOM, nội dung y nguyên bản gốc): `data/server/script/西南北区/唐门/唐门/obj/西南北区-唐门-传送门{1,2}.lua`.
+- **Chưa kích hoạt được trong game**: server chưa có cơ chế tương tác vật thể (obj) — không có lệnh giao thức chạy script obj, và client không gửi click lên obj; NPC trạm không tồn tại ở Đường Môn (cửa ra là obj, không phải NPC). Mục tiêu “nói chuyện NPC trạm → về Ba Lăng” không áp dụng. Kích hoạt qua obj (và menu 驿站车夫 dùng `TownPortalFun`) thuộc M4.2.
+- Bằng chứng khứ hồi bằng script thật:
+  - `lua_vm::tests::return_from_portal_returns_to_last_warp_origin_via_real_tangmen_portal_scripts` (cả hai obj): chưa có điểm ghi → `warped == None`, vị trí không đổi; `go()` ở Ba Lăng → world 25 `(127424,167520)`, điểm quay về `(53,50432,100864)`; portal → `warped == Some((53,50432,100864))`; portal lần nữa → về lại `(25,127424,167520)` (ping-pong); điểm quay về trỏ world chưa nạp (99) → no-op.
+  - `listen::tests::return_from_portal_over_protocol_returns_to_baling_and_survives_relog` (lệnh `talk`/`choose`/`move`/`logout`/`login`/`selectchar`): nhân vật lv10 nói chuyện 唐门侍卫 → `warp 25 127424 167520`, DB lưu `return = (53,50432,100864)`; script portal gắn vào một ô trap giả ở world 25 (chỉ để test, không có trap này trong dữ liệu thật) → `move` ra `warp 53 50432 100864`, DB lưu world 53 và `return = (25,127456,167520)` (ô trap); logout + login + `selectchar` → `ok Portal 53 50432 100864` và `return_pos` còn nguyên.
+  - Đã kiểm: bỏ đăng ký `ReturnFromPortal` thì cả hai test fail.
 
 ### Guard `bag_changed` (MINOR từ M2.3-fix)
 
 - `listen.rs` nhánh trap trong `move`: nếu `outcome.bag_changed` thì gửi `role.stats.inv_lines()` (sau các `msg`, trước `warp`), đúng mẫu `emit_script_outcome`.
 - `listen.rs` nhánh `OnDeath` trong `attack`: bắt `outcome.bag_changed` thành `death_bag_changed`, gửi `inv_lines()` sau `skills_end`, trước `ok attack`.
-- Test đường trap: `trap_script_bag_grant_resends_bag_to_client` (listen.rs) — dựng World mẫu với root script tạm (`\script\bag_trap.lua`: `AddItem(0,5,0,1,0,0)`) gắn vào một ô trap; `move` vào ô → phản hồi chứa `bag 0 …` trước `inv_end`; `move` lại cùng ô (không kích lại trap) không gửi `inv_end`; túi role có đúng 1 món. Đã kiểm: bỏ guard trap thì test fail.
-- Đường `OnDeath`: **chưa có test bao phủ**; đường này cần NPC có script `OnDeath` giết được qua `attack` với bộ máy combat/NPC đầy đủ, hiện test harness `test_world()` không có NPC/combat; chỉ thêm guard (cùng mẫu và cùng cờ như trap).
+- Test đường trap: `trap_script_bag_grant_resends_bag_to_client` (listen.rs) — World mẫu với root script tạm (`\script\bag_trap.lua`: `AddItem(0,5,0,1,0,0)`) gắn vào một ô trap; `move` vào ô → phản hồi chứa `bag 0 …` trước `inv_end`; `move` lại cùng ô không gửi `inv_end`; túi role có đúng 1 món. Đã kiểm: bỏ guard trap thì test fail.
+- Đường `OnDeath`: **chưa có test bao phủ** (cần NPC có script `OnDeath` giết được qua `attack` với bộ máy combat/NPC đầy đủ; `test_world()` không có); chỉ thêm guard cùng mẫu và cùng cờ.
 
 ## M3.1 — hồi sinh sau khi chết về đúng điểm đã lưu (`rev_pos`)
 

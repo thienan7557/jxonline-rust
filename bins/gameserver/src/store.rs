@@ -66,6 +66,9 @@ pub struct PersistedCharacter {
     pub sex: i32,
     pub rev_world: i32,
     pub rev_index: i32,
+    pub return_world: i32,
+    pub return_x: i32,
+    pub return_y: i32,
     pub event_items: HashMap<String, i32>,
 }
 
@@ -310,6 +313,9 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
         sex: row.get("sex")?,
         rev_world: row.get("rev_world")?,
         rev_index: row.get("rev_index")?,
+        return_world: row.get("return_world")?,
+        return_x: row.get("return_x")?,
+        return_y: row.get("return_y")?,
         skills: json_column(row, "skills")?,
         bag: json_column(row, "bag")?,
         equipped: json_column(row, "equipped")?,
@@ -333,6 +339,37 @@ CREATE TABLE IF NOT EXISTS personal_notes (
 );
 ";
 
+const V5_COLUMNS: [(&str, &str); 3] = [
+    ("return_world", "INTEGER NOT NULL DEFAULT 0"),
+    ("return_x", "INTEGER NOT NULL DEFAULT 0"),
+    ("return_y", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+fn add_missing_columns(
+    tx: &rusqlite::Transaction<'_>,
+    additions: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let existing: Vec<String> = {
+        let mut stmt = tx
+            .prepare("PRAGMA table_info(characters)")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+    };
+    for (name, def) in additions {
+        if !existing.iter().any(|c| c == name) {
+            tx.execute(
+                &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                [],
+            )
+            .map_err(db_err)?;
+        }
+    }
+    Ok(())
+}
+
 fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -343,15 +380,6 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
             if version == 0 {
                 tx.execute_batch(SCHEMA_V2).map_err(db_err)?;
             }
-            let existing: Vec<String> = {
-                let mut stmt = tx
-                    .prepare("PRAGMA table_info(characters)")
-                    .map_err(db_err)?;
-                let rows = stmt
-                    .query_map([], |row| row.get::<_, String>(1))
-                    .map_err(db_err)?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
-            };
             let additions = [
                 ("faction", "TEXT NOT NULL DEFAULT ''"),
                 ("camp", "INTEGER NOT NULL DEFAULT 0"),
@@ -369,18 +397,11 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                 ("tasks", "TEXT NOT NULL DEFAULT '{}'"),
                 ("event_items", "TEXT NOT NULL DEFAULT '{}'"),
             ];
-            for (name, def) in additions {
-                if !existing.iter().any(|c| c == name) {
-                    tx.execute(
-                        &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
-                        [],
-                    )
-                    .map_err(db_err)?;
-                }
-            }
+            add_missing_columns(&tx, &additions)?;
             tx.execute_batch(SCHEMA_V4_NOTES)
                 .map_err(db_err)?;
-            tx.execute_batch("PRAGMA user_version = 4;")
+            add_missing_columns(&tx, &V5_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 5;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -389,12 +410,21 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
             let tx = conn.transaction().map_err(db_err)?;
             tx.execute_batch(SCHEMA_V4_NOTES)
                 .map_err(db_err)?;
-            tx.execute_batch("PRAGMA user_version = 4;")
+            add_missing_columns(&tx, &V5_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 5;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        4 => Ok(()),
+        4 => {
+            let tx = conn.transaction().map_err(db_err)?;
+            add_missing_columns(&tx, &V5_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 5;")
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            Ok(())
+        }
+        5 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -535,9 +565,10 @@ impl Store for SqliteStore {
             "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
              mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
              attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
-             skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index) \
+             skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
+             return_world, return_x, return_y) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
             params![
                 account_id,
                 snap.name,
@@ -567,7 +598,8 @@ impl Store for SqliteStore {
                 equipped_json,
                 tasks_json,
                 event_items_json,
-                snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index
+                snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
+                snap.return_world, snap.return_x, snap.return_y
             ],
         )
         .map_err(|e| {
@@ -585,7 +617,8 @@ impl Store for SqliteStore {
         let sql = "SELECT id, account_id, name, series, level, exp, life, life_max, \
 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
-skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index \
+skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
+return_world, return_x, return_y \
 FROM characters WHERE id = ?1";
         conn.query_row(&sql, params![character_id], row_to_character)
             .optional()
@@ -672,7 +705,8 @@ FROM characters WHERE id = ?1";
                  vitality = ?14, energy = ?15, attr_points = ?16, skill_points = ?17, \
                  cash = ?18, world = ?19, x = ?20, y = ?21, updated_at = ?22, \
                  skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27, \
-                 faction = ?29, camp = ?30, cur_camp = ?31, rank = ?32, sex = ?33, rev_world = ?34, rev_index = ?35 WHERE id = ?28",
+                 faction = ?29, camp = ?30, cur_camp = ?31, rank = ?32, sex = ?33, rev_world = ?34, rev_index = ?35, \
+                 return_world = ?36, return_x = ?37, return_y = ?38 WHERE id = ?28",
                 params![
                     snap.account_id,
                     snap.name,
@@ -702,7 +736,8 @@ FROM characters WHERE id = ?1";
                     tasks_json,
                     event_items_json,
                     snap.id,
-                    snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index
+                    snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
+                    snap.return_world, snap.return_x, snap.return_y
                 ],
             )
             .map_err(|e| {
@@ -948,6 +983,9 @@ mod tests {
             sex: 0,
             rev_world: 53,
             rev_index: 0,
+            return_world: 0,
+            return_x: 0,
+            return_y: 0,
             event_items: HashMap::new(),
         }
     }
@@ -1221,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_migration_v1_to_v3() {
+    fn sqlite_migration_v1_to_v5() {
         let path =
             std::env::temp_dir().join(format!("jx-store-migrate-{}.sqlite", std::process::id()));
         let cleanup = |path: &Path| {
@@ -1296,7 +1334,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(store);
 
         let store = SqliteStore::open(&path).expect("second open is idempotent");
@@ -1309,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_migration_v3_to_v4_preserves_data() {
+    fn sqlite_migration_v3_to_v5_preserves_data() {
         let path = std::env::temp_dir().join(format!(
             "jx-store-migrate-v3-{}.sqlite",
             std::process::id()
@@ -1461,7 +1499,7 @@ mod tests {
                 conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                     .expect("read user_version")
             };
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let (notes_table, notes_rows): (i64, i64) = {
                 let conn = store.conn.lock().expect("lock conn");
                 let table = conn
@@ -1490,7 +1528,7 @@ mod tests {
             assert_eq!(store.get_personal_notes(character_id).expect("notes"), "");
         };
 
-        let store = SqliteStore::open(&path).expect("open migrates v3 to v4");
+        let store = SqliteStore::open(&path).expect("open migrates v3 to v5");
         assert_migrated(&store);
         store
             .set_personal_notes(character_id, "ghi chú sau migrate")
@@ -1512,7 +1550,184 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn sqlite_migration_v4_to_v5_adds_return_columns_and_preserves_data() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-migrate-v4-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "V4Hero");
+        expected.series = 3;
+        expected.level = 31;
+        expected.exp = 54321;
+        expected.cash = 4242;
+        expected.world = 25;
+        expected.x = 127424;
+        expected.y = 167520;
+        expected.created_at = 1_700_000_000;
+        expected.updated_at = 1_700_002_000;
+        expected.skills = vec![PlayerSkill { id: 53, level: 3 }];
+        expected.bag = vec![sample_item(1001, "Bag Sword", Vec::new())];
+        expected.equipped[0] = Some(sample_item(2001, "Worn Helm", Vec::new()));
+        expected.tasks = HashMap::from([(2, 10)]);
+        expected.event_items = HashMap::from([("lantern".to_string(), 2)]);
+        expected.faction = "唐门".to_string();
+        expected.camp = 3;
+        expected.cur_camp = 3;
+        expected.rank = 25;
+        expected.sex = 1;
+        expected.rev_world = 25;
+        expected.rev_index = 15;
+
+        let (account_id, character_id) = {
+            let conn = Connection::open(&path).expect("open raw connection");
+            conn.execute_batch(SCHEMA_V2).expect("create v2 base schema");
+            for (name, def) in [
+                ("faction", "TEXT NOT NULL DEFAULT ''"),
+                ("camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("cur_camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("rank", "INTEGER NOT NULL DEFAULT 0"),
+                ("sex", "INTEGER NOT NULL DEFAULT 0"),
+                ("rev_world", "INTEGER NOT NULL DEFAULT 53"),
+                ("rev_index", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                conn.execute(
+                    &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                    [],
+                )
+                .expect("add v3 column");
+            }
+            conn.execute_batch(SCHEMA_V4_NOTES).expect("create v4 notes");
+            conn.execute_batch("PRAGMA user_version = 4;")
+                .expect("set user_version 4");
+            let hash = hash_password("pw").expect("hash password");
+            conn.execute(
+                "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+                params!["v4tester", hash, 1_700_000_000i64],
+            )
+            .expect("insert account");
+            let account_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
+                 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
+                 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+                 skills, bag, equipped, tasks, event_items, \
+                 faction, camp, cur_camp, rank, sex, rev_world, rev_index) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
+                 ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
+                params![
+                    account_id,
+                    expected.name,
+                    expected.series,
+                    expected.level,
+                    expected.exp,
+                    expected.life,
+                    expected.life_max,
+                    expected.mana,
+                    expected.mana_max,
+                    expected.stamina,
+                    expected.stamina_max,
+                    expected.strength,
+                    expected.dexterity,
+                    expected.vitality,
+                    expected.energy,
+                    expected.attr_points,
+                    expected.skill_points,
+                    expected.cash,
+                    expected.world,
+                    expected.x,
+                    expected.y,
+                    expected.created_at,
+                    expected.updated_at,
+                    to_json(&expected.skills).expect("skills json"),
+                    to_json(&expected.bag).expect("bag json"),
+                    to_json(&expected.equipped).expect("equipped json"),
+                    to_json(&expected.tasks).expect("tasks json"),
+                    to_json(&expected.event_items).expect("event_items json"),
+                    expected.faction,
+                    expected.camp,
+                    expected.cur_camp,
+                    expected.rank,
+                    expected.sex,
+                    expected.rev_world,
+                    expected.rev_index,
+                ],
+            )
+            .expect("insert character");
+            conn.execute(
+                "INSERT INTO personal_notes (character_id, text) VALUES (?1, ?2)",
+                params![conn.last_insert_rowid(), "ghi chú v4"],
+            )
+            .expect("insert note");
+            let has_return: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('characters') WHERE name = 'return_world'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("probe return_world");
+            assert_eq!(has_return, 0);
+            let id: i64 = conn
+                .query_row("SELECT id FROM characters", [], |row| row.get(0))
+                .expect("character id");
+            (account_id, id)
+        };
+        expected.id = character_id;
+        expected.account_id = account_id;
+
+        let store = SqliteStore::open(&path).expect("open migrates v4 to v5");
+        let version: i64 = {
+            let conn = store.conn.lock().expect("lock conn");
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version")
+        };
+        assert_eq!(version, 5);
+        assert_eq!(
+            store.authenticate("v4tester", "pw").expect("auth"),
+            Some(account_id)
+        );
+        let loaded = store
+            .load_character(character_id)
+            .expect("load migrated")
+            .expect("character exists");
+        assert_eq!(loaded, expected);
+        assert_eq!((loaded.return_world, loaded.return_x, loaded.return_y), (0, 0, 0));
+        assert_eq!(store.get_personal_notes(character_id).expect("notes"), "ghi chú v4");
+
+        let mut moved = loaded.clone();
+        moved.world = 53;
+        moved.x = 50432;
+        moved.y = 100864;
+        moved.return_world = 25;
+        moved.return_x = 127424;
+        moved.return_y = 167520;
+        store.save_core(&moved).expect("save return point");
+        drop(store);
+
+        let store = SqliteStore::open(&path).expect("second open is idempotent");
+        let reloaded = store
+            .load_character(character_id)
+            .expect("reload")
+            .expect("character still exists");
+        moved.updated_at = reloaded.updated_at;
+        assert_eq!(reloaded, moved);
+        assert_eq!(
+            (reloaded.return_world, reloaded.return_x, reloaded.return_y),
+            (25, 127424, 167520)
+        );
         drop(store);
         cleanup(&path);
     }
@@ -1594,6 +1809,10 @@ mod tests {
         row.sex = 1;
         row.rev_world = 25;
         row.rev_index = 6;
+        assert_eq!((row.return_world, row.return_x, row.return_y), (0, 0, 0));
+        row.return_world = 53;
+        row.return_x = 50432;
+        row.return_y = 100864;
         store.save_core(&row).unwrap();
         let saved = store.load_character(1).unwrap().unwrap();
         row.updated_at = saved.updated_at;

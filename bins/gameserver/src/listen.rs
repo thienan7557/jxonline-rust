@@ -488,6 +488,9 @@ fn snapshot(role: &Role) -> PersistedCharacter {
         sex: role.stats.sex,
         rev_world: role.stats.rev_pos.0,
         rev_index: role.stats.rev_pos.1,
+        return_world: role.stats.return_pos.0,
+        return_x: role.stats.return_pos.1,
+        return_y: role.stats.return_pos.2,
         event_items: role.stats.event_items.clone(),
     }
 }
@@ -552,6 +555,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     stats.rank = row.rank;
     stats.sex = row.sex;
     stats.rev_pos = (row.rev_world, row.rev_index);
+    stats.return_pos = (row.return_world, row.return_x, row.return_y);
     stats.next_exp = world.player_tables.next_exp(row.level);
     if !row.skills.is_empty() {
         stats.skills = row.skills.clone();
@@ -640,6 +644,7 @@ struct StateSig {
     sex: i32,
     rev_world: i32,
     rev_index: i32,
+    return_pos: (i32, i32, i32),
     event_items: HashMap<String, i32>,
 }
 
@@ -664,6 +669,7 @@ fn state_sig(role: &Role) -> StateSig {
         sex: role.stats.sex,
         rev_world: role.stats.rev_pos.0,
         rev_index: role.stats.rev_pos.1,
+        return_pos: role.stats.return_pos,
         event_items: role.stats.event_items.clone(),
     }
 }
@@ -1182,6 +1188,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 sex: stats.sex,
                 rev_world: stats.rev_pos.0,
                 rev_index: stats.rev_pos.1,
+                return_world: stats.return_pos.0,
+                return_x: stats.return_pos.1,
+                return_y: stats.return_pos.2,
                 event_items: stats.event_items.clone(),
             };
             match world.store.create_character(account_id, &snap) {
@@ -1372,6 +1381,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 }
                 for m in outcome.messages {
                     out.push_str(&format!("msg {}\n", clean_line(&m)));
+                }
+                if outcome.bag_changed {
+                    out.push_str(&role.stats.inv_lines());
                 }
                 if let Some((w, wx, wy)) = outcome.warped {
                     out.push_str(&format!("warp {w} {wx} {wy}\n"));
@@ -1865,6 +1877,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let mut reward_pending = false;
             let mut death_msgs = Vec::new();
             let mut death_skills_changed = false;
+            let mut death_bag_changed = false;
             if let CombatStep::Kill {
                 ref script,
                 prev_temps,
@@ -1875,6 +1888,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     if let Ok((outcome, snap)) = run_role_script(world, &name, script, "OnDeath") {
                         death_msgs = outcome.messages;
                         death_skills_changed = outcome.skills_changed;
+                        death_bag_changed = outcome.bag_changed;
                         let mut accounts = world.accounts.lock().expect("accounts");
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
@@ -2023,6 +2037,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             if death_skills_changed {
                 out.push_str(&role.stats.skill_lines(&world.player_tables));
                 out.push_str("skills_end\n");
+            }
+            if death_bag_changed {
+                out.push_str(&role.stats.inv_lines());
             }
             if reward_pending {
                 out.push_str("fail reward_pending\n");
@@ -3141,6 +3158,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn trap_script_bag_grant_resends_bag_to_client() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx_trap_bag_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).expect("script dir");
+        std::fs::write(
+            script_dir.join("bag_trap.lua"),
+            "function main()\nAddItem(0,5,0,1,0,0)\nend\n",
+        )
+        .expect("trap script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        let tid = 7_000_002u32;
+        world
+            .trap_scripts
+            .insert(tid, r"\script\bag_trap.lua".to_string());
+        world
+            .traps
+            .insert((53, 50464i32.div_euclid(32), 100864i32.div_euclid(32)), tid);
+        let mut session = Session::default();
+        assert_eq!(command("register bagger pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login bagger pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Bag", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert!(command("selectchar Bag", &mut session, &world).starts_with("ok Bag 53 "));
+        let out = command("move 50464 100864", &mut session, &world);
+        let bag_at = out.find("bag 0 ").expect(&out);
+        let end_at = out.find("inv_end\n").expect(&out);
+        assert!(bag_at < end_at, "{out}");
+        assert!(out.ends_with("ok move 50464 100864\n"), "{out}");
+        let again = command("move 50464 100864", &mut session, &world);
+        assert!(!again.contains("inv_end"), "{again}");
+        let accounts = world.accounts.lock().expect("accounts");
+        let role = accounts
+            .get("bagger")
+            .and_then(|a| a.role.as_ref())
+            .expect("online role");
+        assert_eq!(role.stats.bag.len(), 1);
+    }
+
     fn script_npc(id: u32, script: &str) -> NpcInstance {
         NpcInstance {
             id,
@@ -3318,6 +3374,92 @@ mod tests {
                 assert!(out.contains("ok attack 9101"), "active skill {id}: {out}");
             }
         }
+    }
+
+    #[test]
+    fn return_from_portal_over_protocol_returns_to_baling_and_survives_relog() {
+        let Some(mut world) = test_world() else { return };
+        world.loaded_worlds.insert(25, (127424, 167520));
+        let ((rx, ry), _) = jx_data::locate(127424, 167520);
+        world
+            .obstacles
+            .insert((25, rx, ry), Box::new([0u8; 16 * 32]));
+        let tid = 7_000_003u32;
+        world.trap_scripts.insert(
+            tid,
+            r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua".to_string(),
+        );
+        world
+            .traps
+            .insert((25, 127456i32.div_euclid(32), 167520i32.div_euclid(32)), tid);
+        world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .push(script_npc(9101, r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua"));
+
+        let mut session = Session::default();
+        assert_eq!(command("register portal pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login portal pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Portal", &mut session, &world).ends_with("ok createchar 1\n"));
+        assert!(command("selectchar Portal", &mut session, &world).starts_with("ok Portal 53 "));
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("portal")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats.level = 10;
+            assert_eq!(role.stats.return_pos, (0, 0, 0));
+        }
+
+        let mut out = command("talk 9101", &mut session, &world);
+        for _ in 0..6 {
+            if out.contains("warp 25 ") {
+                break;
+            }
+            out = command("choose 0", &mut session, &world);
+        }
+        assert!(out.contains("warp 25 127424 167520\n"), "{out}");
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("portal")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            assert_eq!((role.world, role.x, role.y), (25, 127424, 167520));
+            assert_eq!(role.stats.return_pos, (53, 50432, 100864));
+        }
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.x, saved.y), (25, 127424, 167520));
+        assert_eq!(
+            (saved.return_world, saved.return_x, saved.return_y),
+            (53, 50432, 100864)
+        );
+
+        let out = command("move 127456 167520", &mut session, &world);
+        assert!(out.contains("warp 53 50432 100864\n"), "{out}");
+        assert!(out.ends_with("ok move 50432 100864\n"), "{out}");
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.x, saved.y), (53, 50432, 100864));
+        assert_eq!(
+            (saved.return_world, saved.return_x, saved.return_y),
+            (25, 127456, 167520)
+        );
+
+        assert_eq!(command("logout", &mut session, &world), "ok logout\n");
+        let mut again = Session::default();
+        assert_eq!(command("login portal pw", &mut again, &world), "ok\n");
+        assert_eq!(
+            command("selectchar Portal", &mut again, &world),
+            "ok Portal 53 50432 100864\n"
+        );
+        let accounts = world.accounts.lock().expect("accounts");
+        let role = accounts
+            .get("portal")
+            .and_then(|a| a.role.as_ref())
+            .expect("online role");
+        assert_eq!(role.stats.return_pos, (25, 127456, 167520));
     }
 
     #[test]
