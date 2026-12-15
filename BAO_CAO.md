@@ -1293,3 +1293,64 @@ Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đườ
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Ngũ Độc/overlay/engine. Không nạp map phụ (`总寨`, `入门迷宫`, các trại…) và script NPC/trap bên trong Ngũ Độc (T2 sau); 1 ô client ngoài rect không trích. Commit **local-only, chưa push**.
+
+## T2-2f — nạp world 154 (翠烟门 / Thúy Yên) cho NPC tuyển Thúy Yên ở Ba Lăng
+
+- Vấn đề: script `巴陵_职能_翠烟花使.lua` (T2-1fix, kích hoạt thật ở T2-2c) gọi `NewWorld(154, 403, 1361)` + `SetRevPos(154,61)`, nhưng world 154 không có trong `WorldSet.ini` nên `warped=None`. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, tên Việt minimap và test. **Không phải sửa `MapList.ini`.**
+
+### Đường dẫn world 154 (kiểm, không đoán)
+
+- `data/server/settings/MapList.ini` và `data/client/settings/MapList.ini` (GBK): `154=西南南区\翠烟门\翠烟` (kèm `154_name=翠烟门`, `154_MapType=Tong`). `maplist.ini` thật của `server1/settings` và `Client_VLTK/settings` ghi đúng dòng này ⇒ repo khớp bản gốc.
+- Đường dẫn **có thật** trong cả hai pak: `\maps\西南南区\翠烟门\翠烟.wor` (298 B ở `server1/pak/maps.pak` và `Client_VLTK/data/maps.pak`) và `\maps\西南南区\翠烟门\翠烟\v_<yyy>\<xxx>_Region_{S,C}.dat`; client có `\maps\西南南区\翠烟门\翠烟24.jpg` (minimap). Lá thư mục là **`翠烟`** (thư mục cha `翠烟门` là tên môn phái). Cùng thư mục còn `禁地迷宫` (map phụ, không nạp ở lát này).
+- Hai `.wor` chỉ khác dòng `event=` (server `uworld`, client `翠烟门`) ⇒ mỗi phía dùng `.wor` của chính nó (như T2-2d). Cả hai cùng `rect=4,17,69,59` (66×43 = 2838 ô), không `IsInDoor` (ngoài trời).
+- Trước lát này repo chưa có thư mục `西南南区` ở cả hai phía (`data/server/maps`, `data/client/maps`).
+
+### Kê khai nguồn (chỉ đọc; tool `ext2` ngoài repo dựa trên `jx-pak`, như T2-2a/b/d/e)
+
+Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đường dẫn; lệnh `get <root> <package.ini> <vpath> <out>` và `scan <root> <package.ini> <base> Region_S|Region_C x0 y0 x1 y1 [out]`, tên đường dẫn mã hoá GBK + `file_name_to_id`), `base=\maps\西南南区\翠烟门\翠烟`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/西南南区/翠烟门/翠烟> ground`, rồi chỉ chép file **chưa có** trong repo (`cp -n`). Mọi trích xuất làm vào thư mục tạm trước, kê khai xong mới chép.
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/西南南区/翠烟门/翠烟.wor` | 1 | 298 B |
+| Server Region_S | `server1/pak/maps.pak`, rect: pak có 1097/2838 ô | `.../翠烟门/翠烟/v_<y>/<x>_Region_S.dat` | 1097 | 2.375.165 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` | `data/client/maps/西南南区/翠烟门/翠烟.wor` | 1 | 298 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, rect: pak có 1249/2838 ô | `.../翠烟门/翠烟/v_<y>/<x>_Region_C.dat` | 1249 | 9.543.167 B |
+| Client minimap | `\maps\西南南区\翠烟门\翠烟24.jpg` | `data/client/maps/西南南区/翠烟门/翠烟24.jpg` | 1 | 908.994 B |
+| Client sprite | `pak-export ground`: 217 tên từ Region_C, 216 có trong pak (thiếu `\system\spr\RegionTileDefault.spr` như các lát trước) | `data/client/游戏资源/...` | 26 file **mới** (20 đã có và giống hệt; 170 đã có nhưng khác → giữ bản repo, không ghi đè) | 5.776.703 B |
+| **Tổng** | | | **2375 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **18.604.625 B ≈ 18,6 MB** (server 1098 file/2.375.463 B, client 1251 file/10.452.459 B, sprite 26 file/5.776.703 B) |
+
+- Dưới ngưỡng ~3000 file (trong khoảng 230 file Thiên Nhẫn đến 3144 file Ngũ Độc), không cần dừng ở bước kê khai.
+- Quét viền rộng (0,0..130,130): server đúng 1097 ô (**0 ngoài rect**); client 1253 ô tức **4 ô ngoài rect** (38.517 B). Không trích (ngoài rect `.wor`; server không có ô tương ứng).
+- Điểm đến `NewWorld(154, 403, 1361)` → `(12896, 43552)`, Region `(25, 42)`: có `v_042/025_Region_S.dat` (2311 B) và `v_042/025_Region_C.dat` (9490 B) trong dữ liệu trích. Ô đi được: xác nhận bằng `jx_data::is_blocked` trong test ma trận.
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World51=154` (slot 51 ngay sau `World50=183`, CRLF + dòng trống cuối giữ nguyên), `Count=52` (diff đúng 2 dòng thêm, 1 dòng `Count` đổi).
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0): `worlds 52 listed, 48 loaded`; `ok  world 154  slot 51  2838 regions  indoor=false  西南南区\翠烟门\翠烟`; map nạp `world 154  1097 cells  1341 npcs`; `loaded 46 maps, 15929 cells, 16577 npcs` (14832 + 1097 = 15929 khớp); `lua files 869`. 48 = 52 trừ 4 world thiếu `.wor` (63, 64, 88, 89); 46 map nạp thật (trước 45). Số đọc từ log boot thật, không cộng nhẩm.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 52 slot, 48 loaded, thêm khẳng định world 154 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Thúy Yên `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((154, 403*32, 1361*32))` = `(154, 12896, 43552)`, người chơi ở đó, Region_S đích `(25,42)` tồn tại và ô đích đi được; vẫn kiểm phái 翠烟门/chiêu 99,102/camp 3/rank 31/rev (154,61)/số thông báo, `go` lặp không nhân đôi. Các phái chưa nạp (Côn Lôn world 131, Cái Bang world 115) giữ `warped=None` + “Bản đồ N chưa được tải”.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP): thêm nhân vật `Cui` (hệ Thủy, series 2, lv10) tìm NPC `翠烟花使` thật trong world 53 (id từ lệnh `npcs`, không tự insert), `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 154 12896 43552`; DB tạm sau `logout` có `world=154, x=12896, y=43552, faction=翠烟门, rev_world=154, rev_index=61`. Thiếu Lâm/Ngũ Độc giữ nguyên; Cái Bang vẫn không có `warp`.
+- Fail-trước: tạm khôi phục `WorldSet.ini` về bản HEAD (51 slot, không có world 154; dữ liệu map giữ nguyên) thì cả ba test rớt: boot `left: 51, right: 52`, ma trận `翠烟门: world 154 missing from WorldSet`, giao thức `left: [] right: ["warp 154 12896 43552"]`; khôi phục entry (`cmp` với bản lưu khớp) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `翠烟` → `Thúy Yên`, khoá theo lá thư mục thật `翠烟` (thư mục cha `翠烟门` không dùng; không trùng lá với map đã nạp khác). Chọn `Thúy Yên` (không thêm “Môn”) cho nhất quán với `Thiếu Lâm`/`Nga Mi`/`Ngũ Độc`. Test `display_map_name_covers_loaded_tier1_maps` thêm ca `154` (`西南南区/翠烟门/翠烟`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0, script Python ngoài repo): tạo tài khoản + nhân vật `CuiHero` (series 2, sex 1), đặt trong DB tạm `level=10, world=53, (50608,102481)` cạnh NPC id 1414 `翠烟花使`; `talk` → `choose 0` → `choose 0`: server trả `skill 99 0 20 10`, `skill 102 0 20 20`, `warp 154 12896 43552`; DB `world=154, x=12896, y=43552, faction=翠烟门, rev=(154,61), level=10`.
+- Ảnh: `out/shots/m2-cuiyan.png` (local, `out/` gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT` tới server tạm trên, nhân vật `CuiHero` đã vào Thúy Yên, đứng ở điểm đến) thấy đường lát đá xanh/xám, đá lớn, cây hoa đào, tượng ngựa đá, NPC `丰竹`; minimap nhãn **`Thúy Yên`**, toạ độ `128, 435`; terrain không vỡ hình; log client 0 dòng `missing sprite`, minimap jpg nạp `2112x1376`, pathfind nạp 1249 lưới vật cản.
+- Cách chụp: lần này màn hình không khoá nên `JX_SHOT` mặc định chụp được trực tiếp (có NPC trong tầm); **không cần hook offscreen, `main.rs` không bị sửa**.
+- Ghi nhận ngoài phạm vi: log client có `WARN audio: no music configured for map 154` (chưa có nhạc cho world 154; không sửa trong lát này).
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 51 listed/47 có `.wor`/45 map nạp → **52/48/46** (theo boot thật), thêm `154 Thúy Yên` vào danh sách map đã nạp; các câu mục 5 về world đích chưa nạp nay còn 115/131 (103, 154, 183 đã nạp, Thiếu Lâm/Ngũ Độc/Thúy Yên warp thật), thêm Thúy Yên vào ghi chú tên Việt minimap và danh mục mục BAO_CAO. Số script Lua 869 = boot `lua files 869`, không đổi.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (gameserver 130, giao thức 11, 92, 14, 10, 7, 2, 1).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thúy Yên/overlay/engine. Không nạp map phụ `禁地迷宫` và script NPC/trap bên trong Thúy Yên; 4 ô client ngoài rect không trích. Commit **local-only, chưa push**.

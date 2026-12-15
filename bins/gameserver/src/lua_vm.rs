@@ -2227,7 +2227,7 @@ mod tests {
             rank: 31,
             fight_state: 0,
             join_messages: 1,
-            repo_loaded: false,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵_职能_昆仑护法.lua",
