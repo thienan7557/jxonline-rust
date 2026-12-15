@@ -2436,3 +2436,51 @@ Trích `original-jxonline-minhphung/shared/Core/Src/` và header thật `server 
 - Ghi `logout_rv` chéo role có thể bị đè nếu role đích đang có lượt script chạy dở từ snapshot stats cũ (cùng mô hình snapshot/ghi lại sẵn có của `run_role_script`).
 
 Commit local-only, chưa push.
+
+## T3-1 — trainer dạy chiêu ReqLevel 21..30 theo cấp cho 10 phái
+
+### Tập đích (suy từ `data/server/settings/Skills.txt` của repo, lập trước khi sửa script)
+
+Quy tắc như T2-3a: id trong dải liên tục của phái, nay lấy `21 ≤ ReqLevel ≤ 30`. Loại trừ của T2-3a không chạm khoảng này (mọi chiêu `取消` có Req 10, id 94 và 53 có Req 0). Trong cả 10 dải, mọi chiêu rơi vào 21..30 đều có Req đúng 30.
+
+| Phái (dải) | Chiêu Req 21..30: id tên (Req, SkillStyle) | Đã có từ nhập môn | Trainer dạy thêm ở lát này |
+|---|---|---|---|
+| Thiếu Lâm (3–21) | 14 行龙不雨 (30, 0); 15 不动明王咒 (30, 0); 16 罗汉阵 (30, 2) | 14 (học ở lv10) | 15, 16 — 方丈玄因 world 109 `路人_方丈玄因.lua` |
+| Thiên Vương (23–42) | 34 惊雷斩 (30, 0); 35 阳关三叠 (30, 1); 36 天王战意 (30, 2) | — | 34, 35, 36 — 王佐 world 60 `twnpc02.lua` |
+| Đường Môn (43–59) | 50 追心箭 (30, 0, EqtLimit 101, HorseLimit 1); 51 青木功 (30, 3, EqtLimit -2); 52 暗雷机关 (30, 4, EqtLimit -2) | — (54–56 Req 40, 57–59 Req 50, 53 Req 0: ngoài khoảng) | 50, 51, 52 — đệ tử Ba Lăng `巴陵县_唐门弟子对话.lua` |
+| Ngũ Độc (60–76) | 68 幽冥骷髅 (30, 0); 69 无形蛊 (30, 2); 70 赤炎蚀天 (30, 2) | — | 68, 69, 70 — 桑珠 world 186 `路人_桑珠.lua` |
+| Nga Mi (77–94) | 85 一叶知秋 (30, 0); 86 流水 (30, 2); 87 冰心诀 (30, 3) | — | 85, 86, 87 — 妙隐 world 16 `emnpc07.lua` (`emnpc09` giữ nguyên, chỉ dạy 82) |
+| Thúy Yên (95–114) | 105 雨打梨花 (30, 0); 106 冰踪雾影 (30, 4); 107 摄心术 (30, 0) | — | 105, 106, 107 — 尹含烟 world 161 `路人_尹含烟.lua` |
+| Cái Bang (115–130) | 122 见人伸手 (30, 0); 123 奎木星照 (30, 0); 124 打狗阵 (30, 2) | 122 (học ở lv10) | 123, 124 — 何人我 world 115 `路人_何人我.lua` |
+| Thiên Nhẫn (131–150) | 141 烈火情天 (30, 0); 142 偷天换日 (30, 0); 143 厉魔夺魂 (30, 2); 144 明尊本生 (30, 3) | — | 141, 142, 143, 144 — 火堂堂主 world 49 `trnpc02.lua` |
+| Võ Đang (151–166) | 158 剑飞惊天 (30, 0, EqtLimit 0); 159 七星阵 (30, 2); 160 梯云纵 (30, 3) | — | 158, 159, 160 — 道一真人 world 84 `wdnpc02.lua` |
+| Côn Lôn (167–184) | 176 狂风骤电 (30, 0); 177 百川汇海 (30, 2); 178 一气三清符 (30, 0) | — (nhập môn có 179 nhưng Req 40) | 176, 177, 178 — 小寒 world 131 `路人_小寒.lua` |
+
+Tổng 31 chiêu trong khoảng, 2 đã có từ nhập môn (14, 122), 29 chiêu thêm vào bảng trainer. `EqtLimit`/`HorseLimit` là điều kiện lúc dùng chiêu, không phải điều kiện học; trainer chỉ xét phái, cấp và `HaveMagic == -1` như cũ. Các chiêu không ghi `EqtLimit` trong bảng có `EqtLimit -2`.
+
+### Thay đổi
+
+- 10 script trainer ở bảng trên: chỉ thêm dòng `{id, 30, tên}` vào cuối `tbSkill` và tăng cận `for i = 1, N`. Vá bằng bytes, giữ GB18030 (`twnpc02`, `wdnpc02`, đệ tử Đường Môn) hoặc UTF-8+BOM (7 file còn lại), CRLF, `encode(decode(x)) == x`. Cơ chế, câu thoại, tiền tố thông báo không đổi.
+- `data/vi/overlay.tsv`: thêm 29 khóa tên chiêu (tiền tố `学会<phái>技能` dùng lại, không thêm). Tên Việt là Hán-Việt theo chữ Hán của repo, lát này không đối chiếu TCVN3 của server1.
+- Không sửa engine, combat, map data, `emnpc09`, script tuyển phái khác Đường Môn.
+
+### Test
+
+- `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction` (mở rộng): tập kỳ vọng từ `Skills.txt` nay tới Req 30 (trừ chiêu Req>20 do nhập môn cấp), chạy từng cấp 1..30; nhập môn thật + trainer ở lv10, lv20, lv29 (không thêm gì so với lv20), lv30; người phái khác/không phái ở lv60 không học.
+- `lua_vm::tests::trainers_open_every_req_21_to_30_skill_at_its_req_level_for_all_ten_factions` (mới, gồm Đường Môn): ghim tập 21..30 từng phái so với `Skills.txt`; lv21..29 không học chiêu đích, lv30 học đúng tập đích với thông báo không chữ Hán; 14 và 122 đến từ nhập môn, không có dòng trong bảng trainer; mỗi chiêu Req≤30 của dải có đúng một bản; nói lại không thêm; 9 phái khác và người chưa có phái ở lv30 không học chiêu đích.
+- `listen::tests::baling_recruit_then_cai_bang_home_trainer_teaches_req_30_skills_at_lv30_and_survives_relog` (mới, giao thức): nhập Cái Bang qua NPC thật ở Ba Lăng, `talk` 何人我 của world 115 đã nạp: lv29 chưa có 123/124, lv30 học đúng 123, 124; DB lưu đủ 115–124; logout + đăng nhập lại còn nguyên, nói lại không nhân đôi.
+- Fail-trước: ba test trên rớt khi chạy với script chưa vá, xanh sau khi vá. Các khẳng định Req≤20 hiện có giữ nguyên.
+
+### Ghi nhận từ verifier M-mgr (MINOR, chỉ ghi tài liệu, không sửa hành vi trong T3-1)
+
+Không điểm nào ảnh hưởng test trainer của lát này. Đối chiếu `original-jxonline-minhphung/shared`.
+
+- (a) **Thứ tự `GetNextPlayer` ngược gốc.** `KLinkArray::Insert` (`Engine/Src/KLinkArray.cpp:55-58`) chèn node mới ngay sau đầu danh sách, `KMission::GetNextPlayer` (`Core/Src/KMission.h:193`) đi theo `m_UseIdx.GetNext`, nên gốc duyệt từ người vào sau cùng. Bản Rust (`MissionState::next_player`) duyệt theo thứ tự vào. Câu “`GetNextPlayer` giữ thứ tự gia nhập” ở mục M-mgr mô tả hành vi Rust, không phải hành vi gốc.
+- (b) **`DelMSPlayer` trong vòng lặp.** Ở gốc `KLinkArray::Remove` đặt `nNext = 0` cho node bị xoá (`KLinkArray.cpp:39`), nên `GetNextPlayer(idx vừa xoá)` trả 0 và vòng dừng ngay. Bản Rust duyệt tiếp; `lua_vm::tests::mission_player_removal_keeps_data_indexes_stable_while_iterating` (kỳ vọng `123#0`) đang khẳng định hành vi lệch này.
+- (c) **`GetMSIdxGroup` trên ô đã xoá.** Gốc `GetMissionPlayer_GroupId` (`KMission.h:386`) đọc thẳng `m_Data[idx]`, không kiểm ô còn dùng, nên trả group cũ còn sót. Bản Rust (`MissionState::player_group`) trả 0.
+- (d) **`AddMSPlayer` lần hai với group khác.** Gốc `KMission::AddPlayer` (`KMission.h:320-326`) luôn lấy ô mới qua `FindFree`, không tìm trùng, nên thêm một bản trùng mang group mới. Bản Rust (`MissionState::add_online_player`) chống trùng theo index và giữ group cũ.
+- (e) **Cho lát nối `CloseMission`/`EndMission` sau này:** theo gốc, `LuaCloseMission` (`ScriptFuns.cpp:3945-3968`) chạy `EndMission` của script mission **trước**, rồi mới `StopMission`, rồi gỡ mission khỏi `m_MissionArray`. Không cài trong T3-1.
+
+### Gate / phạm vi
+
+`cargo test -q --workspace` chạy trực tiếp: exit 0, 0 failed (client 96, gameserver 193, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. Commit **local-only, chưa push**.

@@ -19,8 +19,11 @@ function LearnSkills()
 		{173, 20, "天清地浊"},
 		{174, 20, "羁绊符"},
 		{175, 20, "欺寒傲雪"},
+		{176, 30, "狂风骤电"},
+		{177, 30, "百川汇海"},
+		{178, 30, "一气三清符"},
 	}
-	for i = 1, 9 do
+	for i = 1, 12 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会昆仑技能："..tbSkill[i][3])

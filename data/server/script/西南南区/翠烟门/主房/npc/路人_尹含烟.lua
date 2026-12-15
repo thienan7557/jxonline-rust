@@ -17,8 +17,11 @@ function LearnSkills()
 		{101, 10, "治疗术"},
 		{103, 20, "千里冰封"},
 		{104, 20, "冰魂"},
+		{105, 30, "雨打梨花"},
+		{106, 30, "冰踪雾影"},
+		{107, 30, "摄心术"},
 	}
-	for i = 1, 7 do
+	for i = 1, 10 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会翠烟技能："..tbSkill[i][3])

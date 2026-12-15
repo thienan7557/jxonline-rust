@@ -2870,25 +2870,25 @@ mod tests {
             faction: "少林派",
             script: r"\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua",
             id_range: (3, 21),
-            only: Some(&[3, 4, 5, 6, 7, 8, 9, 11, 12, 13]),
+            only: Some(&[3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15, 16]),
         },
         HomeTrainerCase {
             faction: "五毒教",
             script: r"\script\江南区\五毒教\墨蛛寨\npc\路人_桑珠.lua",
             id_range: (60, 76),
-            only: Some(&[60, 61, 62, 64, 66, 67]),
+            only: Some(&[60, 61, 62, 64, 66, 67, 68, 69, 70]),
         },
         HomeTrainerCase {
             faction: "峨嵋派",
             script: r"\script\西南北区\峨嵋派\前殿\npc\emnpc07\emnpc07.lua",
             id_range: (77, 94),
-            only: Some(&[77, 79, 81, 83, 84]),
+            only: Some(&[77, 79, 81, 83, 84, 85, 86, 87]),
         },
         HomeTrainerCase {
             faction: "翠烟门",
             script: r"\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua",
             id_range: (95, 114),
-            only: Some(&[95, 96, 97, 100, 101, 103, 104]),
+            only: Some(&[95, 96, 97, 100, 101, 103, 104, 105, 106, 107]),
         },
     ];
 
@@ -2897,7 +2897,10 @@ mod tests {
     fn home_trainer_expected(skills_txt: &HashMap<u16, (String, i32)>, case: &HomeTrainerCase) -> Vec<(u16, i32, String)> {
         let mut out: Vec<(u16, i32, String)> = (case.id_range.0..=case.id_range.1)
             .filter_map(|id| skills_txt.get(&id).map(|(n, r)| (id, *r, n.clone())))
-            .filter(|(id, r, n)| *r <= 20 && !n.contains("取消") && *id != 94)
+            .filter(|(id, r, n)| *r <= 30 && !n.contains("取消") && *id != 94)
+            .filter(|(id, r, _)| {
+                *r <= 20 || !BALING_FACTION_CASES.iter().any(|c| c.faction == case.faction && c.skills.iter().any(|s| s.0 == *id))
+            })
             .filter(|(id, _, _)| case.only.is_none_or(|o| o.contains(id)))
             .collect();
         out.sort_unstable();
@@ -2926,7 +2929,7 @@ mod tests {
             assert!(src.contains("HaveMagic(") && src.contains(&format!("GetFaction() == \"{}\"", case.faction)), "{label}");
 
             let series = BALING_FACTION_CASES.iter().find(|c| c.faction == case.faction).unwrap().series;
-            for level in 1..=22 {
+            for level in 1..=30 {
                 let mut pv = baling_view(&tables, series, 1, level);
                 pv.stats.faction = case.faction.to_string();
                 let out = run_script(&root, &tables, &only_baling, case.script, "main", &mut pv).unwrap();
@@ -2966,12 +2969,21 @@ mod tests {
             assert_eq!(learned_non_basic(&pj), want10, "{label}: lv10 after join + trainer");
             pj.stats.level = 20;
             run_script(&root, &tables, &only_baling, case.script, "main", &mut pj).unwrap();
-            let mut want20: Vec<u16> = expected.iter().map(|(i, _, _)| *i).chain(join_set.iter().copied()).collect();
+            let mut want20: Vec<u16> = expected.iter().filter(|(_, r, _)| *r <= 20).map(|(i, _, _)| *i).chain(join_set.iter().copied()).collect();
             want20.sort_unstable();
             want20.dedup();
             assert_eq!(learned_non_basic(&pj), want20, "{label}: lv20 union of join set and trainer set");
+            pj.stats.level = 29;
+            run_script(&root, &tables, &only_baling, case.script, "main", &mut pj).unwrap();
+            assert_eq!(learned_non_basic(&pj), want20, "{label}: lv29 adds nothing over lv20");
+            pj.stats.level = 30;
+            run_script(&root, &tables, &only_baling, case.script, "main", &mut pj).unwrap();
+            let mut want30: Vec<u16> = expected.iter().map(|(i, _, _)| *i).chain(join_set.iter().copied()).collect();
+            want30.sort_unstable();
+            want30.dedup();
+            assert_eq!(learned_non_basic(&pj), want30, "{label}: lv30 union of join set and trainer set");
             let total = pj.stats.skills.iter().filter(|s| !CharacterStats::is_basic_attack(s.id)).count();
-            assert_eq!(total, want20.len(), "{label}: no duplicated skill rows");
+            assert_eq!(total, want30.len(), "{label}: no duplicated skill rows");
 
             for other in ALL_FACTION_NAMES.iter().copied().chain([""]).filter(|f| *f != case.faction) {
                 let mut po = baling_view(&tables, series, 1, 60);
@@ -3021,6 +3033,123 @@ mod tests {
                     full.contains(id) || late.contains(id),
                     "{faction}: skill {id} is outside the faction's Req<=20 range and not a join skill"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn trainers_open_every_req_21_to_30_skill_at_its_req_level_for_all_ten_factions() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let skills_txt = skills_txt_rows(&root);
+        let loaded: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864)), (25, (127424, 167520))]);
+        let tangmen = r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua";
+        let cases: [(&str, &str, (u16, u16), &[u16], &[u16]); 10] = [
+            ("少林派", r"\script\中原北区\少林派\方丈禅室\npc\路人_方丈玄因.lua", (3, 21), &[15, 16], &[14]),
+            ("天王帮", r"\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua", (23, 42), &[34, 35, 36], &[]),
+            ("唐门", tangmen, (43, 59), &[50, 51, 52], &[]),
+            ("五毒教", r"\script\江南区\五毒教\墨蛛寨\npc\路人_桑珠.lua", (60, 76), &[68, 69, 70], &[]),
+            ("峨嵋派", r"\script\西南北区\峨嵋派\前殿\npc\emnpc07\emnpc07.lua", (77, 94), &[85, 86, 87], &[]),
+            ("翠烟门", r"\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua", (95, 114), &[105, 106, 107], &[]),
+            ("丐帮", r"\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua", (115, 130), &[123, 124], &[122]),
+            ("天忍教", r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc02\trnpc02.lua", (131, 150), &[141, 142, 143, 144], &[]),
+            ("武当派", r"\script\中原南区\武当派\紫霄大殿\npc\wdnpc02\wdnpc02.lua", (151, 166), &[158, 159, 160], &[]),
+            ("昆仑派", r"\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua", (167, 184), &[176, 177, 178], &[]),
+        ];
+        let talk = |script: &str, pv: &mut ScriptPlayerView| run_script(&root, &tables, &loaded, script, "main", pv).unwrap();
+        let learn_messages = |out: &ScriptOutcome| out.messages.iter().filter(|m| m.starts_with("Học được kỹ năng")).count();
+
+        for (faction, script, range, targets, joined) in cases {
+            let in_tier: Vec<u16> = (range.0..=range.1)
+                .filter(|id| skills_txt.get(id).is_some_and(|(n, r)| (21..=30).contains(r) && !n.contains("取消") && *id != 94))
+                .collect();
+            let mut all: Vec<u16> = targets.iter().chain(joined).copied().collect();
+            all.sort_unstable();
+            assert_eq!(in_tier, all, "{faction}: Req 21..30 set from Skills.txt");
+
+            let recruiter = BALING_FACTION_CASES.iter().find(|c| c.faction == faction);
+            let (recruiter_script, series) = match recruiter {
+                Some(c) => (format!(r"\script\两湖区\巴陵县\npc\{}", c.file), c.series),
+                None => (tangmen.to_string(), 1),
+            };
+            let join_late: Vec<u16> = recruiter
+                .map(|c| c.skills.iter().filter(|s| s.2 > 20).map(|s| s.0).collect())
+                .unwrap_or_default();
+            for id in joined {
+                assert!(join_late.contains(id), "{faction}: {id} comes from the recruiter");
+            }
+            let scripts: Vec<&str> = if recruiter.is_some() {
+                let mut v: Vec<&str> = HOME_TRAINER_CASES.iter().filter(|c| c.faction == faction).map(|c| c.script).collect();
+                assert!(v.contains(&script), "{faction}");
+                v.sort_unstable();
+                v
+            } else {
+                vec![script]
+            };
+            let src = root.read_text(script).unwrap();
+            for id in targets {
+                let (name, req) = &skills_txt[id];
+                assert!(src.contains(&format!("{{{id}, {req}, \"{name}\"}}")), "{faction}: table row for {id}");
+            }
+            for id in joined {
+                assert!(!src.contains(&format!("{{{id}, ")), "{faction}: {id} is a join skill, not a trainer row");
+            }
+
+            let mut pv = baling_view(&tables, series, 1, 20);
+            run_script(&root, &tables, &loaded, &recruiter_script, "go", &mut pv).unwrap();
+            assert_eq!(pv.stats.faction, faction);
+            for s in &scripts {
+                talk(s, &mut pv);
+            }
+            let at20 = learned_non_basic(&pv);
+            for level in 21..=29 {
+                pv.stats.level = level;
+                for s in &scripts {
+                    let out = talk(s, &mut pv);
+                    assert_eq!(learn_messages(&out), 0, "{faction}: level {level}: {:?}", out.messages);
+                }
+                assert_eq!(learned_non_basic(&pv), at20, "{faction}: level {level}");
+            }
+            for id in targets {
+                assert_eq!(pv.stats.have_magic(*id), -1, "{faction}: {id} must wait for its ReqLevel");
+            }
+
+            pv.stats.level = 30;
+            let mut messages = Vec::new();
+            for s in &scripts {
+                messages.extend(talk(s, &mut pv).messages);
+            }
+            let learned: Vec<&String> = messages.iter().filter(|m| m.starts_with("Học được kỹ năng")).collect();
+            assert_eq!(learned.len(), targets.len(), "{faction}: {messages:?}");
+            for m in &messages {
+                assert!(!m.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{faction}: untranslated {m}");
+            }
+            let mut want: Vec<u16> = at20.iter().chain(targets).copied().collect();
+            want.sort_unstable();
+            assert_eq!(learned_non_basic(&pv), want, "{faction}: lv30");
+            let now = learned_non_basic(&pv);
+            for id in (range.0..=range.1).filter(|id| {
+                skills_txt.get(id).is_some_and(|(n, r)| *r <= 30 && !n.contains("取消") && *id != 94 && *id != 53)
+            }) {
+                assert_eq!(now.iter().filter(|x| **x == id).count(), 1, "{faction}: skill {id} known exactly once at lv30");
+            }
+            for id in &now {
+                let (_, req) = &skills_txt[id];
+                assert!(*req <= 30 || join_late.contains(id), "{faction}: {id} is beyond lv30 and not a join skill");
+            }
+            for s in &scripts {
+                assert_eq!(learn_messages(&talk(s, &mut pv)), 0, "{faction}: repeat");
+            }
+            assert_eq!(learned_non_basic(&pv), want, "{faction}: repeat keeps the set");
+
+            for other in ALL_FACTION_NAMES.iter().copied().chain([""]).filter(|f| *f != faction) {
+                let mut po = baling_view(&tables, series, 1, 30);
+                po.stats.faction = other.to_string();
+                let out = talk(script, &mut po);
+                assert_eq!(learn_messages(&out), 0, "{faction}/{other:?}: {:?}", out.messages);
+                for id in targets.iter().chain(joined) {
+                    assert_eq!(po.stats.have_magic(*id), -1, "{faction}/{other:?}: {id}");
+                }
             }
         }
     }
