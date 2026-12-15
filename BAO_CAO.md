@@ -639,7 +639,7 @@ Lúc boot, 4 skill có `LvlSetting` liệt kê `physicsenhance_p` nhưng file sc
 
 - `poisondamage_v` (漫天花雨/夺魂箭/双向箭/天罗地网), buff `add*damage_v` (55/57), bẫy `physicsdamage_v` (46) và các trường p2 (thời lượng/chu kỳ) chưa dùng — chưa có cơ chế DoT/buff.
 - Công thức không chứa cooldown/tầm đánh; `TimePerCast`/`WaitTime`/`AttackRadius` vẫn lấy từ `Skills.txt` như trước (tầm đánh đã dùng `AttackRadius`, cooldown server chưa kiểm).
-- LỆCH TẠM: `firedamage_v`/`colddamage_v`/`lightingdamage_v` (và `physicsdamage_v` script) là packet riêng chịu kháng hệ ở gốc (`CalcDamage`: `nDamage·(100−nRes)/100`, KNpc.cpp:2314); engine này chưa có bảng kháng của quái nên cộng thẳng không kháng. Thứ tự scale-trước-roll của nhóm enhance đã đúng gốc; yêu cầu trang bị phi tiêu (`EqtLimit`) chưa kiểm.
+- LỆCH TẠM: `firedamage_v`/`colddamage_v`/`lightingdamage_v` (và `physicsdamage_v` script) là packet riêng chịu kháng hệ ở gốc (`CalcDamage`: `nDamage·(100−nRes)/100`, KNpc.cpp:2314); engine này chưa có bảng kháng của quái nên cộng thẳng không kháng. Thứ tự scale-trước-roll của nhóm enhance đã đúng gốc; yêu cầu trang bị phi tiêu (`EqtLimit`) đã kiểm ở M2.6c.
 - Hiệu ứng sprite thuộc M2.6b, không chạm client.
 
 ## M5.1 — hẹn giờ theo nhân vật (`SetTimer` / `StopTimer` / `GetRestTime`)
@@ -793,6 +793,48 @@ Phạm vi: chỉ cài API mà script repo thực sự gọi tới trong `data/se
 - Ghi chú lệch so với gốc: comment quanh `Missile::aim` (và doc `MissileDef::follow_target`, chỗ dùng trong `skillfx::run`) trước ghi sai là "bám điểm hiện tại của NPC theo `ColFollowTarget`". Gốc: đạn bay thẳng theo `MoveKind`, `ColFollowTarget` chỉ gắn hiệu ứng nổ vào NPC bị trúng (`KMissle.cpp:1274`). Comment đã sửa đúng; **hành vi homing giữ nguyên** cho lát tối thiểu này (nợ kỹ thuật ghi ở mục giới hạn M2.6b).
 - Test: `skillfx::tests::failed_cast_drops_oldest_pending_entry` — hai cast cùng id NPC (45 rồi 47), một lần fail → 45 bị loại, 47 còn nguyên và `hit` kế tiếp spawn đúng đạn 47; `fail` khi pending rỗng không panic; xoá hết rồi thì `hit` không spawn gì (không có launch).
 - Gate: `cargo test -p client` → 92/92 xanh (91 cũ + 1 mới).
+
+## M2.6c — server kiểm điều kiện trang bị của chiêu (`EqtLimit`) khi đánh
+
+### Ngữ nghĩa đã chốt (bằng chứng)
+
+- Gốc: `KSkill::CanCast` (`original-jxonline-minhphung/shared/Core/Src/KSkills.cpp:185-212`), cột `EqtLimit` (đọc ở `KSkills.cpp:1952`, mặc định **-2**). Chú thích gốc: `-2` không bị trang bị giới hạn; `-1` giới hạn **tay không**; `0..99` cần vũ khí **cận chiến** có `详细类别` (particular) đúng bằng số đó; `100..199` cần vũ khí **tầm xa** có particular = số − 100. So sánh: `nParticularType` (`KItemList::GetWeaponType` = detail của ô `itempart_weapon`, `-1` nếu trống; `GetWeaponParticular`) với `+MAX_MELEEWEAPON_PARTICULARTYPE_NUM (100)` khi vũ khí tầm xa, `-1` khi tay không; khác `m_nEquiptLimited` ⇒ `CanCast` trả `FALSE`. Chỉ áp cho người chơi (`IsPlayer`).
+- Phân loại trong engine: `ItemInstance.detail` (cột `具体类别` của `meleeweapon.txt`/`rangeweapon.txt`: 0 cận chiến, 1 tầm xa — đã dùng cho `equip_slots_for_detail`/`stat_damage_term`) và `ItemInstance.particular` (cột `详细类别`, đã nạp sẵn ở `ItemCatalog::load`). `player::weapon_eqt_class`: không vũ khí ⇒ -1; detail 1 ⇒ particular+100; còn lại ⇒ particular. Không thêm phân loại mới.
+- `rangeweapon.txt`: particular 0 = 金钱镖/少林枣仁镖/燕子镖/十字镖… (phi tiêu), 1 = 飞刀/钢飞刀/柳叶刀/雁尾刀…, 2 = 袖箭/足底针/精装袖箭/青峰钉…. `meleeweapon.txt`: particular 0 = 铁匕首/钢剑/青峰剑/龙泉剑… (kiếm), 1 = 腰刀/单刀/鬼头刀/雁翎刀… (đao), 2 = 棍, 3 = 枪, 4 = 锤, 5 = 刺/双刀.
+
+### Bảng `EqtLimit` thật trong `Skills.txt` (server = client, byte giống nhau)
+
+| EqtLimit | Nghĩa | Chiêu (SkillId 名) |
+|---|---|---|
+| -2 (244 dòng) | không giới hạn | gồm đánh thường 1/2/53 và toàn bộ tier 1 Đường Môn trừ 47: **43 唐门暗器, 44 唐门刀法, 45 霹雳弹, 46 刀刃机关, 48 心眼**, cùng 51, 54, 55, 57, 14, 187, 194, 227, 228, 253 |
+| -1 | tay không | 148 七杀神拳 |
+| 0 | cận chiến particular 0 (kiếm) | 158 剑飞惊天, 251 烟花 |
+| 100 | tầm xa particular 0 (phi tiêu 金钱镖…) | **47 夺魂镖**, 235 追心箭npc |
+| 101 | tầm xa particular 1 (飞刀…) | 50 追心箭, 249 小李飞刀, 250 小李飞刀子 |
+| 102 | tầm xa particular 2 (袖箭…) | 58 天罗地网, 248 天罗地网npc |
+
+- **44 唐门刀法 là -2 (không yêu cầu)** — và là chiêu bị động (SkillStyle 3), nên không đi vào đường attack; không bịa điều kiện "cần đao". Trong tier 1 Đường Môn chỉ **47** bị ảnh hưởng. Ca "cận chiến sai loại" được chứng minh bằng 158 (cần cận chiến particular 0: 铁匕首 qua, 腰刀 particular 1 fail) và 148 (tay không: cầm vũ khí fail), vì đó là các chiêu cận chiến duy nhất có `EqtLimit` thật trong dữ liệu.
+
+### `HorseLimit`
+
+- Gốc (`KSkills.cpp:217-237`): 0 không giới hạn, **1 không được cưỡi ngựa khi dùng**, **2 phải cưỡi ngựa**. Engine **chưa có trạng thái cưỡi** (không có `m_bRideHorse` tương đương, không có lệnh cưỡi; `horse.txt` chỉ nạp ở boot). Không tự chế hệ thống cưỡi: vì người chơi trong engine luôn không cưỡi, `HorseLimit=1` luôn thoả và `HorseLimit=0` không đổi; `HorseLimit=2` là giá trị duy nhất sẽ bị chặn, và **không dòng nào trong `Skills.txt` dùng 2** (test duyệt cả bảng và khẳng định mọi dòng ∈ {0,1}). Vì vậy **không lưu/kiểm HorseLimit** trong lát này (47/50/54/249/250 có `HorseLimit=1`, không ảnh hưởng). Khi thêm hệ thống cưỡi thì phải kiểm HorseLimit ở cùng điểm.
+
+### Điểm kiểm và reason
+
+- `bins/gameserver/src/player.rs`: `SkillDef.eqt_limit` (nạp từ cột `EqtLimit`, mặc định -2), `PlayerTables::skill_eqt_limit`, `weapon_eqt_class`, `eqt_limit_satisfied`, `CharacterStats::meets_skill_equip_limit` (đọc ô vũ khí `equipped[2]`).
+- `bins/gameserver/src/listen.rs` handler `attack` (ngay sau `fail skill_not_learned`, **trước** `no_mana`, tính damage và mọi `role.stats.mana -=`): thiếu/sai vũ khí ⇒ `fail equip_limit\n`; không trừ mana, không đổi HP quái, không tạo giao tranh. Thứ tự: `safe_zone` → `skill_not_learned` → `equip_limit` → `no_mana` → `no_npc`/`too_far`… Đánh thường (1/2/53) bỏ qua kiểm tra này (và đều -2). Server là chốt chặn; client không đổi (hint `fail ...` generic, M2.6b-fix đã xoá entry đạn pending khi `fail`).
+- Đổi hành vi có chủ đích: chiêu 47 tay không (trước đánh được) nay `fail equip_limit`; hai test cũ đã sửa (`tangmen_disciple_learns_all_skills…` giờ khẳng định `fail equip_limit` cho 47 tay không; `script_formula_damage_and_mana…` bỏ kỳ vọng 47 tay không, giữ ca 47 + 金钱镖 với `damage_roll(19,28)` và mana 16 như M2.6a-fix2).
+
+### Test
+
+- `listen::tests::skill_eqt_limit_gates_attack_by_weapon_class_over_protocol` (giao thức thật, trang bị qua lệnh `equip`/`unequip 2`, quái 1.000.000 HP): tay không ⇒ 47/50/158 `fail equip_limit` còn 148 (-1), 45, 44, 53 đánh được; 铁匕首 ⇒ 47/50/148 fail, 158/45 qua; 腰刀 ⇒ 158/47 fail, 44 qua; 金钱镖 ⇒ **47 qua với mana đúng 16**, 50/158/148 fail, 45 qua; 飞刀 ⇒ 50 qua mana 20, 47 fail; tháo hết ⇒ 47 fail, 148 qua. Mỗi `fail equip_limit` khẳng định chuỗi trả đúng `fail equip_limit\n` và HP quái + mana nguyên vẹn; mỗi ca qua khẳng định trúng làm giảm HP và mana giảm đúng công thức (`skill_effect.cost` / 4 mặc định; 47=16, 45=12, 50=20 là hằng tay). Chiêu chưa học vẫn `fail skill_not_learned` (trước equip_limit); đủ vũ khí nhưng 3 mana ⇒ `fail no_mana`.
+- `listen::tests::skills_txt_eqt_limit_table_matches_original_semantics`: bảng `skill_eqt_limit` từ `Skills.txt` thật (47=100, 50/249/250=101, 58=102, 148=-1, 158=0, 43–46/48/1/2/53=-2, id lạ=-2); `weapon_eqt_class`/`eqt_limit_satisfied` đúng ví dụ gốc; mọi dòng `HorseLimit ∈ {0,1}`, mọi `EqtLimit ∈ {-2,-1,0..199}`.
+- Phá thử (rồi hoàn lại): thay điều kiện kiểm bằng `false` ⇒ test giao thức fail ngay ca "tay không, 47".
+
+### Giới hạn
+
+- Kiểm tra `IsPhysical` + `GetCurActiveWeaponSkill` ở đầu nhánh (`KSkills.cpp:171-179`) không dựng lại (chiêu vật lý đánh thường đã cố định theo id 1/2/53).
+- Chiêu npc (235, 248) chỉ ghi trong bảng; engine không có đường người chơi dùng chúng.
 
 ## M2.5-seed2 — Việt hoá tuyến tân thủ chính Ba Lăng (tiếp tục phần dở của worker trước)
 

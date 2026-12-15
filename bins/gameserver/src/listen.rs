@@ -2034,6 +2034,11 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     }
                     lv
                 };
+                if !CharacterStats::is_basic_attack(skill_id)
+                    && !role.stats.meets_skill_equip_limit(&world.player_tables, skill_id)
+                {
+                    return "fail equip_limit\n".to_string();
+                }
                 let effect = if CharacterStats::is_basic_attack(skill_id) {
                     None
                 } else {
@@ -3722,8 +3727,11 @@ mod tests {
             set_state(&world, 20, 0);
             let out = command(&format!("attack 9101 {id}"), &mut session, &world);
             assert!(!out.contains("skill_not_learned"), "skill {id}: {out}");
-            if id == 45 || id == 47 {
+            if id == 45 {
                 assert!(out.contains("ok attack 9101"), "active skill {id}: {out}");
+            }
+            if id == 47 {
+                assert_eq!(out, "fail equip_limit\n", "47 needs a dart in hand: {out}");
             }
         }
     }
@@ -3820,8 +3828,7 @@ mod tests {
             s.skill_points = 1;
         });
         assert!(command("addskill 47", &mut session, &world).contains("ok addskill 47"));
-        let (dmg, hp_delta, mp_delta, _, out) = attack(&mut session, 47);
-        assert_eq!((dmg, hp_delta, mp_delta), (base * 175 / 100, base * 175 / 100, 16), "{out}");
+        assert_eq!(command("attack 9201 47", &mut session, &world), "fail equip_limit\n");
 
         // 夹子.lua (trap, SkillStyle 4) has no active formula: temporary formula and cost 4 stay.
         with_role(&world, &mut |s| s.skill_points = 1);
@@ -3862,6 +3869,211 @@ mod tests {
             }
         }
         assert!(rolled.len() > 1, "range roll must vary: {rolled:?}");
+    }
+
+    #[test]
+    fn skill_eqt_limit_gates_attack_by_weapon_class_over_protocol() {
+        let Some(world) = test_world() else { return };
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            let mut dummy = script_npc(9301, "");
+            dummy.kind = 0;
+            dummy.hp = 1_000_000;
+            dummy.hp_max = 1_000_000;
+            npcs.push(dummy);
+        }
+        let mut session = Session::default();
+        assert_eq!(command("register eq pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login eq pw", &mut session, &world), "ok\n");
+        assert!(command("createchar Eq 1 0", &mut session, &world).contains("ok createchar"));
+        assert!(command("selectchar Eq", &mut session, &world).starts_with("ok "));
+
+        let with_role = |f: &mut dyn FnMut(&mut crate::player::CharacterStats)| {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get_mut("eq").and_then(|a| a.role.as_mut()).expect("role");
+            f(&mut role.stats);
+        };
+        let hp = || world.npcs.lock().expect("npcs").iter().find(|n| n.id == 9301).expect("dummy").hp;
+        let mana = || {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts.get("eq").and_then(|a| a.role.as_ref()).expect("role").stats.mana
+        };
+        let refill = || {
+            with_role(&mut |s| {
+                s.mana = 500;
+                s.mana_max = 500;
+                s.fight_state = 1;
+            })
+        };
+        with_role(&mut |s| {
+            s.level = 60;
+            for id in [45u16, 47, 50, 148, 158, 44] {
+                s.learn_magic(id, 1);
+            }
+        });
+        let mut next_uid = 910_000u32;
+        let mut equip = |session: &mut Session, name: &str| {
+            let idx = world
+                .item_catalog
+                .templates
+                .iter()
+                .position(|t| t.name == name)
+                .unwrap_or_else(|| panic!("{name} missing"));
+            next_uid += 1;
+            let item = world.item_catalog.make_shop_item(idx, next_uid, 0).expect("item");
+            with_role(&mut |s| s.bag.push(item.clone()));
+            let out = command(&format!("equip {next_uid}"), session, &world);
+            assert!(out.ends_with(&format!("ok equip {next_uid}\n")), "{name}: {out}");
+        };
+        let unequip = |session: &mut Session| {
+            let out = command("unequip 2", session, &world);
+            assert!(out.ends_with("ok unequip 2\n"), "{out}");
+        };
+        let refused = |session: &mut Session, id: u16, why: &str| {
+            refill();
+            world.frames.store(100, Ordering::Relaxed);
+            let (hp0, mp0) = (hp(), mana());
+            let out = command(&format!("attack 9301 {id}"), session, &world);
+            assert_eq!(out, "fail equip_limit\n", "{why}: skill {id}");
+            assert_eq!((hp(), mana()), (hp0, mp0), "{why}: skill {id} must not cost mana or hp");
+        };
+        let allowed = |session: &mut Session, id: u16, hand_cost: i32, why: &str| {
+            let mana_cost = if id == 53 {
+                0
+            } else {
+                world.player_tables.skill_effect(id, 1).and_then(|e| e.cost).unwrap_or(4)
+            };
+            if hand_cost >= 0 {
+                assert_eq!(mana_cost, hand_cost, "{why}: hand-checked mana cost of skill {id}");
+            }
+            for frame in 100u64..400 {
+                refill();
+                world.frames.store(frame, Ordering::Relaxed);
+                let (hp0, mp0) = (hp(), mana());
+                let out = command(&format!("attack 9301 {id}"), session, &world);
+                assert!(out.contains("ok attack 9301"), "{why}: skill {id}: {out}");
+                if out.lines().any(|l| l.starts_with("hit 9301 ")) {
+                    assert!(hp() < hp0, "{why}: skill {id}: {out}");
+                    assert_eq!(mp0 - mana(), mana_cost, "{why}: skill {id}: {out}");
+                    return;
+                }
+            }
+            panic!("{why}: skill {id}: no hit in 300 attempts");
+        };
+
+        refused(&mut session, 47, "bare hands, 47 needs 镖 (EqtLimit 100)");
+        refused(&mut session, 50, "bare hands, 50 needs 飞刀 (EqtLimit 101)");
+        refused(&mut session, 158, "bare hands, 158 needs melee class 0 (EqtLimit 0)");
+        allowed(&mut session, 148, -1, "bare hands, 148 EqtLimit -1");
+        allowed(&mut session, 45, 12, "bare hands, 45 EqtLimit -2");
+        allowed(&mut session, 44, -1, "bare hands, 44 EqtLimit -2 (passive, no requirement in data)");
+        allowed(&mut session, 53, 0, "basic attack");
+
+        equip(&mut session, "铁匕首");
+        refused(&mut session, 47, "melee sword, 47 needs a range weapon");
+        refused(&mut session, 50, "melee sword, 50 needs a range weapon");
+        refused(&mut session, 148, "weapon in hand, 148 needs bare hands (EqtLimit -1)");
+        allowed(&mut session, 158, -1, "melee class 0 sword, 158");
+        allowed(&mut session, 45, 12, "melee sword, 45 has no equipment limit");
+
+        unequip(&mut session);
+        equip(&mut session, "腰刀");
+        refused(&mut session, 158, "melee class 1 blade, 158 needs class 0");
+        refused(&mut session, 47, "melee blade, 47 needs a range weapon");
+        allowed(&mut session, 44, -1, "melee blade, 44 has no equipment limit in data");
+
+        unequip(&mut session);
+        equip(&mut session, "金钱镖");
+        allowed(&mut session, 47, 16, "range class 0 dart, 47");
+        refused(&mut session, 50, "dart (100) is not 飞刀 (101)");
+        refused(&mut session, 158, "range weapon, 158 needs melee class 0");
+        refused(&mut session, 148, "range weapon, 148 needs bare hands");
+        allowed(&mut session, 45, 12, "dart, 45 has no equipment limit");
+
+        unequip(&mut session);
+        equip(&mut session, "飞刀");
+        allowed(&mut session, 50, 20, "range class 1 flying knife, 50");
+        refused(&mut session, 47, "flying knife (101) is not 镖 (100)");
+
+        unequip(&mut session);
+        refused(&mut session, 47, "dart unequipped again");
+        allowed(&mut session, 148, -1, "bare hands again, 148");
+
+        with_role(&mut |s| s.skills.retain(|x| x.id != 47));
+        refill();
+        assert_eq!(
+            command("attack 9301 47", &mut session, &world),
+            "fail skill_not_learned\n",
+            "unlearned skill keeps its own reason ahead of equip_limit"
+        );
+        with_role(&mut |s| {
+            s.learn_magic(47, 1);
+            s.mana = 3;
+        });
+        equip(&mut session, "金钱镖");
+        assert_eq!(command("attack 9301 47", &mut session, &world), "fail no_mana\n");
+        assert_eq!(mana(), 3);
+    }
+
+    #[test]
+    fn skills_txt_eqt_limit_table_matches_original_semantics() {
+        let Some(world) = test_world() else { return };
+        let t = &world.player_tables;
+        for (id, limit) in [
+            (47u16, 100),
+            (50, 101),
+            (58, 102),
+            (249, 101),
+            (250, 101),
+            (148, -1),
+            (158, 0),
+            (45, -2),
+            (44, -2),
+            (43, -2),
+            (46, -2),
+            (48, -2),
+            (53, -2),
+            (1, -2),
+            (2, -2),
+            (9999, -2),
+        ] {
+            assert_eq!(t.skill_eqt_limit(id), limit, "skill {id}");
+        }
+        assert_eq!(crate::player::weapon_eqt_class(None), -1);
+        assert_eq!(crate::player::weapon_eqt_class(Some((0, 0))), 0);
+        assert_eq!(crate::player::weapon_eqt_class(Some((0, 5))), 5);
+        assert_eq!(crate::player::weapon_eqt_class(Some((1, 0))), 100);
+        assert_eq!(crate::player::weapon_eqt_class(Some((1, 2))), 102);
+        assert!(crate::player::eqt_limit_satisfied(-2, None));
+        assert!(crate::player::eqt_limit_satisfied(-2, Some((1, 2))));
+        assert!(crate::player::eqt_limit_satisfied(100, Some((1, 0))));
+        assert!(!crate::player::eqt_limit_satisfied(100, Some((0, 0))));
+        assert!(!crate::player::eqt_limit_satisfied(100, None));
+        assert!(crate::player::eqt_limit_satisfied(-1, None));
+        assert!(!crate::player::eqt_limit_satisfied(-1, Some((0, 0))));
+
+        let txt = world
+            .root
+            .lock()
+            .expect("root")
+            .read_text(r"\settings\Skills.txt")
+            .expect("Skills.txt");
+        let tab = jx_data::TabFile::parse(&txt);
+        let mut horse_one = 0;
+        for row in 2..=tab.height() {
+            let horse = tab.get_int(row, "HorseLimit", 0);
+            assert!(
+                (0..=1).contains(&horse),
+                "HorseLimit 2 (must ride) would be unsatisfiable without a riding system: row {row}"
+            );
+            horse_one += (horse == 1) as i32;
+            let eqt = tab.get_int(row, "EqtLimit", -2);
+            assert!(
+                matches!(eqt, -2 | -1 | 0..=199),
+                "EqtLimit outside the original number space: row {row} = {eqt}"
+            );
+        }
+        assert!(horse_one > 0, "HorseLimit 1 (no riding) exists and passes for an unmounted player");
     }
 
     #[test]

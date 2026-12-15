@@ -48,6 +48,26 @@ pub struct SkillDef {
     pub req_level: i32,
     pub max_level: i32,
     pub attack_radius: i32,
+    pub eqt_limit: i32,
+}
+
+pub const EQT_LIMIT_NONE: i32 = -2;
+pub const EQT_LIMIT_BARE_HANDS: i32 = -1;
+pub const RANGE_WEAPON_EQT_OFFSET: i32 = 100;
+
+/// Weapon class in the same number space as `Skills.txt` `EqtLimit`
+/// (`KSkill::CanCast`, KSkills.cpp:185-212): -1 bare hands, 0..99 melee `particular`,
+/// 100..199 range `particular + 100`.
+pub fn weapon_eqt_class(weapon: Option<(u8, u8)>) -> i32 {
+    match weapon {
+        None => EQT_LIMIT_BARE_HANDS,
+        Some((1, particular)) => particular as i32 + RANGE_WEAPON_EQT_OFFSET,
+        Some((_, particular)) => particular as i32,
+    }
+}
+
+pub fn eqt_limit_satisfied(limit: i32, weapon: Option<(u8, u8)>) -> bool {
+    limit == EQT_LIMIT_NONE || weapon_eqt_class(weapon) == limit
 }
 
 /// Per-skill-level contribution of an active skill, computed from the original
@@ -277,7 +297,8 @@ impl PlayerTables {
                 if !name.is_empty() {
                     skill_by_name.insert(name, sid);
                 }
-                skills.insert(sid, SkillDef { req_level, max_level, attack_radius });
+                let eqt_limit = tab.get_int(row, "EqtLimit", EQT_LIMIT_NONE);
+                skills.insert(sid, SkillDef { req_level, max_level, attack_radius, eqt_limit });
             }
         }
 
@@ -324,6 +345,10 @@ impl PlayerTables {
 
     pub fn skill_range(&self, id: u16) -> i32 {
         self.skills.get(&id).map(|d| d.attack_radius).unwrap_or(75)
+    }
+
+    pub fn skill_eqt_limit(&self, id: u16) -> i32 {
+        self.skills.get(&id).map(|d| d.eqt_limit).unwrap_or(EQT_LIMIT_NONE)
     }
 }
 
@@ -615,6 +640,15 @@ impl CharacterStats {
             }
         }
         b
+    }
+
+    pub fn meets_skill_equip_limit(&self, tables: &PlayerTables, skill_id: u16) -> bool {
+        let weapon = self
+            .equipped
+            .get(WEAPON_SLOT)
+            .and_then(Option::as_ref)
+            .map(|w| (w.detail, w.particular));
+        eqt_limit_satisfied(tables.skill_eqt_limit(skill_id), weapon)
     }
 
     fn stat_damage_term(&self, eb: &EquipBonuses) -> i32 {
