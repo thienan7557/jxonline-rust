@@ -458,6 +458,7 @@ fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: 
         &world.obstacles,
         &world.loaded_worlds,
         &world.safe_zones,
+        &world.player_tables,
     )
 }
 
@@ -4302,6 +4303,86 @@ mod tests {
 
             assert_eq!(place_template_monster(&world, "金钱豹").physics, 19);
             assert_eq!(combat2_attack(&world, &mut session, frame, 53), raw * 81 / 100);
+        }
+    }
+
+    #[test]
+    fn monster_attack_is_reduced_by_player_physics_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "pr", &[], false);
+        place_template_monster(&world, "金钱豹");
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            npcs.retain(|n| n.id == COMBAT2_NPC);
+            npcs[0].ar = 100_000;
+            npcs[0].min_dmg = 200;
+            npcs[0].max_dmg = 400;
+        }
+        let idx = world
+            .item_catalog
+            .templates
+            .iter()
+            .position(|t| t.detail == 6 && t.level == 1 && t.req_sex != Some(1))
+            .expect("tier 1 belt");
+        let mut belt = world.item_catalog.make_shop_item(idx, 900_201, 3).expect("belt");
+        belt.req_level = 1;
+        belt.magic = vec![
+            crate::item::MagicLine { attr_id: 85, val: 0 },
+            crate::item::MagicLine { attr_id: 104, val: 6 },
+        ];
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get_mut("pr").and_then(|a| a.role.as_mut()).expect("role");
+            role.world = 53;
+            role.x = 50432;
+            role.y = 100864;
+            role.stats.bag.push(belt);
+        }
+
+        let hit = |session: &mut Session, frame: u64| -> i32 {
+            {
+                let mut npcs = world.npcs.lock().expect("npcs");
+                npcs[0].state = crate::combat::NpcState::Stand;
+                npcs[0].aggro = Some("pr".into());
+                npcs[0].next_attack_tick = 0;
+            }
+            world.frames.store(frame, Ordering::Relaxed);
+            let lost = {
+                let mut accounts = world.accounts.lock().expect("accounts");
+                let role = accounts.get_mut("pr").and_then(|a| a.role.as_mut()).expect("role");
+                role.stats.life_max = 1_000_000;
+                role.stats.life = 500_000;
+                role.pending_events.clear();
+                tick_world_npcs(&world, &mut accounts, frame);
+                500_000 - accounts["pr"].role.as_ref().unwrap().stats.life
+            };
+            let out = command("npcs 50432 100864 600", session, &world);
+            assert!(out.contains(&format!("phit {COMBAT2_NPC} {lost}")), "{out}");
+            lost
+        };
+        let frames: Vec<(u64, i32)> = (100u64..)
+            .filter_map(|frame| {
+                let seed = frame ^ ((COMBAT2_NPC as u64) << 16);
+                check_hit_target(100_000, 1000, seed)
+                    .then(|| (frame, damage_roll(200, 400, seed ^ 0x55AA)))
+            })
+            .take(8)
+            .collect();
+
+        for &(frame, raw) in &frames {
+            assert_eq!(hit(&mut session, frame), raw * 103 / 100);
+        }
+
+        let out = command("equip 900201", &mut session, &world);
+        assert!(out.contains("ok equip 900201") && out.contains(" rphy=3 "), "{out}");
+        for &(frame, raw) in &frames {
+            assert_eq!(hit(&mut session, frame), raw * 97 / 100);
+        }
+
+        let out = command("unequip 4", &mut session, &world);
+        assert!(out.contains("ok unequip 4") && out.contains(" rphy=-3 "), "{out}");
+        for &(frame, raw) in &frames {
+            assert_eq!(hit(&mut session, frame), raw * 103 / 100);
         }
     }
 

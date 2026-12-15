@@ -7,7 +7,7 @@ use jx_data::{is_blocked, locate, DataRoot, Obstacles, TabFile};
 
 use crate::listen::Account;
 use crate::lua_vm::{NpcComputedStats, NpcFormulaParams, NpcLevelScriptEvaluator};
-use crate::player::{DamageRange, PoisonPacket, SkillLevelEffect};
+use crate::player::{DamageRange, PlayerTables, PoisonPacket, SkillLevelEffect};
 use crate::region::LoadedMap;
 
 pub const MAX_RESIST: i32 = 95;
@@ -667,6 +667,7 @@ pub fn tick_npcs(
     obstacles: &HashMap<(i32, i32, i32), Obstacles>,
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
+    tables: &PlayerTables,
 ) -> Vec<PoisonKill> {
     let mut poison_kills = Vec::new();
     for npc in npcs.iter_mut() {
@@ -730,7 +731,10 @@ pub fn tick_npcs(
                     role.last_combat_tick = now;
                     let seed = now ^ ((npc.id as u64) << 16);
                     if check_hit_target(npc.ar, role.stats.defense(), seed) {
-                        let dmg = damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA);
+                        let dmg = apply_resist(
+                            damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA),
+                            role.stats.resistances(tables).0,
+                        );
                         role.stats.life = (role.stats.life - dmg).max(0);
                         if role.stats.move_state == crate::player::MoveState::Sit {
                             role.stats.move_state = crate::player::MoveState::Stand;
@@ -856,7 +860,7 @@ pub fn tick_npcs(
 mod tests {
     use super::*;
     use crate::listen::{Account, Role};
-    use crate::player::{CharacterStats, PlayerTables};
+    use crate::player::CharacterStats;
     use std::path::Path;
 
     #[test]
@@ -1019,6 +1023,8 @@ mod tests {
 
     #[test]
     fn poison_ticks_on_remaining_time_multiples_through_hurt_state_and_clears() {
+        let Some(root) = open_root() else { return };
+        let tables = PlayerTables::load(&root);
         let (loaded, obstacles) = two_world_setup();
         let safe = HashMap::new();
         let mut accounts: HashMap<String, Account> = HashMap::new();
@@ -1036,7 +1042,7 @@ mod tests {
         let mut losses = Vec::new();
         for now in 500..=800u64 {
             let before = npcs[0].hp;
-            assert!(tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe).is_empty());
+            assert!(tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe, &tables).is_empty());
             if npcs[0].hp != before {
                 losses.push((now - 500, before - npcs[0].hp));
             }
@@ -1164,7 +1170,7 @@ mod tests {
         let mut npcs = vec![make_npc(0)];
         let safe = HashMap::new();
         for now in 1..=400u64 {
-            tick_npcs(now, &mut accounts, &mut npcs, obstacles, loaded, &safe);
+            tick_npcs(now, &mut accounts, &mut npcs, obstacles, loaded, &safe, &tables);
             let role = accounts.get("acct").and_then(|a| a.role.as_ref()).unwrap();
             if role.pending_warp.is_some() {
                 return accounts.remove("acct").and_then(|a| a.role);
@@ -1247,6 +1253,8 @@ mod tests {
 
     #[test]
     fn killed_npc_disappears_then_revives_at_spawn_after_revive_ticks() {
+        let Some(root) = open_root() else { return };
+        let tables = PlayerTables::load(&root);
         let (loaded, obstacles) = two_world_setup();
         let mut npc = make_npc(0);
         npc.aggro = None;
@@ -1262,12 +1270,12 @@ mod tests {
 
         assert!(npcs[0].visible_at(death_tick + 45));
         assert!(!npcs[0].visible_at(death_tick + 46));
-        tick_npcs(revive_at - 1, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+        tick_npcs(revive_at - 1, &mut accounts, &mut npcs, &obstacles, &loaded, &safe, &tables);
         assert!(matches!(npcs[0].state, NpcState::Dead { .. }));
         assert_eq!(npcs[0].hp, 0);
         assert_eq!((npcs[0].x, npcs[0].y), (2500, 2600));
 
-        tick_npcs(revive_at, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+        tick_npcs(revive_at, &mut accounts, &mut npcs, &obstacles, &loaded, &safe, &tables);
         assert_eq!(npcs[0].state, NpcState::Stand);
         assert_eq!(npcs[0].hp, npcs[0].hp_max);
         assert_eq!((npcs[0].x, npcs[0].y), (npcs[0].spawn_x, npcs[0].spawn_y));

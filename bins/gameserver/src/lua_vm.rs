@@ -4738,7 +4738,7 @@ mod tests {
         let safe: HashMap<i32, HashSet<(i32, i32)>> = HashMap::new();
         let mut fallen = None;
         for now in 1..=400u64 {
-            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe, &tables);
             let died = accounts
                 .get("acct")
                 .and_then(|a| a.role.as_ref())
@@ -4857,7 +4857,7 @@ mod tests {
         let safe: HashMap<i32, HashSet<(i32, i32)>> = HashMap::new();
         let mut fallen = None;
         for now in 1..=400u64 {
-            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe, &tables);
             let died = accounts
                 .get("acct")
                 .and_then(|a| a.role.as_ref())

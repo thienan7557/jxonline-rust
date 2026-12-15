@@ -2329,3 +2329,45 @@ Commit local-only, chưa push.
 
 - Mới `listen::tests::fallback_skill_damage_is_reduced_by_real_npc_physics_resistance_over_protocol`: chiêu 46 lv1 (fallback thật, `skill_effect(46,1)` là `None`) 8 frame, `raw = damage_roll(min,max, seed ^ 0xA55A)`, fallback `= raw + 8`: lên 蜘蛛 lv20 (vật lý 0) mất đúng `raw + 8`; lên 金钱豹 lv20 (vật lý 19) mất đúng `(raw + 8)·81/100`.
 - Kỳ vọng cũ giữ nguyên: `script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol` ca 46 trên dummy kháng 0 vẫn `base + 8`; không phải sửa kỳ vọng số nào khác.
+
+## M-combat4 — kháng của người chơi khi quái đánh
+
+Chiều ngược lại của M-combat2/M-combat3. Phạm vi thực thi: **chỉ kháng vật lý trên đòn đánh của quái**, vì engine hiện tại không có đòn quái nào khác.
+
+### Ngữ nghĩa gốc đã chốt (trước khi code)
+
+Trích `original-jxonline-minhphung/server/LINUX/Core/`. Không có `KPlayer::ReceiveDamage` riêng: người chơi là `KNpc` (`kind_player`) và đi chung `KNpc::ReceiveDamage` → `KNpc::CalcDamage` với quái.
+
+| Điểm | Gốc | Vị trí C++ |
+|---|---|---|
+| Các hệ | vật lý, băng, lửa, lôi, độc; `damage_magic` có `nRes = 0` | `KNpc.cpp:2143-2285` |
+| Kháng nền | `m_nXResistPerLevel[series] * level / 100` (chia nguyên C, cắt về 0), từ cột kháng của `level_add.txt`; `level <= 0` hoặc `level >= MAX_LEVEL` (150) ⇒ 0. Không qua script | `KPlayer.cpp:5929-5935`, `KPlayerSet.cpp:644-699`, `KPlayerSet.h:6` |
+| Cộng từ trang bị | `magic_poisonres_p` 101, `magic_fireres_p` 102, `magic_lightingres_p` 103, `magic_physicsres_p` 104, `magic_coldres_p` 105 cộng vào hệ tương ứng; `magic_allres_p` 114 cộng vào **cả năm hệ, gồm vật lý** | `KMagicAttrib.h` (enum), `KNpcAttribModify.cpp:229-236, 321, 470, 568, 610, 764` |
+| Trần | `nRes > ResistMax` ⇒ `ResistMax`, rồi `nRes > MAX_RESIST` ⇒ 95; người chơi có `BASE_*_RESIST_MAX = 75`. **Không kẹp dưới** | `KNpc.cpp:2146-2154`, `KPlayer.cpp:63-67, 5936-5940` |
+| Thứ tự so với phòng ngự | `m_CurrentDefend` chỉ dùng trong `CheckHitTarget` (trúng/trượt), không trừ vào damage. Sau khi trúng: roll → `m_PhysicsArmor` (buff hấp thụ) → mana shield → **`nDamage = nDamage * (100 - nRes) / 100`** | `KNpc.cpp:2382-2389` (hit), `2135-2141` (roll), `2158-2169` (armor), `2295-2313` (shield), `2314` (kháng) |
+| Sàn sau kháng | không có sàn 1; có thể ra 0; kháng âm tăng damage | `KNpc.cpp:2314` |
+
+### Dữ liệu thật
+
+- `settings/item/magicattrib.txt` có đủ 101 (dòng 139-143), 102 (167-171), 103 (195-199), 104 (223-226, giá trị 3..15), 105 (253-257), 114 (56-65, chỉ dây chuyền). **Không có** dòng `*resmax_p` 155-160, nên trần người chơi hiện luôn là 75.
+- **Không template trang bị nào** (10 bảng được nạp vào `ItemCatalog`) có kháng cố định: cột `基础属性N类型` chỉ có 28, 29, 30, 31, 167. Kháng chỉ đến từ dòng magic. Test vì vậy dùng template tier 1 thật (đai lưng, dây chuyền) gắn dòng magic với id/giá trị đọc từ `magicattrib.txt`.
+
+### Triển khai
+
+- `combat.rs::tick_npcs`: sau `check_hit_target` và `damage_roll` (không đổi), damage qua `apply_resist(roll, role.stats.resistances(tables).0)` rồi mới trừ `role.stats.life`; dòng `phit` mang damage sau kháng. `tick_npcs` nhận thêm `&PlayerTables`.
+- `player.rs::resistances`: kháng nền nhân theo cấp `perLevel * level / 100` (trước đây cộng nguyên hệ số bảng, ví dụ Mộc cấp 1 ra vật lý -15 / lôi +25, gốc là 0/0); trần dùng `effective_resist(total, 75)`, bỏ kẹp dưới -100. Dòng `stat` (`rphy=`…`rpois=`) dùng chung hàm này nên số hiển thị đổi theo.
+- `player.rs::compute_equip_bonuses`: attrib 114 cộng thêm vào vật lý như `AllresP`.
+
+### Test
+
+- `player::tests::player_resistances_sum_level_base_and_real_magicattrib_rows_like_calc_damage`: Mộc cấp 20 trần trụi = (vật lý -3, băng 0, lôi 5, lửa 0, độc 0); + đai tier 1 hệ Hỏa dòng ẩn 104 = 6 ⇒ vật lý 3; + dây chuyền tier 1 dòng 114 = 2 ⇒ (5, 2, 7, 2, 2); 114 = 200 ⇒ 75 cả năm; nền theo cấp 1/7/100/149/150 ⇒ vật lý 0/-1/-15/-22/0, lôi 0/1/25/37/0.
+- `listen::tests::monster_attack_is_reduced_by_player_physics_resistance_over_protocol`: 金钱豹 lv20 (roll 200..400), Mộc cấp 20, 8 frame trúng: không đai mất `raw·103/100`; `equip` đai 104 = 6 mất `raw·97/100`; `unequip` về lại `raw·103/100`. Kiểm cả HP và dòng `phit` trong reply.
+- Hồi quy: không phải sửa kỳ vọng số nào của test cũ (các ca quái đánh người hiện có dùng nhân vật cấp 1 không kháng ⇒ kháng 0). Chỉ thêm tham số `tables` vào các lời gọi `tick_npcs` trong test.
+
+### Chưa áp dụng
+
+- **Băng, lửa, lôi, độc lên người chơi**: kháng đã tổng hợp và hiển thị nhưng không có điểm áp. Điểm duy nhất trừ `role.stats.life` do damage là `combat.rs::tick_npcs`, một lần `damage_roll(npc.min_dmg, npc.max_dmg)` vật lý; `NpcInstance` không có chiêu hay packet nguyên tố, không có trạng thái độc trên người chơi, không có PvP.
+- `m_PhysicsArmor`/giáp hệ, mana shield, phản damage, `*resmax_p` (không có trong catalog và không có buff), hệ số PK: chưa có trong engine.
+- Giữ nguyên hành vi cũ: trúng đòn ra 0 damage vẫn bật người chơi khỏi trạng thái ngồi (gốc chỉ `DoHurt` khi `nDamage > 0`); ngưỡng chết `life <= 0` (gốc `< 0`).
+
+Commit local-only, chưa push.

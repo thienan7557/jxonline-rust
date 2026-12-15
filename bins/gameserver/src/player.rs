@@ -123,6 +123,8 @@ const SKILL_ENHANCE_KIND: &str = "physicsenhance_p";
 const SKILL_COST_KIND: &str = "skill_cost_v";
 const WEAPON_SLOT: usize = 2;
 const SKILL_FORMULA_LEVEL_CAP: i32 = 60;
+const BASE_RESIST_MAX: i32 = 75;
+const LEVEL_ADD_MAX_LEVEL: i32 = 150;
 
 fn load_skill_formulas(
     root: &DataRoot,
@@ -658,6 +660,7 @@ impl CharacterStats {
                     105 => b.rcold += line.val,
                     111 => b.speed_pct += line.val,
                     114 => {
+                        b.rphy += line.val;
                         b.rcold += line.val;
                         b.rfire += line.val;
                         b.rlight += line.val;
@@ -723,12 +726,16 @@ impl CharacterStats {
     pub fn resistances(&self, tables: &PlayerTables) -> (i32, i32, i32, i32, i32) {
         let g = &tables.series[(self.series as usize).min(4)];
         let eb = self.compute_equip_bonuses();
+        let level = if (1..LEVEL_ADD_MAX_LEVEL).contains(&self.level) { self.level } else { 0 };
+        let total = |per_level: i32, equip: i32| {
+            crate::combat::effective_resist(per_level * level / 100 + equip, BASE_RESIST_MAX)
+        };
         (
-            (g.physics_res + eb.rphy).clamp(-100, 75),
-            (g.cold_res + eb.rcold).clamp(-100, 75),
-            (g.light_res + eb.rlight).clamp(-100, 75),
-            (g.fire_res + eb.rfire).clamp(-100, 75),
-            (g.poison_res + eb.rpois).clamp(-100, 75),
+            total(g.physics_res, eb.rphy),
+            total(g.cold_res, eb.rcold),
+            total(g.light_res, eb.rlight),
+            total(g.fire_res, eb.rfire),
+            total(g.poison_res, eb.rpois),
         )
     }
 
@@ -1411,6 +1418,75 @@ mod tests {
         assert_eq!(stats.equip_active_count(3), 1);
         assert_eq!(stats.resistances(&tables).4, base_poison + 15);
         assert_eq!(stats.resistances(&tables).3, base_fire);
+    }
+
+    #[test]
+    fn player_resistances_sum_level_base_and_real_magicattrib_rows_like_calc_damage() {
+        use crate::item::MagicLine;
+
+        let Some(root) = DataRoot::open(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server"),
+        )
+        .ok() else {
+            return;
+        };
+        let tables = PlayerTables::load(&root);
+        let catalog = crate::item::ItemCatalog::load(&root);
+        let row = |attr: u16, req_level: i32| {
+            catalog
+                .magic_rows
+                .iter()
+                .find(|m| m.attr_id == attr && m.req_level == req_level)
+                .unwrap_or_else(|| panic!("magicattrib {attr} lv{req_level}"))
+        };
+        let physics = row(104, 2);
+        assert_eq!((physics.is_prefix, physics.series_req, physics.min_val, physics.max_val), (false, Some(3), 3, 6));
+        assert!(physics.drop_rates[6] > 0);
+        let all = row(114, 1);
+        assert_eq!((all.is_prefix, all.min_val, all.max_val), (true, 1, 2));
+        assert!(all.drop_rates[4] > 0);
+
+        let make = |detail: u8, uid: u32, series: u8, magic: Vec<MagicLine>| {
+            let idx = catalog
+                .templates
+                .iter()
+                .position(|t| t.detail == detail && t.level == 1 && t.req_sex != Some(1))
+                .expect("tier 1 template");
+            let mut item = catalog.make_shop_item(idx, uid, series).expect("item");
+            assert!(item.magic.is_empty());
+            item.magic = magic;
+            item
+        };
+
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.level = 20;
+        assert_eq!(stats.resistances(&tables), (-3, 0, 5, 0, 0));
+
+        let mut belt = make(6, 1, 3, vec![
+            MagicLine { attr_id: 85, val: 0 },
+            MagicLine { attr_id: 104, val: physics.max_val },
+        ]);
+        belt.req_level = 1;
+        stats.bag.push(belt);
+        stats.equip_from_bag(1, &tables).expect("equip belt");
+        assert_eq!(stats.equip_active_count(4), 1);
+        assert_eq!(stats.resistances(&tables), (3, 0, 5, 0, 0));
+
+        let mut amulet = make(4, 2, 0, vec![MagicLine { attr_id: 114, val: all.max_val }]);
+        amulet.req_level = 1;
+        stats.bag.push(amulet);
+        stats.equip_from_bag(2, &tables).expect("equip amulet");
+        assert_eq!(stats.resistances(&tables), (5, 2, 7, 2, 2));
+
+        stats.equipped[1].as_mut().unwrap().magic[0].val = 200;
+        assert_eq!(stats.resistances(&tables), (75, 75, 75, 75, 75));
+
+        stats.unequip_slot(1, &tables).expect("unequip amulet");
+        stats.unequip_slot(4, &tables).expect("unequip belt");
+        for (level, physics, light) in [(1, 0, 0), (7, -1, 1), (100, -15, 25), (149, -22, 37), (150, 0, 0)] {
+            stats.level = level;
+            assert_eq!(stats.resistances(&tables), (physics, 0, light, 0, 0), "lv{level}");
+        }
     }
 
     #[test]
