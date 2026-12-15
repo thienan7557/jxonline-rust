@@ -92,13 +92,13 @@ mod tests {
         let report = boot(&root);
         assert!(report.missing.is_empty(), "{:?}", report.missing);
         assert!(report.lua_files >= 500);
-        assert_eq!(report.worlds.len(), 50);
+        assert_eq!(report.worlds.len(), 51);
         let loaded = report
             .worlds
             .iter()
             .filter(|slot| matches!(slot.state, WorldState::Loaded { .. }))
             .count();
-        assert_eq!(loaded, 46);
+        assert_eq!(loaded, 47);
         assert!(report
             .worlds
             .iter()
@@ -119,6 +119,10 @@ mod tests {
             .worlds
             .iter()
             .any(|slot| slot.id == 103 && matches!(slot.state, WorldState::Loaded { .. })));
+        assert!(report
+            .worlds
+            .iter()
+            .any(|slot| slot.id == 183 && matches!(slot.state, WorldState::Loaded { .. })));
         let missing: Vec<i32> = report
             .worlds
             .iter()

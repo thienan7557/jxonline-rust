@@ -677,7 +677,8 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
     let mut a = Client::connect(port, &mut server)?;
     a.command("register recruit pw")?;
     for (name, series, x, y, npc_name, faction, warp) in [
-        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派", Some("warp 103 59040 95456")),
+        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派", Some(("warp 103 59040 95456", (103, 59040, 95456, "少林派", 103, 51)))),
+        ("Wu", 1, 51891, 102620, " 五毒散人", "faction=五毒教", Some(("warp 183 55872 85536", (183, 55872, 85536, "五毒教", 183, 70)))),
         ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮", None),
     ] {
         assert_eq!(a.command("login recruit pw")?, ["ok"]);
@@ -705,11 +706,11 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
         }
         assert!(a.command("stats")?[0].contains(faction), "{name} did not join");
         match warp {
-            Some(want) => assert_eq!(warps, [want], "{name}: destination world is loaded, one warp expected"),
+            Some((want, _)) => assert_eq!(warps, [want], "{name}: destination world is loaded, one warp expected"),
             None => assert!(warps.is_empty(), "{name}: destination world is not loaded, no warp expected: {warps:?}"),
         }
         assert_eq!(a.command("logout")?, ["ok logout"]);
-        if warp.is_some() {
+        if let Some((_, (w, wx, wy, fac, rw, ri))) = warp {
             let conn = rusqlite::Connection::open(db.path()).unwrap();
             let row: (i32, i32, i32, String, i32, i32) = conn
                 .query_row(
@@ -718,7 +719,7 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
                 )
                 .unwrap();
-            assert_eq!(row, (103, 59040, 95456, "少林派".to_string(), 103, 51), "{name}: persisted join + warp");
+            assert_eq!(row, (w, wx, wy, fac.to_string(), rw, ri), "{name}: persisted join + warp");
         }
     }
     assert_eq!(a.command("quit")?, ["bye"]);

@@ -1230,3 +1230,66 @@ Tool: crate cargo phụ `ext2` ở thư mục tạm (phụ thuộc `crates/jx-pa
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Thiếu Lâm/overlay/engine. Không nạp map phụ và script NPC/trap bên trong Thiếu Lâm (T2 sau); 1 ô client ngoài rect (`v_139/076`) không trích. Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
+
+## T2-2e — nạp world 183 (五毒教 / Ngũ Độc) cho NPC tuyển Ngũ Độc ở Ba Lăng
+
+- Vấn đề: script `巴陵_职能_五毒散人.lua` (T2-1fix, kích hoạt thật ở T2-2c) gọi `NewWorld(183, 1746, 2673)` + `SetRevPos(183,70)`, nhưng world 183 không có trong `WorldSet.ini` nên `warped=None`. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, sửa một dòng `MapList.ini`, tên Việt minimap và test.
+
+### Sửa `MapList.ini` dòng 183 (có bằng chứng)
+
+- Repo (`data/server/settings/MapList.ini` và `data/client/settings/MapList.ini`, trích từ pak cũ) ghi `183=江南区\五毒教\五毒教`. Đường dẫn này **không tồn tại** trong pak: index `server1/pak/maps.pak.txt` và `Client_VLTK/data/maps.pak` chỉ có `\maps\江南区\五毒教\五毒.wor` (291 B) và các thư mục `五毒教\五毒\v_*` (không có `五毒教.wor`, không có `五毒教\五毒教\...`). Các `.wor` khác cùng thư mục: `总寨`, `银蟾寨`, `赤蝎寨`, `墨蛛寨`, `青蜈寨`, `金蛇寨`, `战斗金蛇寨`, `入门迷宫`.
+- `maplist.ini` thật của server1 (`settings/maplist.ini`) và Client_VLTK (`settings/maplist.ini`) ghi `183=江南区\五毒教\五毒`. Lá thư mục đúng là **`五毒`** (không phải `五毒教`).
+- Sửa đúng 1 dòng mỗi file thành `183=江南区\五毒教\五毒`, giữ GBK + CRLF (`git diff --stat`: 1 dòng thay mỗi file). Không có dòng `183_name` bị đổi. Việc này khác chỉ dẫn “giữ nguyên” ban đầu của lát nên đã được orchestrator duyệt rõ ràng trước khi làm.
+- Lá thư mục `五毒` không trùng lá với map đã nạp khác.
+
+### Kê khai nguồn (chỉ đọc; trích bằng tool `ext2` ngoài repo dựa trên `jx-pak`, giống T2-2a/b/d)
+
+Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đường dẫn), lệnh `get <root> <package.ini> <vpath> <out>` và `scan <root> <package.ini> <base> Region_S|Region_C x0 y0 x1 y1 [out]`; đường dẫn mã hoá GBK + `file_name_to_id`; `base=\maps\江南区\五毒教\五毒`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/江南区/五毒教/五毒> ground`, chỉ chép file **chưa có** trong repo.
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/江南区/五毒教/五毒.wor` | 1 | 291 B |
+| Server Region_S | `server1/pak/maps.pak`, rect: pak có 1094/3162 ô | `.../五毒教/五毒/v_<y>/<x>_Region_S.dat` | 1094 | 2.337.226 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` (giống hệt bản server) | `data/client/maps/江南区/五毒教/五毒.wor` | 1 | 291 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, rect: pak có 1918/3162 ô | `.../五毒教/五毒/v_<y>/<x>_Region_C.dat` | 1918 | 11.715.224 B |
+| Client minimap | `\maps\江南区\五毒教\五毒24.jpg` | `data/client/maps/江南区/五毒教/五毒24.jpg` | 1 | 858.959 B |
+| Client sprite | `pak-export ground`: 311 tên từ Region_C, 310 có trong pak (thiếu `\system\spr\RegionTileDefault.spr` như các lát trước) | `data/client/游戏资源/...` | 129 file **mới** (17 đã có và giống hệt; 164 đã có nhưng khác → giữ bản repo, không ghi đè) | 27.129.513 B |
+| **Tổng** | | | **3144 file** (+ `WorldSet.ini` và 2 `MapList.ini` sửa) | **42.041.504 B ≈ 42,0 MB** (server 1095 file/2.337.517 B, client 1920 file/12.574.474 B, sprite 129 file/27.129.513 B) |
+
+- `.wor` hai phía cùng `rect=54,66,115,116` (62×51 = 3162 ô), không `IsInDoor` (ngoài trời), `event=null`.
+- **Quy mô 3144 file / 42,0 MB vượt ngưỡng ~3000 đặt ban đầu; lát đã dừng ở bước kê khai (BLOCKED) và orchestrator duyệt tiếp tục**: map ngoài trời lớn hợp lệ, số ô lấy từ index pak, không phải trích tràn; điều kiện duyệt: sprite chỉ đúng 311 tên ground mà Region_C Ngũ Độc tham chiếu, không ghi đè sprite khác nội dung.
+- Quét viền rộng (30,40..150,150): server đúng 1094 ô (0 ngoài rect); client 1919 ô, tức **1 ô ngoài rect** (15.108 B), không trích (server không có ô tương ứng).
+- Điểm đến `NewWorld(183, 1746, 2673)` → `(55872, 85536)`, Region `(109, 83)`: có `v_083/109_Region_S.dat` (2100 B) và `v_083/109_Region_C.dat` (10.179 B). Ô đi được: xác nhận bằng `jx_data::is_blocked` trong test ma trận.
+- Trước lát này repo chưa có thư mục `江南区` ở cả hai phía.
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World50=183` (slot 50 ngay sau `World49=103`, CRLF giữ nguyên), `Count=51` (diff đúng 2 dòng).
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0): `worlds 51 listed, 47 loaded`; `ok  world 183  slot 50  3162 regions  indoor=false  江南区\五毒教\五毒`; map nạp `world 183  1094 cells  561 npcs`; `loaded 45 maps, 14832 cells, 15236 npcs` (13738 + 1094 = 14832 khớp); `lua files 869`. 47 = 51 trừ 4 world thiếu `.wor` (63, 64, 88, 89). Số đọc từ log boot thật.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 51 slot, 47 loaded, thêm khẳng định world 183 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Ngũ Độc `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((183, 1746*32, 2673*32))` = `(183, 55872, 85536)`, người chơi ở đó, Region_S đích (109,83) tồn tại và ô đích đi được; vẫn kiểm phái 五毒教/chiêu 63,65/camp 2/rank 49/rev (183,70). Các phái chưa nạp (Thúy Yên, Côn Lôn, Cái Bang) giữ `warped=None` + “Bản đồ N chưa được tải”.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP): thêm nhân vật `Wu` (hệ Mộc, series 1, lv10) tìm NPC `五毒散人` thật trong world 53 (id từ lệnh `npcs`, không tự insert), `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 183 55872 85536`; DB tạm sau `logout` có `world=183, x=55872, y=85536, faction=五毒教, rev_world=183, rev_index=70`. Phần kiểm DB được tổng quát hoá theo từng nhân vật (Thiếu Lâm vẫn `(103, 59040, 95456, 少林派, 103, 51)`); Cái Bang vẫn không có `warp`.
+- Fail-trước: tạm khôi phục `WorldSet.ini` về bản HEAD (50 slot, không có world 183; dữ liệu map giữ nguyên) thì cả ba test rớt: boot `left: 50, right: 51`, ma trận `五毒教: world 183 missing from WorldSet`, giao thức `left: [] right: ["warp 183 55872 85536"]`; khôi phục entry (so bằng `cmp`) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `五毒` → `Ngũ Độc`, khoá theo lá thư mục thật `五毒` (thư mục cha `五毒教` không dùng). Test `display_map_name_covers_loaded_tier1_maps` thêm ca `183` (`江南区/五毒教/五毒`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng tạm, script Python ngoài repo): tạo tài khoản + nhân vật `WuHero` (series 1, sex 0), đặt trong DB tạm `level=10, world=53, (51891,102620)` cạnh NPC id 1401 `五毒散人`; `talk` → `choose 0` → `choose 0`: server trả `skill 63 0 20 10`, `skill 65 0 20 20`, `warp 183 55872 85536`; DB `world=183, x=55872, y=85536, faction=五毒教, rev=(183,70)`.
+- Ảnh: `out/shots/m2-wudu.png` (local, `out/` gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT`, `WuHero` lv10 đã vào Ngũ Độc, ở điểm đến) thấy cầu gỗ, đống sọ, trụ rắn, đá tối màu; minimap nhãn **`Ngũ Độc`**, toạ độ `558, 855`; terrain không vỡ; log client 0 dòng `missing sprite`, minimap jpg nạp `1984x1664`, pathfind nạp 1918 lưới vật cản.
+- Cách chụp: màn hình đang khoá nên dùng hook offscreen tạm trong `bins/client/src/main.rs` (camera `RenderTarget::Image` 800×600 + `IsDefaultUiCamera`, `Screenshot::image`, bỏ điều kiện “có NPC trong tầm”, hẹn giờ theo đồng hồ thực vì vòng lặp offscreen chạy rất nhanh), rồi **khôi phục `main.rs` bằng `git checkout` (`cmp` với bản lưu khớp) — hook không nằm trong commit**.
+- Ghi nhận ngoài phạm vi: log client có `WARN audio: no music configured for map 183` (chưa có nhạc cho world 183; không sửa trong lát này).
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 50 listed/46 có `.wor`/44 map nạp → **51/47/45** (theo boot thật), thêm `183 Ngũ Độc` vào danh sách map đã nạp; các câu mục 5 về world đích chưa nạp nay còn 115/131/154 (103 và 183 đã nạp, Thiếu Lâm và Ngũ Độc warp thật), thêm Ngũ Độc vào ghi chú tên Việt minimap và danh mục mục BAO_CAO. Số script Lua 869 = boot `lua files 869`, không đổi.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 130, giao thức 11, 92, 14, 10, 7, 2, 1).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Ngũ Độc/overlay/engine. Không nạp map phụ (`总寨`, `入门迷宫`, các trại…) và script NPC/trap bên trong Ngũ Độc (T2 sau); 1 ô client ngoài rect không trích. Commit **local-only, chưa push**.
