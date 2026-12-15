@@ -2092,6 +2092,7 @@ mod tests {
         rank: i32,
         fight_state: i32,
         join_messages: usize,
+        repo_loaded: bool,
     }
 
     const BALING_FACTION_CASES: &[BalingFactionCase] = &[
@@ -2112,6 +2113,7 @@ mod tests {
             rank: 13,
             fight_state: 0,
             join_messages: 2,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵县_武当弟子对话.lua",
@@ -2130,6 +2132,7 @@ mod tests {
             rank: 7,
             fight_state: 0,
             join_messages: 2,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵县_天忍教徒对话.lua",
@@ -2148,6 +2151,7 @@ mod tests {
             rank: 55,
             fight_state: 0,
             join_messages: 2,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵县_天王帮众对话.lua",
@@ -2166,6 +2170,7 @@ mod tests {
             rank: 43,
             fight_state: 1,
             join_messages: 1,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵_职能_少林罗汉.lua",
@@ -2184,6 +2189,7 @@ mod tests {
             rank: 1,
             fight_state: 0,
             join_messages: 1,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵_职能_五毒散人.lua",
@@ -2202,6 +2208,7 @@ mod tests {
             rank: 49,
             fight_state: 0,
             join_messages: 1,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵_职能_翠烟花使.lua",
@@ -2220,6 +2227,7 @@ mod tests {
             rank: 31,
             fight_state: 0,
             join_messages: 1,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵_职能_昆仑护法.lua",
@@ -2238,6 +2246,7 @@ mod tests {
             rank: 19,
             fight_state: 0,
             join_messages: 1,
+            repo_loaded: false,
         },
         BalingFactionCase {
             file: "巴陵_职能_丐帮弟子.lua",
@@ -2256,6 +2265,7 @@ mod tests {
             rank: 37,
             fight_state: 0,
             join_messages: 1,
+            repo_loaded: false,
         },
     ];
 
@@ -2332,6 +2342,23 @@ mod tests {
         let tables = PlayerTables::load(&root);
         let skills_txt = skills_txt_rows(&root);
         let only_baling: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864))]);
+        let mut repo_worlds = only_baling.clone();
+        let mut repo_obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
+        let boot_report = crate::boot::boot(&root);
+        for case in BALING_FACTION_CASES.iter().filter(|c| c.repo_loaded) {
+            let slot = boot_report
+                .worlds
+                .iter()
+                .find(|s| s.id == case.world)
+                .unwrap_or_else(|| panic!("{}: world {} missing from WorldSet", case.faction, case.world));
+            let map = crate::region::load_map(&root, slot)
+                .unwrap_or_else(|| panic!("{}: world {} has no loaded map", case.faction, case.world));
+            assert!(map.cells > 0, "{}: world {} has no Region_S", case.faction, case.world);
+            repo_worlds.insert(map.id, (map.spawn_x, map.spawn_y));
+            for (k, g) in map.obstacles {
+                repo_obstacles.insert((map.id, k.0, k.1), g);
+            }
+        }
 
         for case in BALING_FACTION_CASES {
             let script = format!(r"\script\两湖区\巴陵县\npc\{}", case.file);
@@ -2438,9 +2465,24 @@ mod tests {
             assert_eq!(options.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["go", "no"], "{label}");
             assert_eq!(pv.stats.faction, "", "{label}: not joined before go");
 
-            let out_go = run_script(&root, &tables, &only_baling, &script, "go", &mut pv).unwrap();
-            assert_eq!(out_go.warped, None, "{label}: destination world {} is not in the loaded set", case.world);
-            assert_eq!((pv.world, pv.x, pv.y), (53, 50432, 100864), "{label}");
+            let go_worlds = if case.repo_loaded { &repo_worlds } else { &only_baling };
+            let out_go = run_script(&root, &tables, go_worlds, &script, "go", &mut pv).unwrap();
+            let not_loaded = format!("Bản đồ {} chưa được tải", case.world);
+            if case.repo_loaded {
+                let dest = (case.tx * 32, case.ty * 32);
+                assert_eq!(out_go.warped, Some((case.world, dest.0, dest.1)), "{label}: world {} is loaded from repo data", case.world);
+                assert_eq!((pv.world, pv.x, pv.y), (case.world, dest.0, dest.1), "{label}");
+                let ((rx, ry), cell) = jx_data::locate(dest.0, dest.1);
+                let grid = repo_obstacles
+                    .get(&(case.world, rx, ry))
+                    .unwrap_or_else(|| panic!("{label}: no Region_S for destination region ({rx},{ry})"));
+                assert!(!jx_data::is_blocked(grid, cell), "{label}: destination cell must be walkable");
+                assert!(!out_go.messages.iter().any(|m| m.contains(&not_loaded)), "{label}: {:?}", out_go.messages);
+            } else {
+                assert_eq!(out_go.warped, None, "{label}: destination world {} is not in the loaded set", case.world);
+                assert_eq!((pv.world, pv.x, pv.y), (53, 50432, 100864), "{label}");
+                assert!(out_go.messages.iter().any(|m| m.contains(&not_loaded)), "{label}: {:?}", out_go.messages);
+            }
             assert_eq!(pv.stats.faction, case.faction, "{label}");
             assert_eq!(pv.stats.tasks.get(&case.task_slot), Some(&10), "{label}");
             assert_eq!((pv.stats.camp, pv.stats.cur_camp), (case.camp, case.camp), "{label}");
@@ -2454,18 +2496,16 @@ mod tests {
                     assert_eq!(s.level, 0, "{label}: skill {} level", s.id);
                 }
             }
-            let not_loaded = format!("Bản đồ {} chưa được tải", case.world);
-            assert!(out_go.messages.iter().any(|m| m.contains(&not_loaded)), "{label}: {:?}", out_go.messages);
             let join_msgs: Vec<&String> = out_go.messages.iter().filter(|m| !m.contains(&not_loaded)).collect();
             assert_eq!(join_msgs.len(), case.join_messages, "{label}: {:?}", out_go.messages);
             for m in &out_go.messages {
                 assert!(!m.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{label}: untranslated {m}");
             }
 
-            let again = run_script(&root, &tables, &only_baling, &script, "main", &mut pv).unwrap();
+            let again = run_script(&root, &tables, go_worlds, &script, "main", &mut pv).unwrap();
             assert!(!again.skills_changed, "{label}: member talk changes nothing");
             assert_eq!(learned_non_basic(&pv), want, "{label}: member talk keeps skills");
-            run_script(&root, &tables, &only_baling, &script, "go", &mut pv).unwrap();
+            run_script(&root, &tables, go_worlds, &script, "go", &mut pv).unwrap();
             assert_eq!(learned_non_basic(&pv), want, "{label}: second go does not duplicate");
 
             let mut loaded_dest = only_baling.clone();

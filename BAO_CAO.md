@@ -986,3 +986,45 @@ Quét chuỗi đường dẫn GBK `\script\…\巴陵_职能_*.lua` trong toàn 
 ### Gate
 
 `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q` trực tiếp: mọi nhóm test `ok`, 0 failed (gameserver 125, jx-data 92, giao thức 10, còn lại 7/2/1/14/10).
+
+## T2-2a — nạp world 13 (峨嵋派 / Nga Mi) cho NPC tuyển Nga Mi ở Ba Lăng
+
+- Vấn đề: script đóng băng ở T2-1 `巴陵县_峨嵋弟子对话.lua` gọi `NewWorld(13, 1898, 4978)` + `SetRevPos(13,13)`, nhưng world 13 không có trong `WorldSet.ini` nên `warped=None` (người chơi ở lại Ba Lăng dù đã vào phái). Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ và test.
+- Đường dẫn world 13 (kiểm bằng `data/{server,client}/settings/MapList.ini`, GBK: `13=西南北区\峨嵋派\峨嵋派`; đúng tiền tố khu vực `西南北区`, không ở `两湖区`). `.wor` có trong cả hai pak: `\maps\西南北区\峨嵋派\峨嵋派.wor` (server1 `pak/maps.pak`: 292 B; `Client_VLTK/data/maps.pak`: 305 B). `MapList.ini` (server/client) đã có sẵn `13=`, giữ nguyên.
+- `data/server/maps/WorldSet.ini`: thêm `World47=13`, `Count=48` (slot 47, CRLF giữ nguyên). Map phụ của Nga Mi (猛虎洞穴迷宫 — chỉ có sẵn minimap jpg trong repo) không nạp.
+
+### Kê khai nguồn (chỉ đọc; trích bằng tool nhỏ ngoài repo dựa trên `jx-pak` — cùng kiểu M2.2-exit)
+
+Tool: crate cargo phụ `ext2` ở thư mục tạm, phụ thuộc `crates/jx-pak` theo đường dẫn; lệnh `get <root> <package.ini> <vpath> <out>` trích 1 file, `scan <root> <package.ini> <base> Region_S|Region_C x0 y0 x1 y1 [out]` quét lưới rect, tên đường dẫn mã hoá GBK + `file_name_to_id` (`package.ini` của `server1` và `Client_VLTK`). Tái lập: đọc `.wor` → quét `\maps\西南北区\峨嵋派\峨嵋派\v_<yyy>\<xxx>_Region_{S,C}.dat`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm chỉ chứa client/maps/…/峨嵋派> ground` rồi chỉ chép file **chưa có** trong repo (pak-export ghi đè nếu xuất thẳng vào `data/`, nên xuất ra thư mục tạm).
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak`, `rect=100,144,169,172` (70×29 = 2030 ô; boot báo `2030 regions`) | `data/server/maps/西南北区/峨嵋派/峨嵋派.wor` | 1 | 292 B |
+| Server Region_S | `server1/pak/maps.pak`, quét toàn lưới rect, pak có 847 ô | `data/server/maps/西南北区/峨嵋派/峨嵋派/v_<y>/<x>_Region_S.dat` | 847 | 1.811.051 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak`, cùng rect `100,144,169,172` | `data/client/maps/西南北区/峨嵋派/峨嵋派.wor` | 1 | 305 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, quét toàn lưới rect, pak có 1008 ô | `data/client/maps/西南北区/峨嵋派/峨嵋派/v_<y>/<x>_Region_C.dat` | 1008 | 7.658.068 B |
+| Client sprite | `pak-export ground`: 173 tên sprite từ Region_C; 172 có trong pak, thiếu `\system\spr\RegionTileDefault.spr` (như M2.1/M2.2-exit) | `data/client/游戏资源/...` | 49 file **mới** (16 đã có và giống hệt; 107 đã có nhưng nội dung khác → giữ bản repo, không ghi đè) | 5.117.315 B |
+| **Tổng** | | | **1906 file** (+1 sửa `WorldSet.ini`) | **14.587.031 B ≈ 14,6 MB** |
+
+- Dưới ngưỡng ~2500 file. Mỗi phía riêng: server 848 file, client 1009 file mới (gồm 1 `.wor`, chưa tính sprite).
+- Quét viền ngoài rect (90,135..180,185) cả hai phía cho **thêm đúng 16 ô giống nhau ở cả server lẫn client** nằm ngoài rect: `(x,y)` = (147,173) (148,173) (149,173) (151,173) (151,174) (152,173) (152,174) và (170,164..168) (171,164..167). **Không trích**: nằm ngoài rect `.wor` nên `load_map` (chỉ nạp theo thư mục/rect) và client không dùng; nêu để người duyệt biết nếu muốn mở rộng.
+- Điểm đến `NewWorld(13, 1898, 4978)` → `(60736, 159296)` nằm ở Region `(118, 155)`: có `v_155/118_Region_S.dat` và `v_155/118_Region_C.dat`; ô đích đi được (`jx_data::is_blocked` = false, xác nhận trong test).
+- Thư mục client `西南北区/峨嵋派/` trước đó chỉ có 2 minimap jpg (`峨嵋派24.jpg`, `猛虎洞穴迷宫24.jpg`, giữ nguyên); phía server chưa có gì.
+
+### Boot / test
+
+- Boot server (DB tạm `JX_DB_PATH`, cổng 0): `worlds 48 listed, 44 loaded`; `ok  world  13  slot 47  2030 regions  indoor=false  西南北区\峨嵋派\峨嵋派`; map nạp `world  13  847 cells  559 npcs`; `loaded 42 maps, 12536 cells, 13652 npcs`; `lua files 869`. Còn 4 world thiếu `.wor` như cũ (63, 64, 88, 89).
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 48 slot, 44 loaded, thêm khẳng định world 13 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: thêm trường `repo_loaded` cho từng case; **chỉ Nga Mi `repo_loaded: true`**, các phái khác (Võ Đang, Thiên Nhẫn, Thiên Vương, 5 phái T2-1fix) giữ nguyên kỳ vọng cũ (tập nạp giả `{53}` ⇒ `warped=None` + “Bản đồ N chưa được tải”; Võ Đang 81 và Thiên Vương 59 vẫn kiểm warp ở nhánh `loaded_dest` như trước). Với Nga Mi, test dùng `crate::boot::boot` + `crate::region::load_map` trên dữ liệu repo thật (slot world 13 phải có trong `WorldSet.ini`, `cells > 0`), chạy `go()` thật của script ⇒ `warped == Some((13, 1898*32, 4978*32))`, người chơi ở `(13, 60736, 159296)`, không có thông báo “chưa được tải”, Region_S đích tồn tại và ô đích không bị chặn; vẫn kiểm phái/chiêu 80/rank 13/rev (13,13)/số thông báo, `go` lặp không nhân đôi.
+- Đã kiểm fail-trước: tạm gỡ `World47=13`/`Count=48` (giữ nguyên dữ liệu map) thì cả hai test rớt — boot `left: 47, right: 48`, ma trận `峨嵋派: world 13 missing from WorldSet`; khôi phục entry thì xanh (so với `cmp` byte).
+- Test hiện có không đổi (kỳ vọng Nga Mi trong `baling_main_route_dialogs_have_no_han_over_protocol` chỉ kiểm phái/chiêu, không kiểm warp) vẫn xanh.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DB_PATH=<file tạm>` cổng 0): tạo tài khoản + nhân vật, đặt trong DB tạm `level=10, series=2, sex=1` và đặt cạnh NPC `峨嵋锦衣尼` (id 448 ở Ba Lăng `(52374,101894)`), `talk 448` → `choose 0` → `choose 0`: server trả `msg Chào mừng ngươi gia nhập Nga Mi phái, trở thành Bố y ni!`, `skill 80 0 20 10`, `warp 13 60736 159296`; DB sau đó `world=13, x=60736, y=159296, faction=峨嵋派, rev_world=13, rev_index=13`.
+- Ảnh: `out/shots/m2-emei.png` (local, `out/` đã gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT`, nhân vật `EmeiHero` lv10 đã vào Nga Mi và đứng ở điểm đến) thấy đường đá, đèn đá, mái ngói, cây thông, minimap nhãn `峨嵋派`, toạ độ `607, 1592`; terrain không vỡ hình; log client 0 dòng `missing sprite`. Lần này màn hình máy không khoá nên `JX_SHOT` thường chụp được, **không dùng hook offscreen**, không sửa `bins/client`. Nhãn minimap vẫn là chữ Hán (danh sách tên Việt của minimap chưa có Nga Mi, như Thành Đô; không mở rộng).
+- Ghi nhận: `HANDOFF.md` sửa số liệu world (47/43/41 → 48/44/42, thêm world 13) và hai câu nói world 13 chưa nạp (mục T2-1) cho khớp. Mục T2-1 ở trên (bảng/đoạn “world 13 … chưa nạp”) mô tả trạng thái **trước** lát này.
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Nga Mi/overlay/engine. Chưa nạp map phụ và script NPC/trap bên trong Nga Mi (T2 sau). Commit **local-only, chưa push** (GitHub Actions đang hạn chế theo quyết định của chủ dự án).
