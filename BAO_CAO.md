@@ -30,7 +30,7 @@
 ### Số đếm sửa HANDOFF
 
 - `git ls-files data/client | wc -l` = 21.836 (toàn bộ được git theo dõi; trên đĩa 21.848 file, chênh là file bị bỏ qua như `.DS_Store`).
-- `.lua` dưới `data/server/script`: 869 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 portal/xa phu + 5 của T2-1fix); settings: 53 file qua `git ls-files data/server/settings`.
+- `.lua` dưới `data/server/script`: 873 (`git ls-files` và `find` khớp nhau; 861 gốc + 3 portal/xa phu + 5 của T2-1fix + 4 của T2-3a); settings: 53 file qua `git ls-files data/server/settings`.
 - CI: job macOS gần đây không được GitHub cấp máy, không phải lỗi code.
 
 ## M1.1 — fix-forward sau verifier
@@ -1455,7 +1455,7 @@ Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đườ
 ### Test
 
 - `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 54 slot, 50 loaded, thêm khẳng định world 115 `Loaded`.
-- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Cái Bang `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((115, 1501*32, 3672*32))` = `(115, 48032, 117504)`, người chơi ở đó, Region_S đích `(93, 114)` tồn tại và ô đích đi được; vẫn kiểm phái 丐帮/chiêu 122,119/camp 1/rank 37/rev (115,53)/số thông báo, `go` lặp không nhân đôi. Cả 9 ca của ma trận nay đều `repo_loaded: true`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Cái Bang `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((115, 1501*32, 3672*32))` = `(115, 48032, 117504)`, người chơi ở đó, Region_S đích `(93, 114)` tồn tại và ô đích đi được; vẫn kiểm phái 丐帮/chiêu 122,119/camp 1/rank 37/rev (115,53)/số thông báo, `go` lặp không nhân đôi. Tại commit T2-2h hai ca Võ Đang (world 81) và Thiên Vương (world 59) còn `repo_loaded: false` (verifier T2-2h phát hiện); hai cờ này được đổi sang `true` ở commit T2-3 (xem mục T2-3), nên **từ commit T2-3** cả 9 ca của ma trận đều `repo_loaded: true` (kiểm bằng `grep -c "repo_loaded: true"` = 9 trong `lua_vm.rs` struct literal, không còn `repo_loaded: false`).
 - `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP): nhân vật `Gai` (hệ Hỏa, series 3, lv10) tìm NPC `丐帮弟子` thật trong world 53 (id từ lệnh `npcs`, không tự insert), `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 115 48032 117504`; DB tạm sau `logout` có `world=115, x=48032, y=117504, faction=丐帮, rev_world=115, rev_index=53`. Mọi ca khác giữ nguyên; trước đây ca `Gai` khẳng định không có `warp`, nay không còn ca nào “không warp”.
 - Fail-trước: tạm dùng `WorldSet.ini` bản HEAD (53 slot, không có world 115; dữ liệu map giữ nguyên) thì cả ba test rớt: boot `left: 53, right: 54`, ma trận `丐帮: world 115 missing from WorldSet`, giao thức `left: [] right: ["warp 115 48032 117504"]`; khôi phục entry (`cmp` với bản lưu khớp) thì xanh.
 - `bins/client/src/minimap.rs`: `display_map_name` thêm `丐帮` → `Cái Bang`, khoá theo lá thư mục thật `丐帮` (không trùng lá với map đã nạp khác; lá trùng tên thư mục cha/phái vì dữ liệu gốc đặt vậy). Test `display_map_name_covers_loaded_tier1_maps` thêm ca `115` (`中原南区/丐帮/丐帮`), khẳng định không còn chữ Hán.
@@ -1478,3 +1478,83 @@ Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đườ
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Cái Bang/overlay/engine. Không nạp script NPC/trap bên trong Cái Bang; 1 ô server + 1 ô client ngoài rect không trích. Commit **local-only, chưa push**.
+
+
+## T2-3a — trainer học chiêu theo cấp ở map nhà (phương án A) cho 6 phái; 3 phái + phần Nga Mi chờ T2-3b
+
+### Quyết định và lệch so với quest gốc
+
+- Cơ chế gốc ở `server1` là quest: mỗi phái có NPC quest cấp 10→20 gọi `add_xx(20)` và NPC quest cấp 20 gọi `add_xx(30)` (hàm trong `script/global/skills_table.lua`, repo không có file này), kèm vật phẩm/obj/quái chưa có ở engine (event item khoá theo chuỗi tên, chưa có lệnh chạy script obj, thiếu `GetItemCount`/`AddNote`/`Describe`/`GetBit`). Orchestrator chọn **phương án A**: trainer dạy chiêu **theo cấp** kiểu M2.4 Đường Môn (bảng `{id, ReqLevel, tên}`, `HaveMagic` chống trùng), thay vì port quest. Đây là **lệch có chủ ý so với quest gốc**; server1 dạy một số chiêu Req≤20 muộn hơn qua quest tầng 30+ (chiêu đã dạy ở quest muộn theo `skills_table.lua`: Thiếu Lâm 11 (tầng 60); Thiên Vương 31 (40), 32 (70), 33 (30); Ngũ Độc 64 (40), 66 (30); Nga Mi 82 (40); Thúy Yên 100 (50); Thiên Nhẫn 137 (30), 138/140 (40); Võ Đang 157 (60); Côn Lôn 172/173 (40), 174 (30), 175 (50)), còn các id sau **không có trong bảng `skills_table.lua` nào của server1** (chỉ có trong `Skills.txt`): Thiếu Lâm 3/5/7/9/12/13, Ngũ Độc 61, Nga Mi 81/83/84, Thúy Yên 96/101/103/104, Cái Bang 117/118/120/121, Thiên Nhẫn 134/139, Võ Đang 154/156, Côn Lôn 170. Lệch này được chấp nhận theo tiền lệ Đường Môn (47/48 học ở lv20). Ghi nhận: tên server1 đánh dấu `(##)` cho 5, 7 (Thiếu Lâm), 61 (Ngũ Độc), 96 (Thúy Yên), 154 (Võ Đang) — nhưng quy tắc đã chốt dùng `Skills.txt` của repo nên chúng vẫn thuộc tập đích.
+- Quy tắc thuộc phái (từ dữ liệu `Skills.txt`, cột `CharClass` không dùng được vì nó là loại vũ khí/nhóm, không phải phái): các phái nằm ở **dải id liên tục** và tên chiêu mang tên phái — Thiếu Lâm 3–21, Thiên Vương 23–42, Đường Môn 43–59, Ngũ Độc 60–76, Nga Mi 77–94, Thúy Yên 95–114, Cái Bang 115–130, Thiên Nhẫn 131–150, Võ Đang 151–166, Côn Lôn 167–184. Tập đích = id trong dải có `ReqLevel ≤ 20`, **bỏ**: chiêu có tên chứa `取消` (25, 27, 28, 78, 98, 133), id 94 (慈航普渡 trùng tên với 93, ReqLevel 0, không phải chiêu học), id 22 (金波, trung lập, ngoài dải), bản `子弹/伤害/npc` (id ≥ 185, không thuộc dải). Đường Môn đóng băng nên không đổi: ghi nhận `49` (地焰机关, Req 20, thuộc dải) và `53` (Req 0, đòn cơ bản) **không** nằm trong tập M2.4 (43–48) — không sửa.
+- Ngoại lệ giữ nguyên: Thiên Vương 31 (Req 20) vẫn dạy sớm ở lv10 qua nhập môn (T2-1); không thu hồi. Chiêu nhập môn Req>20 (Thiếu Lâm 14 Req30, Cái Bang 122 Req30, Côn Lôn 179 Req40) giữ như T2-1fix, không thu hồi.
+
+### Script đã viết (đường dẫn mà NPC instance trong `Region_S` trỏ tới — kiểm bằng quét chuỗi đường dẫn GBK trong file `Region_S.dat` của từng map nạp, mỗi trainer đúng 1 instance, `kind == 3`)
+
+| Phái | World (map) | Script | Trainer | Tình trạng file |
+|---|---|---|---|---|
+| 天王帮 Thiên Vương | 60 (前殿) | `\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua` | 王佐 (Vương Tá) | **sửa** file repo (GB18030, CRLF): bản cũ chỉ `main` gọi `Include("twnpc02_Default.lua"/"..._UTask_10.lua"/"..._UTask_15.lua")` mà các file con **không có trong repo** (hàm quest gọi sẽ lỗi) nên không còn nhánh dùng được để giữ; viết lại nhánh học chiêu + lời chào, giữ GB18030 |
+| 武当派 Võ Đang | 84 (紫霄大殿) | `\script\中原南区\武当派\紫霄大殿\npc\wdnpc02\wdnpc02.lua` | 道一真人 (Đạo Nhất Chân Nhân) | **sửa** (như trên, `Include` 5 file con `wdnpc02_*` không có) |
+| 天忍教 Thiên Nhẫn | 49 (天忍教室内3) | `\script\中原北区\天忍教\天忍教室内3\npc\trnpc02\trnpc02.lua` | 火堂堂主 (Hỏa Đường Đường Chủ) | **mới** (server1-only; UTF-8+BOM, CRLF) |
+| 昆仑派 Côn Lôn | 131 (昆仑派) | `\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua` | 小寒 (Tiểu Hàn, nha hoàn) | **mới** |
+| 丐帮 Cái Bang | 115 (丐帮) | `\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua` | 何人我 (Hà Nhân Ngã, bang chủ) | **mới** |
+| 峨嵋派 Nga Mi | 13 (峨嵋派) | `\script\西南北区\峨嵋派\峨嵋派\npc\emnpc09\emnpc09.lua` | 穆云慈 (Mục Vân Từ) | **mới**, chỉ dạy 82 (xem dưới) |
+
+Cấu trúc mỗi script (không comment): `main()` → nếu `GetFaction()` đúng tên Hán của phái thì `LearnSkills()` rồi `Say(lời trainer, 0)`; ngược lại chỉ `Say(lời xã giao, 0)` (người phái khác, người chưa có phái không được học gì). `LearnSkills()`: bảng `{id, ReqLevel, tên Hán}`; với mỗi dòng nếu `GetLevel() >= ReqLevel` và `HaveMagic(id) == -1` thì `AddMagic(id)` (cấp 0, dùng điểm chiêu qua `addskill` như Đường Môn) và `Msg2Player("学会<phái>技能："..tên)`. **Không sửa engine**: chỉ dùng hàm đã cài (`GetFaction`, `GetLevel`, `HaveMagic`, `AddMagic`, `Msg2Player`, `Say`); không dùng `nt_*`. Không đụng 5 script tuyển ở Ba Lăng, không đụng script Đường Môn, không đụng dữ liệu map/NPC instance. Không chèn NPC vào `Region_S`.
+
+Việt hoá: `data/vi/overlay.tsv` thêm **59** mục (400 → **459** mục; 6 tiền tố `学会<phái>技能：`, 12 câu trainer, 41 tên chiêu bằng Hán-Việt theo tên TCVN3 của `server1/settings/skills.txt` giải bằng bảng T3; riêng `丐帮拳法` dùng "Quyền Pháp" theo chữ Hán của repo và `迅雷咒` dùng "Tấn Lôi Chú" vì tên server1 cho id 172 khác chữ Hán). Mọi khoá xuất hiện nguyên văn trong script (test `real_overlay_and_keys_in_repository_scripts` xanh). Số script Lua: 869 → **873** (4 file mới; kiểm `find` và boot).
+
+### Bảng chiêu Req≤20 theo phái → đường học
+
+Ký hiệu: **NM** = nhập môn ở Ba Lăng (T2-1/T2-1fix, không đổi); **TR** = trainer ở map nhà (T2-3a); **chờ T2-3b** = chưa có đường học (không bịa vị trí NPC).
+
+| Phái | Chiêu Req≤20 (id/Req) | Đường học |
+|---|---|---|
+| Thiên Vương | 29/10, 30/10, 31/20 | NM (31 dạy sớm ở lv10, ngoại lệ T2-1); TR cũng chống trùng |
+| | 23/10, 24/10, 26/10 | TR 王佐 (world 60), từ lv10 |
+| | 32/20, 33/20 | TR 王佐, từ lv20 |
+| Võ Đang | 153/10 | NM |
+| | 151/10, 152/10, 154/10 | TR 道一真人 (world 84), từ lv10 |
+| | 155/20, 156/20, 157/20 | TR, từ lv20 |
+| Thiên Nhẫn | 135/10 | NM |
+| | 131/10, 132/10, 134/10, 136/10, 137/10 | TR 火堂堂主 (world 49), từ lv10 |
+| | 138/20, 139/20, 140/20 | TR, từ lv20 |
+| Côn Lôn | 169/10 | NM (cùng 179/40, dạy sớm ở NM) |
+| | 167/10, 168/10, 170/10, 171/10 | TR 小寒 (world 131), từ lv10 |
+| | 172/20, 173/20, 174/20, 175/20 | TR, từ lv20 |
+| Cái Bang | 119/20 | NM (cùng 122/30, dạy sớm ở NM) |
+| | 115/10, 116/10, 117/10, 118/10 | TR 何人我 (world 115), từ lv10 |
+| | 120/20, 121/20 | TR, từ lv20 |
+| Nga Mi | 80/10 | NM |
+| | 82/20 | TR 穆云慈 (world 13), từ lv20 |
+| | 77/10, 79/10, 81/10, 83/20, 84/20 | **chờ T2-3b** |
+| Thiếu Lâm | 10/10 | NM (cùng 14/30) |
+| | 3, 4, 5, 6, 7, 8, 9 (đều /10), 11/20, 12/20, 13/20 | **chờ T2-3b** |
+| Ngũ Độc | 63/10, 65/20 | NM |
+| | 60, 61, 62, 64 (đều /10), 66/20, 67/20 | **chờ T2-3b** |
+| Thúy Yên | 99/10, 102/20 | NM |
+| | 95, 96, 97, 100, 101 (đều /10), 103/20, 104/20 | **chờ T2-3b** |
+| Đường Môn | 43–46/10, 47–48/20 | Đóng băng (M2.4, đệ tử Ba Lăng, không đổi); 49/20 không nằm trong tập M2.4 (ghi nhận) |
+
+### Vì sao 4 phái còn lại chờ T2-3b (kiểm bằng quét instance, không đoán)
+
+Quét `Region_S` của map nhà đã nạp, liệt kê mọi instance có script dưới `\npc\`: Thiếu Lâm world 103 chỉ có cửa hàng (3 NPC bán), NPC trợ giúp, 3 quái tháp lâm (`战斗_sll30_塔林盗贼01`) và 澄心, 玄觉, 知客僧; Ngũ Độc world 183 chỉ cửa hàng, NPC trợ giúp, quái và `路人_五毒弟子1`; Nga Mi world 13 có `emnpc02..06/09/11` + cửa hàng/quái; Thúy Yên world 154 có cửa hàng, quái, `路人_春香婆婆`, `路人_翠烟门弟子01/02`, `路人_郦秋水`. Đối chiếu với `server1` (`grep AddMagic|add_xx` toàn thư mục phái): trainer cấp 20 gốc của các phái này đều ở **map con chưa nạp** — Thiếu Lâm 方丈玄因 (`方丈禅室`, world 109), Ngũ Độc 桑珠 (`墨蛛寨`, world 186), Nga Mi 妙隐 `emnpc07` (`前殿`, world 16), Thúy Yên 尹含烟 (`主房`, world 161) — và trong map nhà chỉ có đúng một NPC dạy chiêu thuộc tập đích: Nga Mi `emnpc09` (add_em(40) gốc có 82 Req 20). `路人_玄觉` (Thiếu Lâm) chỉ dạy `add_sl(40)` = chiêu 16 (Req 30, ngoài phạm vi). Vì vậy Thiếu Lâm, Ngũ Độc, Thúy Yên chưa có trainer nào trong map nhà đã nạp, còn Nga Mi chỉ mở 82. Không chèn NPC giả vào `Region_S` map nhà; phần còn lại thuộc **T2-3b (nạp map con 109/186/16/161)**.
+
+### Test
+
+- `lua_vm::tests::home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction` (mới, 6 phái): tập kỳ vọng tính từ `Skills.txt` thật theo quy tắc dải id ở trên (không nhập tay danh sách) và kiểm từng dòng bảng trong script khớp `{id, Req, tên}` của `Skills.txt`; với mỗi cấp 1..22 người đúng phái nói chuyện (đúng chiêu `ReqLevel ≤ cấp` và không hơn, mỗi chiêu một thông báo “Học được kỹ năng …” không chữ Hán, cấp chiêu 0); nói chuyện lần hai không dạy thêm/không nhân đôi; chạy `go()` nhập môn thật của recruiter rồi trainer ở lv10 và lv20 ⇒ tập chiêu = hợp (nhập môn ∪ tập trainer) không trùng dòng, tập nhập môn không đổi; người của 10 phái khác (kể cả Đường Môn) và người chưa có phái ở lv60 không học được gì, không có thông báo.
+- `listen::tests::faction_home_trainers_teach_by_level_over_protocol_with_real_map_npcs` (mới, giao thức `talk`/`addskill`): NPC dựng bằng `boot` → `load_map` → `build_npcs` trên world 60, 84, 49, 131, 115, 13 (không tự insert NPC); mỗi trainer tìm theo đường dẫn script đúng 1 instance `kind 3`; lv9 không học; lv10 học đúng tập Req≤10; `addskill` cộng điểm được; lv19 không học thêm; lv20 học nốt; nói lại không nhân đôi; kết quả lưu qua store (kể cả điểm chiêu đã cộng); người phái khác/không phái không học; đứng xa 1000 đơn vị ⇒ `fail too_far`; lời thoại không lộ chữ Hán.
+- `listen::tests::baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol` (mới): chuỗi thật Ba Lăng → warp `115 48032 117504` → `talk` 何人我 (instance world 115): sau nhập môn có 119, 122; lv10 học thêm 115–118; lv20 học thêm 120, 121; DB lưu world 115 + phái 丐帮.
+- Hồi quy: `baling_faction_recruiters_matrix_gate_join_skills_and_warp` (không đổi khẳng định tập chiêu nhập môn T2-1/T2-1fix), `baling_main_route_dialogs_have_no_han_over_protocol`, `real_overlay_and_keys_in_repository_scripts`, test Đường Môn, đều xanh.
+- Fail-trước: tạm đổi dòng `{33, 20, …}` thành `{33, 10, …}` trong `twnpc02.lua` làm test lua_vm rớt (assert tập chiêu theo cấp); khôi phục (`cmp` khớp bản lưu) thì xanh.
+
+### Bổ sung theo verifier T2-2h (cùng commit)
+
+- `lua_vm.rs` test ma trận tuyển phái Ba Lăng: ca Võ Đang (world 81) và Thiên Vương (world 59) đổi `repo_loaded: false` → `true` theo finding của verifier T2-2h; `go()` chạy trên dữ liệu repo, `warped` đúng toạ độ nhân 32, ô đích đi được; test ma trận xanh với cả 9 ca `repo_loaded: true` (`grep -c "repo_loaded: true"` = 9, `repo_loaded: false` = 0 trong `lua_vm.rs`). Câu ở mục T2-2h đã được rà lại cho khớp.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 92, gameserver 133, giao thức 11, 7, 2, 1, 14, 10).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa engine, không sửa dữ liệu map/NPC instance. Lát **T2-3b**: nạp map con 109 (方丈禅室), 186 (墨蛛寨), 16 (前殿 Nga Mi), 161 (主房) và, nếu cần, 81/83/84 của Nga Mi không có trainer gốc ở server1; đồng thời quyết định chiêu Req≤20 không có trong bảng server1. Commit **local-only, chưa push**.

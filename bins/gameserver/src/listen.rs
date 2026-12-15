@@ -4653,6 +4653,164 @@ mod tests {
         assert!(out.ends_with("ok talk\n"), "{out}");
     }
 
+    fn load_npcs_from_real_maps(world: &mut World, ids: &[i32]) {
+        load_real_worlds(world, ids);
+        let npcs = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            let maps: Vec<_> = ids
+                .iter()
+                .map(|&id| {
+                    let slot = report.worlds.iter().find(|s| s.id == id).cloned().expect("world slot");
+                    crate::region::load_map(&root, &slot).expect("real map")
+                })
+                .collect();
+            build_npcs(&root, &maps, &world.npc_templates)
+        };
+        world.npcs.lock().expect("npcs").extend(npcs);
+    }
+
+    fn npc_by_script_in(world: &World, world_id: i32, script: &str) -> (u32, i32, i32) {
+        let npcs = world.npcs.lock().expect("npcs");
+        let found: Vec<&NpcInstance> = npcs.iter().filter(|n| n.world == world_id && n.script == script).collect();
+        assert_eq!(found.len(), 1, "{script} in world {world_id}");
+        assert_eq!(found[0].kind, 3, "{script}");
+        (found[0].id, found[0].x, found[0].y)
+    }
+
+    fn learned_ids(world: &World, acct: &str) -> Vec<u16> {
+        let mut ids = with_role(world, acct, |r| {
+            r.stats
+                .skills
+                .iter()
+                .map(|s| s.id)
+                .filter(|id| !crate::player::CharacterStats::is_basic_attack(*id))
+                .collect::<Vec<u16>>()
+        });
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn faction_home_trainers_teach_by_level_over_protocol_with_real_map_npcs() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[60, 84, 49, 131, 115, 13]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+
+        let cases: [(&str, &str, i32, u8, u8, &str, &str, Vec<u16>, Vec<u16>); 6] = [
+            ("htw", r"\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua", 60, 0, 1, "天王帮", "Vương Tá:", vec![23, 24, 26, 29, 30], vec![23, 24, 26, 29, 30, 31, 32, 33]),
+            ("hwd", r"\script\中原南区\武当派\紫霄大殿\npc\wdnpc02\wdnpc02.lua", 84, 4, 1, "武当派", "Đạo Nhất Chân Nhân:", vec![151, 152, 153, 154], vec![151, 152, 153, 154, 155, 156, 157]),
+            ("htr", r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc02\trnpc02.lua", 49, 3, 1, "天忍教", "Hỏa Đường Đường Chủ:", vec![131, 132, 134, 135, 136, 137], vec![131, 132, 134, 135, 136, 137, 138, 139, 140]),
+            ("hkl", r"\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua", 131, 4, 0, "昆仑派", "Tiểu Hàn:", vec![167, 168, 169, 170, 171], vec![167, 168, 169, 170, 171, 172, 173, 174, 175]),
+            ("hgb", r"\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua", 115, 3, 1, "丐帮", "Hà Nhân Ngã:", vec![115, 116, 117, 118], vec![115, 116, 117, 118, 119, 120, 121]),
+            ("hem", r"\script\西南北区\峨嵋派\峨嵋派\npc\emnpc09\emnpc09.lua", 13, 2, 0, "峨嵋派", "Mục Vân Từ:", vec![], vec![82]),
+        ];
+
+        for (row, (acct, script, world_id, series, sex, faction, speaker, at10, at20)) in cases.into_iter().enumerate() {
+            let (id, nx, ny) = npc_by_script_in(&world, world_id, script);
+            let mut s = enter_with(&world, acct, series, sex);
+            with_role(&world, acct, |r| {
+                r.world = world_id;
+                r.x = nx;
+                r.y = ny;
+                r.stats.faction = faction.to_string();
+                r.stats.skill_points = 3;
+                r.stats.level = 9;
+            });
+            let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert!(out.contains(&format!("dlg_text {speaker}")), "{faction}: {out}");
+            assert!(!out.contains("Học được kỹ năng"), "{faction}: {out}");
+            assert!(learned_ids(&world, acct).is_empty(), "{faction}: below every ReqLevel");
+
+            with_role(&world, acct, |r| r.stats.level = 10);
+            let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert_eq!(out.matches("Học được kỹ năng").count(), at10.len(), "{faction}: {out}");
+            assert_eq!(learned_ids(&world, acct), at10, "{faction}: lv10");
+            if let Some(&first) = at10.first() {
+                let out = command(&format!("addskill {first}"), &mut s, &world);
+                assert!(out.contains(&format!("ok addskill {first}")), "{faction}: {out}");
+            }
+
+            with_role(&world, acct, |r| r.stats.level = 19);
+            let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert!(!out.contains("Học được kỹ năng"), "{faction}: lv19 {out}");
+            assert_eq!(learned_ids(&world, acct), at10, "{faction}: lv19");
+
+            with_role(&world, acct, |r| r.stats.level = 20);
+            let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert_eq!(out.matches("Học được kỹ năng").count(), at20.len() - at10.len(), "{faction}: {out}");
+            assert_eq!(learned_ids(&world, acct), at20, "{faction}: lv20");
+            let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+            assert!(!out.contains("Học được kỹ năng"), "{faction}: repeat {out}");
+            assert_eq!(learned_ids(&world, acct), at20, "{faction}: repeat keeps the set");
+            let saved = world.store.load_character(row as i64 * 2 + 1).expect("load").expect("row");
+            let mut saved_ids: Vec<u16> = saved.skills.iter().map(|k| k.id).filter(|id| !crate::player::CharacterStats::is_basic_attack(*id)).collect();
+            saved_ids.sort_unstable();
+            assert_eq!(saved_ids, at20, "{faction}: persisted skills");
+            if let Some(&first) = at10.first() {
+                assert_eq!(saved.skills.iter().find(|k| k.id == first).map(|k| k.level), Some(1), "{faction}: spent point persisted");
+            }
+
+            let out_acct = format!("{acct}o");
+            let mut so = enter_with(&world, &out_acct, series, sex);
+            with_role(&world, &out_acct, |r| {
+                r.world = world_id;
+                r.x = nx;
+                r.y = ny;
+                r.stats.level = 60;
+                r.stats.faction = if faction == "少林派" { "唐门".to_string() } else { "少林派".to_string() };
+            });
+            let out = run_no_han(&world, &mut so, &format!("talk {id}"), strict);
+            assert!(out.contains(&format!("dlg_text {speaker}")), "{faction} outsider: {out}");
+            assert!(learned_ids(&world, &out_acct).is_empty(), "{faction}: other faction learns nothing");
+            with_role(&world, &out_acct, |r| r.stats.faction.clear());
+            run_no_han(&world, &mut so, &format!("talk {id}"), strict);
+            assert!(learned_ids(&world, &out_acct).is_empty(), "{faction}: no faction learns nothing");
+
+            with_role(&world, acct, |r| r.x = nx + 1000);
+            assert_eq!(command(&format!("talk {id}"), &mut s, &world), "fail too_far\n");
+        }
+    }
+
+    #[test]
+    fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[53, 115]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let (rid, rx, ry) = npc_by_script_in(&world, 53, &baling_npc_script("巴陵_职能_丐帮弟子.lua"));
+        let mut s = enter_with(&world, "chain", 3, 0);
+        with_role(&world, "chain", |r| {
+            r.stats.level = 10;
+            r.world = 53;
+            r.x = rx;
+            r.y = ry;
+        });
+        let mut all = run_no_han(&world, &mut s, &format!("talk {rid}"), strict);
+        for _ in 0..8 {
+            if with_role(&world, "chain", |r| !r.stats.faction.is_empty()) {
+                break;
+            }
+            all.push_str(&run_no_han(&world, &mut s, "choose 0", strict));
+        }
+        assert!(all.lines().any(|l| l == "warp 115 48032 117504"), "{all}");
+        assert_eq!(learned_ids(&world, "chain"), vec![119, 122]);
+
+        let (tid, tx, ty) = npc_by_script_in(&world, 115, r"\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua");
+        with_role(&world, "chain", |r| {
+            assert_eq!(r.world, 115);
+            r.x = tx;
+            r.y = ty;
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert_eq!(out.matches("Học được kỹ năng").count(), 4, "{out}");
+        assert_eq!(learned_ids(&world, "chain"), vec![115, 116, 117, 118, 119, 122]);
+        with_role(&world, "chain", |r| r.stats.level = 20);
+        run_no_han(&world, &mut s, &format!("talk {tid}"), strict);
+        assert_eq!(learned_ids(&world, "chain"), vec![115, 116, 117, 118, 119, 120, 121, 122]);
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.faction.as_str()), (115, "丐帮"));
+    }
+
     fn baling_npc_script(file: &str) -> String {
         format!(r"\script\两湖区\巴陵县\npc\{file}")
     }

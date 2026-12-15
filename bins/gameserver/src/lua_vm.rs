@@ -2132,7 +2132,7 @@ mod tests {
             rank: 7,
             fight_state: 0,
             join_messages: 2,
-            repo_loaded: false,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵县_天忍教徒对话.lua",
@@ -2170,7 +2170,7 @@ mod tests {
             rank: 43,
             fight_state: 1,
             join_messages: 1,
-            repo_loaded: false,
+            repo_loaded: true,
         },
         BalingFactionCase {
             file: "巴陵_职能_少林罗汉.lua",
@@ -2528,6 +2528,151 @@ mod tests {
                     "{label}/{}",
                     other.faction
                 );
+            }
+        }
+    }
+
+    struct HomeTrainerCase {
+        faction: &'static str,
+        script: &'static str,
+        id_range: (u16, u16),
+        only: Option<&'static [u16]>,
+    }
+
+    const HOME_TRAINER_CASES: &[HomeTrainerCase] = &[
+        HomeTrainerCase {
+            faction: "天王帮",
+            script: r"\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua",
+            id_range: (23, 42),
+            only: None,
+        },
+        HomeTrainerCase {
+            faction: "武当派",
+            script: r"\script\中原南区\武当派\紫霄大殿\npc\wdnpc02\wdnpc02.lua",
+            id_range: (151, 166),
+            only: None,
+        },
+        HomeTrainerCase {
+            faction: "天忍教",
+            script: r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc02\trnpc02.lua",
+            id_range: (131, 150),
+            only: None,
+        },
+        HomeTrainerCase {
+            faction: "昆仑派",
+            script: r"\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua",
+            id_range: (167, 184),
+            only: None,
+        },
+        HomeTrainerCase {
+            faction: "丐帮",
+            script: r"\script\中原南区\丐帮\丐帮\npc\路人_何人我.lua",
+            id_range: (115, 130),
+            only: None,
+        },
+        HomeTrainerCase {
+            faction: "峨嵋派",
+            script: r"\script\西南北区\峨嵋派\峨嵋派\npc\emnpc09\emnpc09.lua",
+            id_range: (77, 94),
+            only: Some(&[82]),
+        },
+    ];
+
+    const ALL_FACTION_NAMES: &[&str] = &["少林派", "天王帮", "唐门", "五毒教", "峨嵋派", "翠烟门", "丐帮", "天忍教", "武当派", "昆仑派"];
+
+    fn home_trainer_expected(skills_txt: &HashMap<u16, (String, i32)>, case: &HomeTrainerCase) -> Vec<(u16, i32, String)> {
+        let mut out: Vec<(u16, i32, String)> = (case.id_range.0..=case.id_range.1)
+            .filter_map(|id| skills_txt.get(&id).map(|(n, r)| (id, *r, n.clone())))
+            .filter(|(id, r, n)| *r <= 20 && !n.contains("取消") && *id != 94)
+            .filter(|(id, _, _)| case.only.is_none_or(|o| o.contains(id)))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn home_trainers_teach_each_skill_at_its_req_level_only_to_their_own_faction() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let skills_txt = skills_txt_rows(&root);
+        let only_baling: HashMap<i32, (i32, i32)> = HashMap::from([(53, (50432, 100864))]);
+
+        for case in HOME_TRAINER_CASES {
+            let label = case.faction;
+            let expected = home_trainer_expected(&skills_txt, case);
+            assert!(!expected.is_empty(), "{label}");
+            if case.only.is_none() {
+                assert!(expected.len() >= 7, "{label}: whole faction set expected, got {expected:?}");
+            }
+            let src = root.read_text(case.script).unwrap_or_else(|e| panic!("{label}: {e}"));
+            for (id, req, name) in &expected {
+                assert!(src.contains(&format!("{{{id}, {req}, \"{name}\"}}")), "{label}: table row for {id} {name} req {req}");
+            }
+            assert_eq!(src.matches("AddMagic(").count(), 1, "{label}: single dedup'd AddMagic call site");
+            assert!(src.contains("HaveMagic(") && src.contains(&format!("GetFaction() == \"{}\"", case.faction)), "{label}");
+
+            let series = match case.faction {
+                "天王帮" => 0,
+                "天忍教" => 3,
+                "武当派" | "昆仑派" => 4,
+                "峨嵋派" => 2,
+                _ => 3,
+            };
+            for level in 1..=22 {
+                let mut pv = baling_view(&tables, series, 1, level);
+                pv.stats.faction = case.faction.to_string();
+                let out = run_script(&root, &tables, &only_baling, case.script, "main", &mut pv).unwrap();
+                let want: Vec<u16> = expected.iter().filter(|(_, r, _)| *r <= level).map(|(i, _, _)| *i).collect();
+                assert_eq!(learned_non_basic(&pv), want, "{label}: level {level}");
+                assert_eq!(out.skills_changed, !want.is_empty(), "{label}: level {level}");
+                let learn_msgs: Vec<&String> = out.messages.iter().filter(|m| m.starts_with("Học được kỹ năng")).collect();
+                assert_eq!(learn_msgs.len(), want.len(), "{label}: level {level}: {:?}", out.messages);
+                for m in &out.messages {
+                    assert!(!m.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{label}: untranslated {m}");
+                }
+                assert!(matches!(out.dialog, Some(LuaDialog::Select { ref options, .. }) if options.is_empty()), "{label}");
+                for s in &pv.stats.skills {
+                    if !CharacterStats::is_basic_attack(s.id) {
+                        assert_eq!(s.level, 0, "{label}: skill {} starts at level 0", s.id);
+                    }
+                }
+                let again = run_script(&root, &tables, &only_baling, case.script, "main", &mut pv).unwrap();
+                assert!(!again.skills_changed, "{label}: level {level}: second talk teaches nothing");
+                assert!(again.messages.iter().all(|m| !m.starts_with("Học được kỹ năng")), "{label}");
+                assert_eq!(learned_non_basic(&pv), want, "{label}: level {level}: no duplicates");
+            }
+
+            let recruiter = BALING_FACTION_CASES.iter().find(|c| c.faction == case.faction).unwrap();
+            let recruiter_script = format!(r"\script\两湖区\巴陵县\npc\{}", recruiter.file);
+            let mut pj = baling_view(&tables, series, 1, 10);
+            run_script(&root, &tables, &only_baling, &recruiter_script, "go", &mut pj).unwrap();
+            assert_eq!(pj.stats.faction, case.faction, "{label}");
+            let join_set: Vec<u16> = recruiter.skills.iter().map(|s| s.0).collect();
+            let mut join_sorted = join_set.clone();
+            join_sorted.sort_unstable();
+            assert_eq!(learned_non_basic(&pj), join_sorted, "{label}: join set unchanged");
+            run_script(&root, &tables, &only_baling, case.script, "main", &mut pj).unwrap();
+            let mut want10: Vec<u16> = expected.iter().filter(|(_, r, _)| *r <= 10).map(|(i, _, _)| *i).chain(join_set.iter().copied()).collect();
+            want10.sort_unstable();
+            want10.dedup();
+            assert_eq!(learned_non_basic(&pj), want10, "{label}: lv10 after join + trainer");
+            pj.stats.level = 20;
+            run_script(&root, &tables, &only_baling, case.script, "main", &mut pj).unwrap();
+            let mut want20: Vec<u16> = expected.iter().map(|(i, _, _)| *i).chain(join_set.iter().copied()).collect();
+            want20.sort_unstable();
+            want20.dedup();
+            assert_eq!(learned_non_basic(&pj), want20, "{label}: lv20 union of join set and trainer set");
+            let total = pj.stats.skills.iter().filter(|s| !CharacterStats::is_basic_attack(s.id)).count();
+            assert_eq!(total, want20.len(), "{label}: no duplicated skill rows");
+
+            for other in ALL_FACTION_NAMES.iter().copied().chain([""]).filter(|f| *f != case.faction) {
+                let mut po = baling_view(&tables, series, 1, 60);
+                po.stats.faction = other.to_string();
+                let out = run_script(&root, &tables, &only_baling, case.script, "main", &mut po).unwrap();
+                assert!(!out.skills_changed, "{label}: {other:?} must not learn");
+                assert!(learned_non_basic(&po).is_empty(), "{label}/{other:?}");
+                assert!(out.messages.is_empty(), "{label}/{other:?}: {:?}", out.messages);
+                assert!(matches!(out.dialog, Some(LuaDialog::Select { ref options, .. }) if options.is_empty()), "{label}/{other:?}");
             }
         }
     }

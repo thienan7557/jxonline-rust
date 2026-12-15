@@ -1,27 +1,27 @@
---description: 武当派道一真人
---author: yuanlan	
---date: 2003/5/14
-
-
-Include("wdnpc02_Default.lua")
-Include("wdnpc02_UTask_10.lua")
-Include("wdnpc02_UTask_15.lua")
-Include("wdnpc02_UTask_48.lua")
-Include("wdnpc02_UTask_60.lua")
-Include("wdnpc02_UTask_65.lua")
-
 function main()
+	if (GetFaction() == "武当派") then
+		LearnSkills()
+		Say("道一真人：武当武艺循序渐进，修为到了，贫道自会传授，你好生修行。", 0)
+	else
+		Say("道一真人：学道须走正道方能有成，施主有何见教？", 0)
+	end
+end;
 
-UTask_wd = GetTask(5);
-
-if (UTask_wd == 10) then wdnpc02_UTask_10()  return end;					--10级任务
-if (UTask_wd == 15) then wdnpc02_UTask_15()  return end;					--10级任务
-if (UTask_wd == 48) then wdnpc02_UTask_48()  return end;					--40级任务
-if (UTask_wd == 60) then wdnpc02_UTask_60()  return end;					--出师任务
-if (UTask_wd == 65) then wdnpc02_UTask_65()  return end;					--出师任务
-
-wdnpc02_Default()
-
-end;	
-
-
+function LearnSkills()
+	local nLevel = GetLevel()
+	local tbSkill = {
+		{151, 10, "武当剑法"},
+		{152, 10, "武当拳法"},
+		{153, 10, "怒雷指"},
+		{154, 10, "阴阳气"},
+		{155, 20, "沧海明月"},
+		{156, 20, "纯阳心法"},
+		{157, 20, "坐忘无我"},
+	}
+	for i = 1, 7 do
+		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
+			AddMagic(tbSkill[i][1])
+			Msg2Player("学会武当技能："..tbSkill[i][3])
+		end
+	end
+end;

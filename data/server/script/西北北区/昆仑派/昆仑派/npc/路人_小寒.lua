@@ -1,0 +1,29 @@
+﻿function main()
+	if (GetFaction() == "昆仑派") then
+		LearnSkills()
+		Say("小寒：我只是个丫环，不过这些年耳濡目染也学了些本门武艺，你修为够了，我便教给你。", 0)
+	else
+		Say("小寒：昆仑派里最干净的地方，就是小姐们的闺房了！", 0)
+	end
+end;
+
+function LearnSkills()
+	local nLevel = GetLevel()
+	local tbSkill = {
+		{167, 10, "昆仑刀法"},
+		{168, 10, "昆仑剑法"},
+		{169, 10, "呼风法"},
+		{170, 10, "大浪蚀空"},
+		{171, 10, "清风符"},
+		{172, 20, "迅雷咒"},
+		{173, 20, "天清地浊"},
+		{174, 20, "羁绊符"},
+		{175, 20, "欺寒傲雪"},
+	}
+	for i = 1, 9 do
+		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
+			AddMagic(tbSkill[i][1])
+			Msg2Player("学会昆仑技能："..tbSkill[i][3])
+		end
+	end
+end;
