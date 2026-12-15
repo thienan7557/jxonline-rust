@@ -3559,7 +3559,7 @@ mod tests {
             assert_eq!(mp_delta, 12, "lv {lv}: {out}");
             let flat = crate::combat::damage_roll(min, max, seed_of(frame) ^ 0x5C11);
             assert_eq!(dmg, flat, "lv {lv}: {out}");
-            assert!((min..=max).contains(&dmg), "lv {lv}: {dmg}");
+            assert!((min..max).contains(&dmg), "lv {lv}: {dmg} must be < {max}");
         }
 
         // 夺魂箭.lua: physicsenhance_p = 50+25*lv (percent of base damage), skill_cost_v = 16.
@@ -3576,6 +3576,40 @@ mod tests {
         assert!(command("addskill 46", &mut session, &world).contains("ok addskill 46"));
         let (dmg, hp_delta, mp_delta, _, out) = attack(&mut session, 46);
         assert_eq!((dmg, hp_delta, mp_delta), (base + 8, base + 8, 4), "{out}");
+
+        // 金钱镖 (rangeweapon.txt row 2, 4..9 base): range weapon adds dex/5 (35/5=7), not str/5+1.
+        let dart = {
+            let tpl_idx = world
+                .item_catalog
+                .templates
+                .iter()
+                .position(|t| t.name == "金钱镖")
+                .expect("金钱镖 in catalog");
+            world.item_catalog.make_shop_item(tpl_idx, 900_001, 0).expect("dart")
+        };
+        assert_eq!((dart.detail, dart.min_dmg, dart.max_dmg), (1, 4, 9));
+        with_role(&world, &mut |s| {
+            s.equipped[2] = Some(dart.clone());
+            s.mana = 500;
+            assert_eq!((s.damage_min(), s.damage_max()), (11, 16));
+        });
+        // 夺魂箭 lv1: enhance 75% -> bounds 11*175/100=19 .. 16*175/100=28, rolled in [19,28).
+        let (dmg, hp_delta, mp_delta, frame, out) = attack(&mut session, 47);
+        assert_eq!((hp_delta, mp_delta), (dmg, 16), "{out}");
+        assert_eq!(dmg, crate::combat::damage_roll(19, 28, seed_of(frame) ^ 0x5C11 ^ 0xA55A), "{out}");
+        assert!((19..=27).contains(&dmg), "equipped dart 47 lv1 stays in [19,28): {dmg}");
+        let mut rolled = std::collections::BTreeSet::new();
+        for f in 1000u64..1060 {
+            with_role(&world, &mut |s| s.mana = 500);
+            world.frames.store(f, Ordering::Relaxed);
+            let out = command("attack 9201 47", &mut session, &world);
+            if let Some(d) = parse_hit(&out) {
+                assert!((19..=27).contains(&d), "{out}");
+                assert_eq!(d, crate::combat::damage_roll(19, 28, seed_of(f) ^ 0x5C11 ^ 0xA55A), "{out}");
+                rolled.insert(d);
+            }
+        }
+        assert!(rolled.len() > 1, "range roll must vary: {rolled:?}");
     }
 
     #[test]

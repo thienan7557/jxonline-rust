@@ -1359,10 +1359,15 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                     return Err(format!("{} has no template damage", selected.name));
                 }
                 let base_str = stat_int(&stats_before_equip, "str")?;
+                let base_dex = stat_int(&stats_before_equip, "dex")?;
+                let stat_term = if selected.detail == 0 {
+                    (base_str + str_b) / 5
+                } else {
+                    (base_dex + dex_b) / 5
+                };
                 let expected_min =
-                    (base_str + str_b) / 5 + 1 + (tpl.min_dmg * (100 + dmg_pct) + 50) / 100 + flat_dmg;
-                let expected_max = (base_str + str_b) / 5
-                    + 1
+                    stat_term + (tpl.min_dmg * (100 + dmg_pct) + 50) / 100 + flat_dmg;
+                let expected_max = stat_term
                     + (tpl.max_dmg.max(tpl.min_dmg) * (100 + dmg_pct) + 50) / 100
                     + flat_dmg;
                 let before_min = stat_int(&stats_before_equip, "dmg")?;
@@ -1378,17 +1383,20 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                         selected.name, tpl.min_dmg, tpl.max_dmg, eq_snap.magic, eq_snap.active_count
                     ));
                 }
-                if str_b == 0 && dmg_pct == 0 && flat_dmg == 0 {
+                if str_b == 0 && dex_b == 0 && dmg_pct == 0 && flat_dmg == 0 {
+                    let bare = base_str / 5 + 1;
+                    assert_eq!(before_min, bare, "bare-hand min is str/5+1");
+                    assert_eq!(before_max, bare, "bare-hand max is str/5+1");
                     assert_eq!(
                         after_min - before_min,
-                        tpl.min_dmg,
+                        stat_term + tpl.min_dmg - bare,
                         "weapon min delta mismatch for {}: before {before_min}, after {after_min}, template min {}",
                         selected.name,
                         tpl.min_dmg
                     );
                     assert_eq!(
                         after_max - before_max,
-                        tpl.max_dmg.max(tpl.min_dmg),
+                        stat_term + tpl.max_dmg.max(tpl.min_dmg) - bare,
                         "weapon max delta mismatch for {}: before {before_max}, after {after_max}, template max {}",
                         selected.name,
                         tpl.max_dmg.max(tpl.min_dmg)

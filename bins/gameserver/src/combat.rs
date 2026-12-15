@@ -309,7 +309,7 @@ pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
     if hi == lo {
         return lo;
     }
-    let span = (hi - lo + 1) as u64;
+    let span = (hi - lo) as u64;
     let mut z = seed.wrapping_add(0xD6E8_FEB8_6659_FD93);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z ^= z >> 27;
@@ -602,16 +602,36 @@ mod tests {
             for (bmin, bmax) in [(10, 10), (10, 30), (100, 140)] {
                 let d = skill_formula_damage(&flat, bmin, bmax, seed);
                 assert_eq!(d, damage_roll(20, 75, seed), "flat ignores base {seed}");
+                assert!((20..75).contains(&d), "flat rolls half-open: {d}");
                 let e = skill_formula_damage(&enhance, bmin, bmax, seed);
-                assert!(
-                    (bmin * 175 / 100..=bmax * 175 / 100).contains(&e),
-                    "enhance rolls in scaled bounds: {e}"
-                );
+                let (slo, shi) = (bmin * 175 / 100, bmax * 175 / 100);
+                if shi > slo {
+                    assert!((slo..shi).contains(&e), "enhance rolls in [scaled_min, scaled_max): {e}");
+                } else {
+                    assert_eq!(e, slo);
+                }
                 let b = skill_formula_damage(&both, bmin, bmax, seed);
                 assert_eq!(b, e + damage_roll(20, 75, seed), "enhance + script flat");
             }
         }
         assert_eq!(skill_formula_damage(&enhance, 20, 20, 7), 35);
+    }
+
+    #[test]
+    fn damage_roll_is_half_open_like_calc_damage() {
+        let mut seen_lo = i32::MAX;
+        let mut seen_hi = i32::MIN;
+        for seed in 0..20_000u64 {
+            let d = damage_roll(20, 75, seed);
+            assert!((20..=74).contains(&d), "20..75 must never reach 75: {d}");
+            seen_lo = seen_lo.min(d);
+            seen_hi = seen_hi.max(d);
+            assert_eq!(damage_roll(5, 6, seed), 5, "span 1 always yields min");
+            assert_eq!(damage_roll(7, 7, seed), 7);
+            assert!((1..=2).contains(&damage_roll(0, 3, seed)), "min clamped to 1, max exclusive");
+            assert_eq!(damage_roll(9, 4, seed), 9, "min>max collapses to min");
+        }
+        assert_eq!((seen_lo, seen_hi), (20, 74));
     }
 
     const TRAIN: i32 = 9001;

@@ -69,6 +69,7 @@ const SKILL_FLAT_DAMAGE_KINDS: [&str; 4] = [
 const SKILL_PHYSICS_FLAT_KIND: &str = "physicsdamage_v";
 const SKILL_ENHANCE_KIND: &str = "physicsenhance_p";
 const SKILL_COST_KIND: &str = "skill_cost_v";
+const WEAPON_SLOT: usize = 2;
 const SKILL_FORMULA_LEVEL_CAP: i32 = 60;
 
 fn load_skill_formulas(
@@ -551,18 +552,26 @@ impl CharacterStats {
         b
     }
 
+    fn stat_damage_term(&self, eb: &EquipBonuses) -> i32 {
+        let eff_str = self.strength + eb.str_b;
+        let eff_dex = self.dexterity + eb.dex_b;
+        match self.equipped.get(WEAPON_SLOT).and_then(Option::as_ref).map(|w| w.detail) {
+            Some(0) => eff_str / 5,
+            Some(1) => eff_dex / 5,
+            _ => eff_str / 5 + 1,
+        }
+    }
+
     pub fn damage_min(&self) -> i32 {
         let eb = self.compute_equip_bonuses();
-        let eff_str = self.strength + eb.str_b;
         let eq = (eb.base_min_dmg * (100 + eb.dmg_pct) + 50) / 100 + eb.flat_dmg;
-        eff_str / 5 + 1 + eq
+        self.stat_damage_term(&eb) + eq
     }
 
     pub fn damage_max(&self) -> i32 {
         let eb = self.compute_equip_bonuses();
-        let eff_str = self.strength + eb.str_b;
         let eq = (eb.base_max_dmg * (100 + eb.dmg_pct) + 50) / 100 + eb.flat_dmg;
-        eff_str / 5 + 1 + eq
+        self.stat_damage_term(&eb) + eq
     }
 
     pub fn attack_rating(&self) -> i32 {
@@ -1086,8 +1095,8 @@ mod tests {
 
         stats.equip_from_bag(101, &tables).expect("equip weapon");
         assert_eq!(stats.bag.len(), 1);
-        assert_eq!(stats.damage_min(), base_dmg + 4);
-        assert_eq!(stats.damage_max(), base_dmg + 7);
+        assert_eq!(stats.damage_min(), base_dmg - 1 + 4);
+        assert_eq!(stats.damage_max(), base_dmg - 1 + 7);
         assert_eq!(stats.life_max, base_hp + 15);
         assert_eq!(stats.defense(), base_def);
 
@@ -1103,6 +1112,56 @@ mod tests {
         assert_eq!(stats.life_max, base_hp);
         assert_eq!(stats.run_speed, base_spd);
         assert_eq!(stats.defense(), base_def);
+    }
+
+    #[test]
+    fn physical_base_damage_follows_set_npc_physics_damage_for_three_weapon_cases() {
+        let Some(root) = DataRoot::open(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server"),
+        )
+        .ok() else {
+            return;
+        };
+        let Some(tables) = load_tables() else { return };
+        let catalog = crate::item::ItemCatalog::load(&root);
+        let mut stats = CharacterStats::new_wood(&tables);
+        assert_eq!((stats.strength, stats.dexterity), (20, 35));
+
+        // No weapon: GetWeaponDamage -> str/5+1 for both bounds = 5.
+        assert_eq!((stats.damage_min(), stats.damage_max()), (5, 5));
+
+        let make = |name: &str, uid: u32| {
+            let idx = catalog
+                .templates
+                .iter()
+                .position(|t| t.name == name)
+                .unwrap_or_else(|| panic!("{name} missing"));
+            catalog.make_shop_item(idx, uid, 0).expect("item")
+        };
+
+        // Melee 铁匕首 (meleeweapon.txt row 2, 4..7): weapon + str/5 = 4+4 / 7+4, no +1.
+        let dagger = make("铁匕首", 1);
+        assert_eq!((dagger.detail, dagger.min_dmg, dagger.max_dmg), (0, 4, 7));
+        stats.bag.push(dagger);
+        stats.equip_from_bag(1, &tables).expect("equip dagger");
+        assert_eq!((stats.damage_min(), stats.damage_max()), (8, 11));
+        stats.unequip_slot(2, &tables).expect("unequip dagger");
+
+        // Range 金钱镖 (rangeweapon.txt row 2, 4..9): weapon + dex/5 = 4+7 / 9+7.
+        let dart = make("金钱镖", 2);
+        assert_eq!((dart.detail, dart.min_dmg, dart.max_dmg), (1, 4, 9));
+        stats.bag.push(dart);
+        stats.equip_from_bag(2, &tables).expect("equip dart");
+        assert_eq!((stats.damage_min(), stats.damage_max()), (11, 16));
+
+        stats.strength = 100;
+        stats.dexterity = 60;
+        assert_eq!((stats.damage_min(), stats.damage_max()), (4 + 12, 9 + 12), "range ignores str");
+        stats.unequip_slot(2, &tables).expect("unequip dart");
+        assert_eq!((stats.damage_min(), stats.damage_max()), (21, 21), "bare hands use str only");
+        stats.bag.push(make("铁匕首", 3));
+        stats.equip_from_bag(3, &tables).expect("equip dagger again");
+        assert_eq!((stats.damage_min(), stats.damage_max()), (4 + 20, 7 + 20), "melee ignores dex");
     }
 
     #[test]
