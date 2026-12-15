@@ -316,14 +316,23 @@ pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
     lo + (z % span) as i32
 }
 
-/// Damage of an active skill with a script formula: weapon/stat base scaled by the
-/// `physicsenhance_p` percent, plus a roll in the formula's flat damage range.
+/// Damage of an active skill with a script formula, as `KNpc::AppendSkillEffect`:
+/// the character's physical base only enters when the skill has `physicsenhance_p`
+/// (both bounds scaled by `(100+p)/100`, then one roll in the scaled range); script
+/// `*damage_v` ranges roll on their own and are never scaled by the enhance percent.
 pub fn skill_formula_damage(
     effect: &crate::player::SkillLevelEffect,
-    base_dmg: i32,
+    base_min: i32,
+    base_max: i32,
     seed: u64,
 ) -> i32 {
-    let scaled = ((base_dmg as i64) * (100 + effect.phys_enhance_pct as i64) / 100) as i32;
+    let scaled = match effect.phys_enhance_pct {
+        Some(pct) => {
+            let scale = |v: i32| ((v as i64) * (100 + pct as i64) / 100) as i32;
+            damage_roll(scale(base_min), scale(base_max), seed ^ 0xA55A)
+        }
+        None => 0,
+    };
     let flat = if effect.dmg_max > 0 {
         damage_roll(effect.dmg_min, effect.dmg_max, seed)
     } else {
@@ -567,6 +576,43 @@ mod tests {
     use crate::listen::{Account, Role};
     use crate::player::{CharacterStats, PlayerTables};
     use std::path::Path;
+
+    #[test]
+    fn skill_formula_damage_groups_follow_append_skill_effect() {
+        use crate::player::SkillLevelEffect;
+        let flat = SkillLevelEffect {
+            cost: Some(12),
+            dmg_min: 20,
+            dmg_max: 75,
+            phys_enhance_pct: None,
+        };
+        let enhance = SkillLevelEffect {
+            cost: Some(16),
+            dmg_min: 0,
+            dmg_max: 0,
+            phys_enhance_pct: Some(75),
+        };
+        let both = SkillLevelEffect {
+            dmg_min: 20,
+            dmg_max: 75,
+            phys_enhance_pct: Some(75),
+            ..Default::default()
+        };
+        for seed in 0..500u64 {
+            for (bmin, bmax) in [(10, 10), (10, 30), (100, 140)] {
+                let d = skill_formula_damage(&flat, bmin, bmax, seed);
+                assert_eq!(d, damage_roll(20, 75, seed), "flat ignores base {seed}");
+                let e = skill_formula_damage(&enhance, bmin, bmax, seed);
+                assert!(
+                    (bmin * 175 / 100..=bmax * 175 / 100).contains(&e),
+                    "enhance rolls in scaled bounds: {e}"
+                );
+                let b = skill_formula_damage(&both, bmin, bmax, seed);
+                assert_eq!(b, e + damage_roll(20, 75, seed), "enhance + script flat");
+            }
+        }
+        assert_eq!(skill_formula_damage(&enhance, 20, 20, 7), 35);
+    }
 
     const TRAIN: i32 = 9001;
     const HOME: i32 = 9025;

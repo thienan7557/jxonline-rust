@@ -2288,11 +2288,18 @@ mod tests {
         }
         for (lv, min, max) in [(1, 20, 75), (5, 60, 183), (10, 110, 318)] {
             let e = tables.skill_effect(45, lv).expect("45 formula");
-            assert_eq!((e.dmg_min, e.dmg_max, e.cost, e.phys_enhance_pct), (min, max, Some(12), 0), "lv {lv}");
+            assert_eq!((e.dmg_min, e.dmg_max, e.cost, e.phys_enhance_pct), (min, max, Some(12), None), "lv {lv}");
         }
         // 夺魂箭.lua: physicsenhance_p = 50+25*lv, skill_cost_v = 16
         let e = tables.skill_effect(47, 3).expect("47 formula");
-        assert_eq!((e.phys_enhance_pct, e.cost, e.dmg_max), (125, Some(16), 0));
+        assert_eq!((e.phys_enhance_pct, e.cost, e.dmg_max), (Some(125), Some(16), 0));
+        for lv in [1, 5, 10] {
+            for id in [54u16, 249] {
+                let e = tables.skill_effect(id, lv).expect("flat formula");
+                assert_eq!(e.phys_enhance_pct, None, "{id} lv {lv}");
+                assert!(e.dmg_max > 0, "{id} lv {lv}");
+            }
+        }
         for passive_or_trap in [43u16, 44, 46, 48, 51, 55, 57] {
             assert!(tables.skill_effect(passive_or_trap, 1).is_none(), "{passive_or_trap}");
         }

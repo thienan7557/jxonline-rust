@@ -57,7 +57,7 @@ pub struct SkillLevelEffect {
     pub cost: Option<i32>,
     pub dmg_min: i32,
     pub dmg_max: i32,
-    pub phys_enhance_pct: i32,
+    pub phys_enhance_pct: Option<i32>,
 }
 
 const SKILL_FLAT_DAMAGE_KINDS: [&str; 4] = [
@@ -66,6 +66,7 @@ const SKILL_FLAT_DAMAGE_KINDS: [&str; 4] = [
     "colddamage_v",
     "lightingdamage_v",
 ];
+const SKILL_PHYSICS_FLAT_KIND: &str = "physicsdamage_v";
 const SKILL_ENHANCE_KIND: &str = "physicsenhance_p";
 const SKILL_COST_KIND: &str = "skill_cost_v";
 const SKILL_FORMULA_LEVEL_CAP: i32 = 60;
@@ -125,6 +126,7 @@ fn build_skill_effects(
     let mut effects = Vec::with_capacity(max_level as usize);
     for lv in 0..max_level as usize {
         let mut effect = SkillLevelEffect::default();
+        let mut phys_flat = (0i32, 0i32);
         for name in names {
             let kind = name.as_str();
             let flat = SKILL_FLAT_DAMAGE_KINDS.contains(&kind);
@@ -134,15 +136,22 @@ fn build_skill_effects(
             let Some(v) = data.get(name).and_then(|rows| rows.get(lv)).copied().flatten() else {
                 return Err(format!("{name} level {} returned nothing", lv + 1));
             };
-            if flat {
-                effect.dmg_min = effect.dmg_min.saturating_add(v[0].floor() as i32);
-                effect.dmg_max = effect.dmg_max.saturating_add(v[2].floor() as i32);
+            let (lo, hi) = (v[0].floor() as i32, v[2].floor() as i32);
+            if kind == SKILL_PHYSICS_FLAT_KIND {
+                phys_flat = (lo, hi);
+                effect.phys_enhance_pct = None;
+            } else if flat {
+                effect.dmg_min = effect.dmg_min.saturating_add(lo);
+                effect.dmg_max = effect.dmg_max.saturating_add(hi);
             } else if kind == SKILL_ENHANCE_KIND {
-                effect.phys_enhance_pct = v[0].floor() as i32;
+                effect.phys_enhance_pct = Some(lo);
+                phys_flat = (0, 0);
             } else {
-                effect.cost = Some(v[0].floor() as i32);
+                effect.cost = Some(lo);
             }
         }
+        effect.dmg_min = effect.dmg_min.saturating_add(phys_flat.0);
+        effect.dmg_max = effect.dmg_max.saturating_add(phys_flat.1);
         effect.dmg_max = effect.dmg_max.max(effect.dmg_min);
         effects.push(effect);
     }

@@ -1835,7 +1835,12 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     let dmg = if CharacterStats::is_basic_attack(skill_id) {
                         base_dmg
                     } else if let Some(effect) = effect {
-                        skill_formula_damage(&effect, base_dmg, seed ^ 0x5C11)
+                        skill_formula_damage(
+                            &effect,
+                            role.stats.damage_min(),
+                            role.stats.damage_max(),
+                            seed ^ 0x5C11,
+                        )
                     } else {
                         base_dmg + skill_lv * 8
                     }
@@ -3553,8 +3558,8 @@ mod tests {
             assert_eq!(hp_delta, dmg, "{out}");
             assert_eq!(mp_delta, 12, "lv {lv}: {out}");
             let flat = crate::combat::damage_roll(min, max, seed_of(frame) ^ 0x5C11);
-            assert_eq!(dmg, base + flat, "lv {lv}: {out}");
-            assert!((base + min..=base + max).contains(&dmg), "lv {lv}: {dmg}");
+            assert_eq!(dmg, flat, "lv {lv}: {out}");
+            assert!((min..=max).contains(&dmg), "lv {lv}: {dmg}");
         }
 
         // 夺魂箭.lua: physicsenhance_p = 50+25*lv (percent of base damage), skill_cost_v = 16.

@@ -572,8 +572,8 @@ Mỗi dòng `Skills.txt` có `LvlSetScript` (đường file) + `LvlSetting1..10`
 
 | Skill | Style | File | Trường dùng | Công thức (cấp lv) | Dùng ở đường attack? |
 |---|---|---|---|---|---|
-| 45 霹雳弹 | 0 | `tangmeng/霹雳弹.lua` | `firedamage_v` (p1=min, p3=max), `skill_cost_v` (p1) | min=10+10·lv, max=48+27·lv, mana=12 | CÓ: damage = base + roll(min..max); mana=12 |
-| 47 夺魂镖 | 0 | `tangmeng/夺魂箭.lua` | `physicsenhance_p` (p1=%), `skill_cost_v`, `poisondamage_v` | enhance=50+25·lv %, mana=16 | CÓ: damage = base·(100+enhance)/100; mana=16. `poisondamage_v` chưa dùng (chưa có DoT) |
+| 45 霹雳弹 | 0 | `tangmeng/霹雳弹.lua` | `firedamage_v` (p1=min, p3=max), `skill_cost_v` (p1) | min=10+10·lv, max=48+27·lv, mana=12 | CÓ: damage = roll(min..max) của script (KHÔNG cộng base); mana=12 |
+| 47 夺魂镖 | 0 | `tangmeng/夺魂箭.lua` | `physicsenhance_p` (p1=%), `skill_cost_v`, `poisondamage_v` | enhance=50+25·lv %, mana=16 | CÓ: damage = roll(base_min·(100+enhance)/100 .. base_max·(100+enhance)/100); mana=16. `poisondamage_v` chưa dùng (chưa có DoT) |
 | 50 追心箭 | 0 | `tangmeng/双向箭.lua` | `physicsenhance_p`, `skill_cost_v`, `poisondamage_v` | enhance=20·lv−35 %, mana=20 | CÓ (cùng cơ chế 47); poison chưa dùng |
 | 54 漫天花雨 | 0 | `tangmeng/漫天花雨.lua` | `physicsdamage_v`, `skill_cost_v`, `poisondamage_v` | min=38+12·lv, max=241+47·lv, mana=40 | CÓ; poison chưa dùng |
 | 58 天罗地网 | 0 | `tangmeng/天罗地网.lua` | `physicsenhance_p`, `skill_cost_v` | enhance=90+15·lv %, mana=100 | CÓ |
@@ -590,11 +590,18 @@ Tiêu chí áp dụng (trong `player.rs::load_skill_formulas`): `SkillStyle = 0`
 
 ### Cơ chế thực thi: tiền tính lúc boot
 
-Chọn tiền tính (không on-demand): `PlayerTables::load` chạy từng script công thức một lần bằng `lua_vm::eval_skill_level_script` (LuaState mới, gọi đúng `GetSkillLevelData(name, 0, lv)` cho lv = 1..MaxLevel), lưu bảng skill×cấp (`SkillLevelEffect`: cost, dmg_min, dmg_max, phys_enhance_pct) trong `PlayerTables.skill_formulas`. Lý do: handler attack giữ khoá `accounts` + `npcs` nên không nên dựng LuaState trong đòn đánh; kết quả vẫn lấy nguyên từ script gốc; tra bảng O(1), không có đường lỗi runtime trong combat. Chi phí boot đo được ~ms (toàn bộ `lua_vm` test 0.10s).
+Chọn tiền tính (không on-demand): `PlayerTables::load` chạy từng script công thức một lần bằng `lua_vm::eval_skill_level_script` (LuaState mới, gọi đúng `GetSkillLevelData(name, 0, lv)` cho lv = 1..MaxLevel), lưu bảng skill×cấp (`SkillLevelEffect`: cost, dmg_min, dmg_max, `phys_enhance_pct: Option<i32>` — `Some` chỉ khi skill có nhánh `physicsenhance_p`) trong `PlayerTables.skill_formulas`. Lý do: handler attack giữ khoá `accounts` + `npcs` nên không nên dựng LuaState trong đòn đánh; kết quả vẫn lấy nguyên từ script gốc; tra bảng O(1), không có đường lỗi runtime trong combat. Chi phí boot đo được ~ms (toàn bộ `lua_vm` test 0.10s).
 
 `log10` thêm vào `LUA4_PRELUDE` (`log10 = function(x) local r = math.log(x,10); return math.tointeger(r) or r end`): log10(1000)=3, log10(2)≈0.30103, số nguyên cho kết quả nguyên như Lua4.
 
-Damage (`combat.rs::skill_formula_damage`): `base·(100+enhance_pct)/100 + roll(dmg_min, dmg_max)` (roll cùng `damage_roll`, seed `^0x5C11`); mana trừ `cost` công thức (mặc định 4 nếu công thức không có cost). Nhánh thiếu mana giữ `fail no_mana` như cũ. Chiêu không có công thức: `base + lv·8`, mana 4 (không đổi).
+Damage (`combat.rs::skill_formula_damage`, sửa ở M2.6a-fix) theo nhóm trường, đối chiếu C++ gốc (`original-jxonline-minhphung/shared/Core/Src`):
+
+- (a) Có `physicsenhance_p` (47, 50, 58): base vật lý của nhân vật chỉ vào tổng ở nhóm này. Biên `[min,max]` vật lý được scale TRƯỚC (`min·(100+p)/100`, `max·(100+p)/100`), rồi roll một lần trong `[scaled_min, scaled_max]`. Gốc: `KNpc::AppendSkillEffect` (KNpc.cpp:2493-2497) ghi `nMinDamage·(100+p)/100`/`nMaxDamage·(100+p)/100` vào packet; `KNpc::ReceiveDamage` (KNpc.cpp:2400) → `CalcDamage` (KNpc.cpp:2125-2139) roll `nMin + g_Random(nMax-nMin)` trên biên đã scale; `KPlayer::GetEchoDamage` (KPlayer.cpp:6058+) cộng cùng công thức cho bảng hiển thị.
+- (b) Chỉ có `physicsdamage_v`/`firedamage_v`/`colddamage_v`/`lightingdamage_v` (45, 54, 249): packet lấy thẳng `nValue[0]`/`nValue[2]` của script (KNpc.cpp:2517-2521 cho `physicsdamage_v`, 2540-2546 cho `firedamage_v`) và roll trong biên đó; KHÔNG cộng base vật lý và KHÔNG scale bởi enhance (`nMinDamage` chỉ được đọc trong nhánh `physicsenhance_p`; slot vật lý của packet trống nếu skill không có enhance, `if (nMin + nMax <= 0) return` ở CalcDamage). Ví dụ 45 lv1 = roll 20..75 (trước fix là `base+20..base+75`).
+- (c) Có cả hai: `physicsdamage_v` và `physicsenhance_p` dùng CHUNG slot 2 của `m_DamageAttribs` (KSkills.cpp:2442-2447), cái nạp sau ghi đè cái trước; code mô phỏng đúng thứ tự `LvlSetting`. Dữ liệu thật: không skill nào trong bảng tiền tính có cả hai (47/50/58 chỉ enhance; 45/54/249 chỉ `_v`). Phần nguyên tố (fire/cold/lighting) là packet riêng, cộng thêm; engine này cộng gộp các biên `_v` rồi roll một lần (gốc roll từng packet riêng; chỉ khác khi một skill có nhiều loại `_v` cùng lúc, hiện không có skill nào đi đường này).
+- Không dựng lại: cộng `m_CurrentMeleeEnhance/RangeEnhance/HandEnhance` theo loại vũ khí (KNpc.cpp:2498-2514) và `m_CurrentAddPhysicsDamage` — engine chưa có các trường này.
+
+Roll dùng `damage_roll` (khoảng đóng `[lo,hi]`, seed `^0x5C11`; gốc `g_Random(max-min)` loại trừ biên trên — lệch cũ, không đổi ở lát này); mana trừ `cost` công thức (mặc định 4 nếu công thức không có cost). Nhánh thiếu mana giữ `fail no_mana` như cũ. Chiêu không có công thức: `base + lv·8`, mana 4 (không đổi).
 
 ### Số tính tay (từ `霹雳弹.lua`)
 
@@ -611,7 +618,7 @@ Cũng tính tay: 夺魂箭 lv1 = 75% (test: `base·175/100`, mana 16); 青木功
 - `lua_vm::tests::log10_shim_matches_lua4_base10_logarithm`: log10(1000)=3, log10(2)≈0.30103, log10(0.001)=−3, log10(100)=2.
 - `lua_vm::tests::tangmen_formula_scripts_match_hand_calculation`: 霹雳弹 lv1/5/10 = (20,0,75)/(60,0,183)/(110,0,318), cost 12; 青木功 lv1/9/10 = 9/30/31.
 - `lua_vm::tests::skill_tables_precompute_script_formulas_for_active_skills`: bảng `PlayerTables` khớp hằng số tay; 43/44/46/48/51/55/57 không có công thức; lv 0/21 ngoài bảng; tập fallback đúng 4 skill.
-- `listen::tests::script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol` (nhân vật không trang bị, `damage_min==damage_max`): chiêu 45 chưa cộng điểm ⇒ `fail skill_not_learned` mana không đổi; sau `addskill 45` ở lv1/5/10, đòn trúng có `dmg == base + roll(min,max)` (min/max là hằng tay), HP quái giảm đúng `dmg`, mana giảm đúng 12; 47 lv1 `dmg = base·175/100`, mana −16; 46 (bẫy) giữ `base+8`, mana −4. Hồi quy `tangmen_disciple_learns_all_skills…` và toàn bộ workspace vẫn xanh.
+- `listen::tests::script_formula_damage_and_mana_apply_to_learned_active_skills_over_protocol` (nhân vật không trang bị, `damage_min==damage_max`): chiêu 45 chưa cộng điểm ⇒ `fail skill_not_learned` mana không đổi; sau `addskill 45` ở lv1/5/10, đòn trúng có `dmg == damage_roll(min,max,seed)` đúng bằng roll trong [min,max] của script, không cộng base (min/max là hằng tay; 45 lv1 ở frame đầu trúng = 27 ∈ [20,75]; trước fix kỳ vọng là `base+roll`), HP quái giảm đúng `dmg`, mana giảm đúng 12; 47 lv1 `dmg = base·175/100` (nhân vật test min==max==5 ⇒ 8), mana −16; 46 (bẫy) giữ `base+8`, mana −4. Hồi quy `tangmen_disciple_learns_all_skills…` và toàn bộ workspace vẫn xanh.
 
 ### Fallback (giữ công thức tạm, ghi nhận)
 
@@ -621,5 +628,5 @@ Lúc boot, 4 skill có `LvlSetting` liệt kê `physicsenhance_p` nhưng file sc
 
 - `poisondamage_v` (漫天花雨/夺魂箭/双向箭/天罗地网), buff `add*damage_v` (55/57), bẫy `physicsdamage_v` (46) và các trường p2 (thời lượng/chu kỳ) chưa dùng — chưa có cơ chế DoT/buff.
 - Công thức không chứa cooldown/tầm đánh; `TimePerCast`/`WaitTime`/`AttackRadius` vẫn lấy từ `Skills.txt` như trước (tầm đánh đã dùng `AttackRadius`, cooldown server chưa kiểm).
-- Damage lửa/lạnh/sét chưa trừ kháng của quái (NPC chưa có bảng kháng); yêu cầu trang bị phi tiêu (`EqtLimit`) chưa kiểm.
+- LỆCH TẠM: `firedamage_v`/`colddamage_v`/`lightingdamage_v` (và `physicsdamage_v` script) là packet riêng chịu kháng hệ ở gốc (`CalcDamage`: `nDamage·(100−nRes)/100`, KNpc.cpp:2314); engine này chưa có bảng kháng của quái nên cộng thẳng không kháng. Thứ tự scale-trước-roll của nhóm enhance đã đúng gốc; yêu cầu trang bị phi tiêu (`EqtLimit`) chưa kiểm.
 - Hiệu ứng sprite thuộc M2.6b, không chạm client.
