@@ -1650,13 +1650,25 @@ fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs(
     let npcs = a.command(&format!("npcs {} {} 600", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1))?;
     let ferryman = npc_id_named(&npcs, " 船夫").ok_or_else(|| format!("{npcs:?}"))?;
     let talk = a.command(&format!("talk {ferryman}"))?;
-    let greeting = "dlg_text 船夫：要坐船去哪儿呀？";
+    let greeting = "dlg_text Phu thuyền: Muốn đi thuyền đến đâu vậy?";
+    assert!(talk.iter().any(|l| l == greeting), "{talk:?}");
     for line in &talk {
         let shown = line.starts_with("dlg_text ") || line.starts_with("dlg_opt ") || line.starts_with("msg ");
-        if shown && line != greeting {
+        if shown {
             assert!(!contains_han(line), "Jiangjin ferryman talk leaked Han: {line:?}");
         }
     }
+    let refuse = dlg_opt_index(&talk, "Không đi").ok_or_else(|| format!("{talk:?}"))?;
+    let refused = a.command(&format!("choose {refuse}"))?;
+    let cancel_reply = "dlg_text Phu thuyền: Không có bạc thì chẳng đi đâu được!";
+    assert!(refused.iter().any(|l| l == cancel_reply), "{refused:?}");
+    for line in &refused {
+        let shown = line.starts_with("dlg_text ") || line.starts_with("dlg_opt ") || line.starts_with("msg ");
+        if shown {
+            assert!(!contains_han(line), "Jiangjin ferryman cancel leaked Han: {line:?}");
+        }
+    }
+    let talk = a.command(&format!("talk {ferryman}"))?;
     let board = dlg_opt_index(&talk, "Đi thuyền").ok_or_else(|| format!("{talk:?}"))?;
     let list = a.command(&format!("choose {board}"))?;
     for line in &list {

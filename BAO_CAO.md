@@ -770,3 +770,14 @@ Script repo (`data/server/script`, grep toàn bộ) chỉ có hai file chạm h�
   - Cập nhật kỳ vọng hiển thị cũ ở `listen.rs` (menu trạm Ba Lăng `Nam Nhạc Trấn[100lượng]`/`Long Tuyền Thôn[300lượng]`, menu trạm Giang Tân `Thành Đô Phủ[100lượng]`) và các unit test `lua_vm.rs` bị ảnh hưởng (`baling_newbie_task_46_xiaoyu_grants_real_boots` kiểm msg đã dịch, `add_item_dispatches_by_first_argument_type` kiểm cả nhánh thường và túi đầy đã dịch, station/waypoint/wharf labels).
 - **Ngoại lệ còn lại**: không có ở test tuyến Ba Lăng (`baling_main_route_dialogs_have_no_han_over_protocol` dùng `strict` toàn bộ). Ở test thuyền phu Giang Tân (protocol_persistence) chỉ còn đúng một ngoại lệ nêu trên (lời chào script ngoài phạm vi Ba Lăng); menu bến không ngoại lệ.
 - **Test đã chạy**: `cargo test -p gameserver` → `115 passed` unit + `10 passed` protocol_persistence, 0 fail. Gate `~/harness/gates/verify.sh .` chạy bước riêng, PASS trước khi commit.
+
+## M2.5-seed2-fix2 — đóng nốt Hán tuyến về Ba Lăng ở thuyền phu Giang Tân
+
+- **Script bao phủ thêm**: `data/server/script/西南北区/江津村/职能npc/西南北区--江津村-码头船夫对话.lua` (GB18030): toàn bộ literal đầu của 3 câu `Say` và 2 nhãn option đã đi qua overlay.
+- **Overlay mới thêm: `+2` mục** (`306` → `308` mục, không trùng khóa):
+  - `船夫：要坐船去哪儿呀？` → `Phu thuyền: Muốn đi thuyền đến đâu vậy?`
+  - `船夫：没银子可哪里也去不了！` → `Phu thuyền: Không có bạc thì chẳng đi đâu được!`
+  - Hai nhãn option `坐船/WharfFun` (`Đi thuyền/WharfFun`) và `不坐/OnCancel` (`Không đi/OnCancel`) đã có sẵn; câu nhánh lv<10 `船夫：对不起，没到十级的新手不能坐船出村。` đã có sẵn bản dịch `Thuyền phu: Xin lỗi, tân thủ chưa đến cấp 10 không được đi thuyền rời thôn.`.
+- **Test**: `tests/protocol_persistence.rs::chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs` bỏ ngoại lệ lời chào, khẳng định đúng `dlg_text Phu thuyền: Muốn đi thuyền đến đâu vậy?`; thêm nhánh `Không đi` (callback `OnCancel`) khẳng định `dlg_text Phu thuyền: Không có bạc thì chẳng đi đâu được!`; mọi dòng `dlg_text`/`dlg_opt`/`msg` của lời chào, nhánh hủy và menu bến đều assert không có Hán U+4E00–U+9FFF. Nhánh `GetLevel() < 10` chưa test qua giao thức trong file này (nhân vật test đặt `level=10`); khóa dịch của câu đó đã có sẵn trong overlay từ trước.
+- **Ngoại lệ lời chào đã đóng**: không còn ngoại lệ Hán nào ở thuyền phu Giang Tân trong test giao thức.
+- **Test đã chạy**: `cargo test -p gameserver chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs`; gate `~/harness/gates/verify.sh .` chạy bước riêng, PASS trước khi commit.
