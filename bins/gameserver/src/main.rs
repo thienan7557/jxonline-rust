@@ -3,6 +3,7 @@ mod combat;
 mod item;
 mod listen;
 mod lua_vm;
+mod objects;
 mod player;
 mod region;
 mod store;

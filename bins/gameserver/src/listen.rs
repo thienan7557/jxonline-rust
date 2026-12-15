@@ -16,6 +16,7 @@ use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACIT
 use crate::lua_vm::{
     run_script_with_env, ItemGrantEnv, LuaDialog, MissionState, ScriptOutcome, ScriptPlayerView, ScriptWorldEnv,
 };
+use crate::objects::{build_objs, ObjInstance, ObjTemplateTable, EXEC_DISTANCE};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
@@ -84,6 +85,10 @@ struct World {
     /// Lock order with mission state: `accounts` -> `root` -> `missions` -> `npcs`.
     npcs: Mutex<Vec<NpcInstance>>,
     npc_templates: NpcTemplateTable,
+    /// Map objects (`Region_S` section 3), fixed after boot; only `hidden_until` changes.
+    objs: Vec<ObjInstance>,
+    /// Held for a whole `obj` command, before any other lock, so a prop cannot be taken twice.
+    obj_lock: Mutex<()>,
     item_catalog: ItemCatalog,
     ground_items: Mutex<Vec<GroundItem>>,
     next_uid: AtomicU32,
@@ -300,6 +305,7 @@ pub fn serve(
     let templates = NpcTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
     let npc_instances = build_npcs(&root, maps, &templates);
+    let objs = build_objs(&ObjTemplateTable::load(&root), maps);
     let next_npc_id = npc_instances
         .iter()
         .map(|n| n.id)
@@ -321,8 +327,9 @@ pub fn serve(
         })
         .collect();
     println!(
-        "initialized {} npcs, {} items, {} traps ({} scripts indexed), computed safe zones for {} town maps",
+        "initialized {} npcs, {} map objects, {} items, {} traps ({} scripts indexed), computed safe zones for {} town maps",
         npc_instances.len(),
+        objs.len(),
         item_catalog.templates.len(),
         traps.len(),
         trap_scripts.len(),
@@ -352,6 +359,8 @@ pub fn serve(
         toggle_gate_tids,
         npcs: Mutex::new(npc_instances),
         npc_templates: templates,
+        objs,
+        obj_lock: Mutex::new(()),
         item_catalog,
         ground_items: Mutex::new(Vec::new()),
         next_uid: AtomicU32::new(1),
@@ -1873,6 +1882,71 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             out.push_str("ok talk\n");
             out
         }
+        // obj <obj_id>: click a Box/Prop map object (`KProtocolProcess::ObjMouseClick`).
+        "obj" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(obj_id) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                return "fail obj <obj_id>\n".to_string();
+            };
+            let _exec = world.obj_lock.lock().expect("obj_lock");
+            let now = world.frames.load(Ordering::Relaxed);
+            let (script, hide_after, pre_obj_tuple) = {
+                let accounts = world.accounts.lock().expect("accounts");
+                let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
+                    return "fail enter first\n".to_string();
+                };
+                let Some(obj) = world.objs.iter().find(|o| o.id == obj_id && o.world == role.world) else {
+                    return "fail no_obj\n".to_string();
+                };
+                if !obj.interactive() {
+                    return "fail not_interactive\n".to_string();
+                }
+                if !obj.visible_at(now) {
+                    return "fail no_obj\n".to_string();
+                }
+                if scene_dist(obj.x, obj.y, role.x, role.y) > EXEC_DISTANCE {
+                    return "fail too_far\n".to_string();
+                }
+                (obj.script.clone(), obj_id, state_sig(role))
+            };
+            let (outcome, snap) = match run_role_script(world, &name, &script, "main", None) {
+                Ok(r) => r,
+                Err(e) => return format!("fail lua {}\n", clean_line(&e)),
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            let before = role.clone();
+            if snap.world != role.world || outcome.warped.is_some() {
+                role.active_sale = None;
+            }
+            role.world = snap.world;
+            role.x = snap.x;
+            role.y = snap.y;
+            role.stats = snap.stats;
+            let _ = sync_zone_fight_state(&world.safe_zones, role);
+            if outcome.warped.is_some() || state_sig(role) != pre_obj_tuple {
+                if !commit_change(world, role, before) {
+                    return SAVE_FAILED.into();
+                }
+            }
+            if let Some(hidden) = outcome.prop_hidden {
+                if let Some(obj) = world.objs.iter().find(|o| o.id == hide_after) {
+                    if hidden {
+                        obj.hide_from(now);
+                    } else {
+                        obj.show();
+                    }
+                }
+            }
+            let mut out = String::new();
+            emit_script_outcome(script, outcome, role, &world.player_tables, &world.item_catalog, &mut out);
+            out.push_str("ok obj\n");
+            out
+        }
         // choose <idx>
         "choose" => {
             let Some(name) = session.account.clone() else {
@@ -2367,6 +2441,24 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     if g.world == role_world && (g.x - cx).abs() <= rx && (g.y - cy).abs() <= ry {
                         out.push_str(&g.protocol_line());
                     }
+                }
+            }
+            for o in world.objs.iter() {
+                if o.world == role_world
+                    && o.interactive()
+                    && o.visible_at(now)
+                    && (o.x - cx).abs() <= rx
+                    && (o.y - cy).abs() <= ry
+                {
+                    out.push_str(&format!(
+                        "obj {} {} {} {} {} {}\n",
+                        o.id,
+                        o.x,
+                        o.y,
+                        o.template,
+                        o.kind.protocol_name(),
+                        o.name.replace(' ', "_")
+                    ));
                 }
             }
             out.push_str("drops_end\n");
@@ -2904,6 +2996,8 @@ mod tests {
             toggle_gate_tids: HashSet::new(),
             npcs: Mutex::new(Vec::new()),
             npc_templates,
+            objs: Vec::new(),
+            obj_lock: Mutex::new(()),
             item_catalog,
             ground_items: Mutex::new(Vec::new()),
             next_uid: AtomicU32::new(1),
@@ -6254,4 +6348,211 @@ end\n",
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn load_objs_from_real_maps(world: &mut World, ids: &[i32]) {
+        load_real_worlds(world, ids);
+        let objs = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            let maps: Vec<_> = ids
+                .iter()
+                .map(|&id| {
+                    let slot = report.worlds.iter().find(|s| s.id == id).cloned().expect("world slot");
+                    crate::region::load_map(&root, &slot).expect("real map")
+                })
+                .collect();
+            build_objs(&ObjTemplateTable::load(&root), &maps)
+        };
+        world.objs = objs;
+    }
+
+    fn obj_by_script_in(world: &World, world_id: i32, suffix: &str) -> (u32, i32, i32) {
+        let found: Vec<&ObjInstance> = world
+            .objs
+            .iter()
+            .filter(|o| o.world == world_id && o.script.ends_with(suffix))
+            .collect();
+        assert_eq!(found.len(), 1, "{suffix} in world {world_id}");
+        (found[0].id, found[0].x, found[0].y)
+    }
+
+    fn visible_obj_lines(world: &World, session: &mut Session, x: i32, y: i32) -> Vec<String> {
+        command(&format!("npcs {x} {y} 4000"), session, world)
+            .lines()
+            .filter(|l| l.starts_with("obj "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn obj_command_is_ignored_without_login_or_enter_and_rejects_bad_ids() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53, 25]);
+        let mut anon = Session::default();
+        assert_eq!(command("obj 1", &mut anon, &world), "fail login first\n");
+        let mut s = enter_game(&world, "objbad", "Objbad");
+        assert_eq!(command("obj", &mut s, &world), "fail obj <obj_id>\n");
+        assert_eq!(command("obj x", &mut s, &world), "fail obj <obj_id>\n");
+        assert_eq!(command("obj 0", &mut s, &world), "fail no_obj\n");
+        assert_eq!(command("obj 4000000", &mut s, &world), "fail no_obj\n");
+        let before = with_role(&world, "objbad", |r| (r.world, r.x, r.y, r.stats.event_items.clone()));
+        let (jade, jx, jy) = obj_by_script_in(&world, 53, r"\obj\玉佩.lua");
+        with_role(&world, "objbad", |r| (r.world, r.x, r.y) = (25, jx, jy));
+        assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail no_obj\n", "obj of another world");
+        with_role(&world, "objbad", |r| (r.world, r.x, r.y) = (53, jx, jy));
+        with_role(&world, "objbad", |r| assert_eq!(r.stats.event_items, before.3));
+    }
+
+    #[test]
+    fn tangmen_map_objs_load_from_real_data_and_have_no_portal_instance() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[25]);
+        assert_eq!(world.objs.len(), 10);
+        assert!(world.objs.iter().all(|o| o.world == 25 && o.interactive()));
+        assert!(!world.objs.iter().any(|o| o.script.contains("传送门")));
+        let ids: Vec<u32> = world.objs.iter().map(|o| o.id).collect();
+        assert_eq!(ids, (1..=10).collect::<Vec<u32>>());
+        let (id, x, y) = obj_by_script_in(&world, 25, r"\obj\西南北区-唐门-储物箱1.lua");
+        let mut s = enter_game(&world, "tmmiss", "Tmmiss");
+        with_role(&world, "tmmiss", |r| (r.world, r.x, r.y) = (25, x, y));
+        let before = with_role(&world, "tmmiss", |r| state_sig(r));
+        let out = command(&format!("obj {id}"), &mut s, &world);
+        assert!(out.starts_with("fail lua "), "script not shipped in the repo: {out}");
+        with_role(&world, "tmmiss", |r| assert!(state_sig(r) == before));
+    }
+
+    #[test]
+    fn obj_runs_return_from_portal_once_with_distance_and_world_checks_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53, 25]);
+        let (px, py) = (127424, 167520);
+        let portal_script = r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua".to_string();
+        let portal_id = world.objs.iter().map(|o| o.id).max().expect("objs") + 1;
+        // Synthetic: the shipped Region_S files hold no 传送门 instance, so one is placed here.
+        world.objs.push(ObjInstance {
+            id: portal_id,
+            world: 25,
+            template: 1,
+            name: "portal".into(),
+            kind: crate::objects::ObjKind::Box,
+            x: px,
+            y: py,
+            script: portal_script,
+            life_time: 0,
+            hidden_until: AtomicU64::new(0),
+        });
+        let mut s = enter_game(&world, "objp", "Objp");
+        let field = (53, 50432, 100864);
+        with_role(&world, "objp", |r| {
+            (r.world, r.x, r.y) = (25, px + 1000, py);
+            r.stats.return_pos = field;
+        });
+        assert_eq!(command(&format!("obj {portal_id}"), &mut s, &world), "fail too_far\n");
+        with_role(&world, "objp", |r| {
+            assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (25, px + 1000, py, field));
+        });
+        with_role(&world, "objp", |r| (r.x, r.y) = (px + 150, py));
+        let out = command(&format!("obj {portal_id}"), &mut s, &world);
+        assert!(out.contains(&format!("warp {} {} {}\n", field.0, field.1, field.2)), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "objp", |r| {
+            assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (53, field.1, field.2, (0, 0, 0)));
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.world, saved.x, saved.y), field);
+        assert_eq!((saved.return_world, saved.return_x, saved.return_y), (0, 0, 0));
+        assert_eq!(
+            command(&format!("obj {portal_id}"), &mut s, &world),
+            "fail no_obj\n",
+            "the player is now in world 53, the portal is in world 25"
+        );
+        with_role(&world, "objp", |r| (r.world, r.x, r.y) = (25, px, py));
+        let again = command(&format!("obj {portal_id}"), &mut s, &world);
+        assert!(!again.contains("warp "), "the point is used up: {again}");
+        assert!(again.ends_with("ok obj\n"), "{again}");
+        with_role(&world, "objp", |r| assert_eq!((r.world, r.x, r.y), (25, px, py)));
+    }
+
+    #[test]
+    fn baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53]);
+        let (jade, jx, jy) = obj_by_script_in(&world, 53, r"\obj\玉佩.lua");
+        assert_eq!((jx, jy), (57712, 96746));
+        let mut s = enter_game(&world, "jade", "Jade");
+        with_role(&world, "jade", |r| (r.x, r.y) = (jx, jy + 900));
+        let lines = visible_obj_lines(&world, &mut s, jx, jy);
+        assert!(lines.contains(&format!("obj {jade} {jx} {jy} 303 prop 紫烟玉佩")), "{lines:?}");
+        assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail too_far\n");
+        with_role(&world, "jade", |r| assert!(r.stats.event_items.is_empty()));
+        assert_eq!(visible_obj_lines(&world, &mut s, jx, jy), lines, "a failed click hides nothing");
+
+        with_role(&world, "jade", |r| (r.x, r.y) = (jx + 120, jy + 90));
+        let out = command(&format!("obj {jade}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        assert!(out.lines().any(|l| l.starts_with("msg ")), "{out}");
+        with_role(&world, "jade", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&1)));
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!(saved.event_items.get("紫烟玉佩"), Some(&1));
+        assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail no_obj\n", "hidden by SetPropState");
+        assert!(visible_obj_lines(&world, &mut s, jx, jy).iter().all(|l| !l.starts_with(&format!("obj {jade} "))));
+        with_role(&world, "jade", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&1)));
+
+        world.frames.store(2399, Ordering::Relaxed);
+        assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail no_obj\n");
+        world.frames.store(2400 + 1, Ordering::Relaxed);
+        assert!(visible_obj_lines(&world, &mut s, jx, jy).contains(&format!("obj {jade} {jx} {jy} 303 prop 紫烟玉佩")));
+        let out = command(&format!("obj {jade}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "jade", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&2)));
+    }
+
+    #[test]
+    fn baling_task_47_runs_through_the_jade_obj_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[53]);
+        let npcs = {
+            let root = world.root.lock().expect("root");
+            let report = crate::boot::boot(&root);
+            let slot = report.worlds.iter().find(|s| s.id == 53).cloned().expect("world 53 slot");
+            let map = crate::region::load_map(&root, &slot).expect("Baling map");
+            build_npcs(&root, &[map], &world.npc_templates)
+        };
+        world.npcs.lock().expect("npcs").extend(npcs);
+        let (granny, nx, ny) = npc_by_script(&world, "巴陵县_路人2古老太对话.lua");
+        let (jade, jx, jy) = obj_by_script_in(&world, 53, r"\obj\玉佩.lua");
+        let mut s = enter_game(&world, "t47", "Tfortyseven");
+        let task = |w: &World| with_role(w, "t47", |r| r.stats.tasks.get(&47).copied().unwrap_or(0));
+        let items = |w: &World, n: &str| with_role(w, "t47", |r| r.stats.event_items.get(n).copied().unwrap_or(0));
+
+        with_role(&world, "t47", |r| (r.x, r.y) = (nx, ny));
+        let first = command(&format!("talk {granny}"), &mut s, &world);
+        assert!(first.contains("dlg_opt 0 "), "{first}");
+        let accepted = command("choose 0", &mut s, &world);
+        assert!(accepted.ends_with("ok choose\n"), "{accepted}");
+        assert_eq!(task(&world), 1, "{accepted}");
+
+        with_role(&world, "t47", |r| (r.x, r.y) = (nx, ny));
+        let without = command(&format!("talk {granny}"), &mut s, &world);
+        assert!(without.ends_with("ok talk\n"), "{without}");
+        assert_eq!((task(&world), items(&world, "紫烟玉佩")), (1, 0), "no jade, no reward");
+
+        with_role(&world, "t47", |r| (r.x, r.y) = (jx + 60, jy));
+        let picked = command(&format!("obj {jade}"), &mut s, &world);
+        assert!(picked.ends_with("ok obj\n"), "{picked}");
+        assert_eq!((task(&world), items(&world, "紫烟玉佩")), (1, 1));
+
+        with_role(&world, "t47", |r| (r.x, r.y) = (nx, ny));
+        let mut all = command(&format!("talk {granny}"), &mut s, &world);
+        for _ in 0..6 {
+            if task(&world) == 2 {
+                break;
+            }
+            all.push_str(&command("choose 0", &mut s, &world));
+        }
+        assert_eq!(task(&world), 2, "{all}");
+        assert_eq!((items(&world, "紫烟玉佩"), items(&world, "字画")), (0, 1), "{all}");
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!(saved.tasks.get(&47), Some(&2));
+        assert_eq!(saved.event_items.get("字画"), Some(&1));
+    }
 }

@@ -9,6 +9,7 @@ mod dialog_ui;
 mod files;
 mod hud_ui;
 mod inv_ui;
+mod mapobj;
 mod minimap;
 mod npcres;
 mod pathfind;
@@ -561,6 +562,7 @@ struct Player {
     attack_target: Option<u32>,
     talk_target: Option<u32>,
     pickup_target: Option<u32>,
+    obj_target: Option<u32>,
     attack_cd: f32,
     attack_anim_t: f32,
     attack_anim_action: Option<PlayerAction>,
@@ -664,6 +666,11 @@ struct GroundLoot {
     active: HashMap<u32, Entity>,
     positions: HashMap<u32, Vec2>,
     hovered_drop: Option<u32>,
+    obj_incoming: Vec<mapobj::NetObj>,
+    obj_fresh: Option<Vec<mapobj::NetObj>>,
+    objs: Vec<mapobj::NetObj>,
+    obj_active: HashMap<u32, Entity>,
+    hovered_obj: Option<u32>,
 }
 
 #[derive(Component)]
@@ -951,7 +958,7 @@ fn main() {
                 animate_player,
                 sync_player_hp_bar,
                 report,
-                (show_npcs, interpolate_npcs, animate_npcs, sync_ground_drops).chain(),
+                (show_npcs, interpolate_npcs, animate_npcs, sync_ground_drops, sync_map_objs).chain(),
                 animate_floating_text,
                 skillfx::run,
                 world::stream,
@@ -1339,6 +1346,7 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                     let forward = l.starts_with("char ")
                         || l.starts_with("npc ")
                         || l.starts_with("drop ")
+                        || l.starts_with("obj ")
                         || l == "drops_end"
                         || l.starts_with("eq ")
                         || l.starts_with("bag ")
@@ -1506,8 +1514,13 @@ fn network(
             });
             continue;
         }
+        if let Some(o) = mapobj::parse_obj_line(&msg) {
+            loot.obj_incoming.push(o);
+            continue;
+        }
         if msg == "drops_end" {
             loot.fresh = Some(std::mem::take(&mut loot.incoming));
+            loot.obj_fresh = Some(std::mem::take(&mut loot.obj_incoming));
             continue;
         }
         if parts.first() == Some(&"skill") && parts.len() >= 5 {
@@ -1664,6 +1677,7 @@ fn network(
                     | ["ok", "addstat"]
                     | ["ok", "stats"]
                     | ["ok", "talk"]
+                    | ["ok", "obj"]
                     | ["ok", "choose"]
                     | ["ok", "attack"]
                     | ["ok", "inv"]
@@ -1850,6 +1864,7 @@ fn enter_game(
                 attack_target: None,
                 talk_target: None,
                 pickup_target: None,
+                obj_target: None,
                 attack_cd: 0.0,
                 attack_anim_t: 0.0,
                 attack_anim_action: None,
@@ -1942,6 +1957,7 @@ fn handle_warp(
         p.attack_target = None;
         p.talk_target = None;
         p.pickup_target = None;
+        p.obj_target = None;
         p.moving = false;
         p.sitting = false;
         if !world_changed && (new_pos - prev_pos).length() <= 512.0 {
@@ -1968,6 +1984,13 @@ fn handle_warp(
         loot.hovered_drop = None;
         loot.fresh = None;
         loot.incoming.clear();
+        for (_, e) in loot.obj_active.drain() {
+            commands.entity(e).despawn();
+        }
+        loot.objs.clear();
+        loot.obj_incoming.clear();
+        loot.obj_fresh = None;
+        loot.hovered_obj = None;
         view.reset_for_warp(&mut commands);
         view.dir = world::map_dir(&files, wid);
         let (win_w, win_h) = win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((W, H));
@@ -2206,6 +2229,7 @@ fn walk(
             p.attack_target = None;
             p.talk_target = None;
             p.pickup_target = None;
+            p.obj_target = None;
             p.anim_t = 0.0;
         }
     }
@@ -2240,6 +2264,7 @@ fn walk(
         p.attack_target = None;
         p.talk_target = None;
         p.pickup_target = None;
+        p.obj_target = None;
         p.last_click_cell = None;
         if let Some(goal) = p.path_goal {
             let rc = pathfind::scene_to_cell(rejected);
@@ -2266,6 +2291,7 @@ fn walk(
         p.attack_target = None;
         p.talk_target = None;
         p.pickup_target = None;
+        p.obj_target = None;
         p.last_click_cell = None;
         p.path_retries = 0;
         plan_path_to(&mut p, mt, &nav.path_grid, &view, &mut nav.dialog, true);
@@ -2328,6 +2354,12 @@ fn walk(
         })
     };
 
+    nav.loot.hovered_obj = if ui_state.pointer_over_ui || p.hovered_npc.is_some() || nav.loot.hovered_drop.is_some() {
+        None
+    } else {
+        cursor_screen.and_then(|sc| mapobj::pick(&nav.loot.objs, (sc.x, sc.y)))
+    };
+
     if !kb_locked && p.jump.is_none() {
         let right_click_jump = !ui_state.pointer_over_ui && mouse.just_pressed(MouseButton::Right);
         let hotkey_jump = keys.just_pressed(KeyCode::Space)
@@ -2368,6 +2400,7 @@ fn walk(
                     p.talk_target = None;
                     p.attack_target = None;
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.dir = dir8_from_screen(end.x - p.pos.x, (end.y - p.pos.y) * 0.5);
                     p.anim_t = 0.0;
                     p.jump_cd = 0.35;
@@ -2399,6 +2432,7 @@ fn walk(
                         p.talk_target = Some(nid);
                         p.attack_target = None;
                         p.pickup_target = None;
+                        p.obj_target = None;
                         p.target = None;
                         p.path.clear();
                         p.path_goal = None;
@@ -2411,6 +2445,7 @@ fn walk(
                         p.attack_target = Some(nid);
                         p.talk_target = None;
                         p.pickup_target = None;
+                        p.obj_target = None;
                         p.target = None;
                         p.path.clear();
                         p.path_goal = None;
@@ -2438,8 +2473,25 @@ fn walk(
                 }
             }
             if !picked_entity {
+                if let Some(oid) = nav.loot.hovered_obj {
+                    p.sitting = false;
+                    p.obj_target = Some(oid);
+                    p.pickup_target = None;
+                    p.attack_target = None;
+                    p.talk_target = None;
+                    p.target = None;
+                    p.path.clear();
+                    p.path_goal = None;
+                    p.last_click_cell = None;
+                    p.hold_replan_cd = 0.0;
+                    f.mouse_armed = false;
+                    picked_entity = true;
+                }
+            }
+            if !picked_entity {
                 if let Some(sc) = cursor_screen {
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.attack_target = None;
                     p.talk_target = None;
                     p.path_retries = 0;
@@ -2472,6 +2524,7 @@ fn walk(
                 let screen_delta = Vec2::new(sc.x - p.pos.x, sc.y - p.pos.y * 0.5);
                 if screen_delta.length() < 6.0 {
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.attack_target = None;
                     p.talk_target = None;
                     p.target = None;
@@ -2480,6 +2533,7 @@ fn walk(
                     p.last_click_cell = None;
                 } else if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.attack_target = None;
                     p.talk_target = None;
                     p.sitting = false;
@@ -2491,6 +2545,7 @@ fn walk(
                     && p.hold_replan_cd <= 0.0
                 {
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.attack_target = None;
                     p.talk_target = None;
                     p.sitting = false;
@@ -2540,6 +2595,7 @@ fn walk(
             p.attack_target = None;
             p.talk_target = None;
             p.pickup_target = None;
+            p.obj_target = None;
             let scene_dir = Vec2::new(d.x, d.y * 2.0);
             delta = hud_ui::scene_step(scene_dir, cur_speed, dt);
         } else if let Some(tid) = p.talk_target {
@@ -2663,6 +2719,7 @@ fn walk(
                 let to = goal - p.pos;
                 if to.length() <= 110.0 {
                     p.pickup_target = None;
+                    p.obj_target = None;
                     p.target = None;
                     p.path.clear();
                     p.path_goal = None;
@@ -2688,6 +2745,7 @@ fn walk(
                         ok = plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.dialog, false);
                         if !ok {
                             p.pickup_target = None;
+                            p.obj_target = None;
                             p.last_click_cell = None;
                             nav.dialog.push_msg("Không tìm thấy đường đi tới vật phẩm này.");
                         }
@@ -2698,6 +2756,58 @@ fn walk(
                 }
             } else {
                 p.pickup_target = None;
+                p.obj_target = None;
+                p.path.clear();
+                p.path_goal = None;
+                p.target = None;
+                p.last_click_cell = None;
+            }
+        } else if let Some(oid) = p.obj_target {
+            if let Some(goal) = nav
+                .loot
+                .objs
+                .iter()
+                .find(|o| o.id == oid)
+                .map(|o| Vec2::new(o.x as f32, o.y as f32))
+            {
+                let to = goal - p.pos;
+                if to.length() <= mapobj::TRIGGER_DISTANCE {
+                    p.obj_target = None;
+                    p.target = None;
+                    p.path.clear();
+                    p.path_goal = None;
+                    p.last_click_cell = None;
+                    if to.length_squared() > 1.0 {
+                        p.dir = dir8_from_screen(to.x, to.y * 0.5);
+                    }
+                    let _ = net.tx.send(format!("obj {oid}"));
+                } else if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
+                    p.path.clear();
+                    p.path_goal = None;
+                    p.target = None;
+                    delta = hud_ui::scene_step(to, cur_speed, dt);
+                } else {
+                    let goal_cell = pathfind::scene_to_cell(goal);
+                    let mut ok = true;
+                    if (p.target.is_none() && p.path.is_empty())
+                        || (p.last_click_cell != Some(goal_cell) && p.hold_replan_cd <= 0.0)
+                    {
+                        p.hold_replan_cd = 0.25;
+                        p.last_click_cell = Some(goal_cell);
+                        p.path_retries = 0;
+                        ok = plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.dialog, false);
+                        if !ok {
+                            p.obj_target = None;
+                            p.last_click_cell = None;
+                            nav.dialog.push_msg("Không tìm thấy đường đi tới vật thể này.");
+                        }
+                    }
+                    if ok {
+                        delta = step_along_target(&mut p, cur_speed, dt);
+                    }
+                }
+            } else {
+                p.obj_target = None;
                 p.path.clear();
                 p.path_goal = None;
                 p.target = None;
@@ -2733,6 +2843,7 @@ fn walk(
                     p.talk_target = None;
                     p.attack_target = None;
                     p.pickup_target = None;
+                    p.obj_target = None;
                 }
             } else {
                 p.target = None;
@@ -2792,6 +2903,7 @@ fn sync_ground_target_marker(
         if p.talk_target.is_none()
             && p.attack_target.is_none()
             && p.pickup_target.is_none()
+            && p.obj_target.is_none()
             && (goal - p.pos).length() > 14.0
         {
             let pulse = 1.0 + 0.15 * (time.elapsed_secs() * 7.0).sin();
@@ -3459,6 +3571,60 @@ fn sync_ground_drops(
     for (lbl, mut color) in &mut label_q {
         color.0 = drop_label_color(loot.hovered_drop == Some(lbl.id), lbl.is_money, lbl.quality);
     }
+}
+
+fn sync_map_objs(
+    mut commands: Commands,
+    mut loot: ResMut<GroundLoot>,
+    obj_cat: Res<ObjCatalog>,
+    files: Res<Files>,
+    font: Res<CjkFont>,
+    mut cache: ResMut<AnimCache>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(list) = loot.obj_fresh.take() else { return };
+    let wanted: HashSet<u32> = list.iter().map(|o| o.id).collect();
+    loot.obj_active.retain(|id, e| {
+        if wanted.contains(id) {
+            true
+        } else {
+            commands.entity(*e).despawn();
+            false
+        }
+    });
+    for o in &list {
+        if loot.obj_active.contains_key(&o.id) {
+            continue;
+        }
+        let img_opt = obj_cat
+            .images
+            .get(&o.template)
+            .and_then(|p| files.spr(p).and_then(|spr| cache.get_or_insert(&mut images, p, &spr, 0)));
+        let e = commands
+            .spawn((
+                Transform::from_xyz(o.x as f32, -(o.y as f32) * 0.5, world::depth(o.y as f32 * 0.5) - 0.0002),
+                Visibility::Visible,
+            ))
+            .with_children(|parent| {
+                if let Some(img) = img_opt {
+                    parent.spawn((
+                        Sprite::from_image(img),
+                        bevy::sprite::Anchor::BOTTOM_CENTER,
+                        Transform::from_xyz(0.0, 0.0, 0.0),
+                    ));
+                }
+                parent.spawn((
+                    Text2d::new(o.name.clone()),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    TextColor(Color::srgb(0.75, 0.95, 0.75)),
+                    Transform::from_xyz(0.0, 30.0, 145.0),
+                ));
+            })
+            .id();
+        loot.obj_active.insert(o.id, e);
+    }
+    loot.objs = list;
 }
 
 fn sync_player_hp_bar(

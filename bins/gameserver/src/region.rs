@@ -9,6 +9,19 @@ use crate::world::{WorldSlot, WorldState};
 const NPC_FIXED: usize = 60;
 const TRAP_SECTION: usize = 1;
 const NPC_SECTION: usize = 2;
+const OBJ_SECTION: usize = 3;
+/// Bytes of `KSPObj` before the variable-length script name.
+const OBJ_FIXED: usize = 24;
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ObjSpawn {
+    pub template: i32,
+    pub x: i32,
+    pub y: i32,
+    pub dir: i16,
+    pub script: String,
+}
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -29,6 +42,7 @@ pub struct LoadedMap {
     pub folder: String,
     pub cells: usize,
     pub npcs: Vec<NpcSpawn>,
+    pub objs: Vec<ObjSpawn>,
     pub spawn_x: i32,
     pub spawn_y: i32,
     /// obstacle kinds per region, keyed by (region x, region y)
@@ -53,6 +67,7 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
     let wor = root.path(&format!(r"\maps\{}.wor", slot.folder))?;
     let map_dir = wor.parent()?.join(wor.file_stem()?);
     let mut npcs = Vec::new();
+    let mut objs = Vec::new();
     let mut cells = 0usize;
     let mut obstacles = std::collections::HashMap::new();
     let mut traps = std::collections::HashMap::new();
@@ -77,6 +92,7 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
                     cells += 1;
                     if let Ok(bytes) = fs::read(&path) {
                         npcs.extend(npcs_in_region(&bytes));
+                        objs.extend(objs_in_region(&bytes));
                         // v_<y>/<x>_Region_S.dat
                         let ry = path.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str())
                             .and_then(|n| n.strip_prefix("v_")).and_then(|n| n.parse::<i32>().ok());
@@ -99,11 +115,51 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
         folder: slot.folder.clone(),
         cells,
         npcs,
+        objs,
         spawn_x,
         spawn_y,
         obstacles,
         traps,
     })
+}
+
+/// Section 3 of `Region_S`: `u32 count`, 8 reserved bytes, then `count` records of
+/// `KSPObj` (`i32 template, i32 state, i32 x, i32 y, i32 reserved, i16 dir, u16 script_len`)
+/// each followed by `script_len` bytes of GBK script path.
+pub fn objs_in_region(bytes: &[u8]) -> Vec<ObjSpawn> {
+    let Some(blob) = section(bytes, OBJ_SECTION) else {
+        return Vec::new();
+    };
+    if blob.len() < 12 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes(blob[0..4].try_into().unwrap()) as usize;
+    let mut pos = 12;
+    let mut objs = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        if pos + OBJ_FIXED > blob.len() {
+            break;
+        }
+        let template = i32::from_le_bytes(blob[pos..pos + 4].try_into().unwrap());
+        let x = i32::from_le_bytes(blob[pos + 8..pos + 12].try_into().unwrap());
+        let y = i32::from_le_bytes(blob[pos + 12..pos + 16].try_into().unwrap());
+        let dir = i16::from_le_bytes(blob[pos + 20..pos + 22].try_into().unwrap());
+        let script_len = u16::from_le_bytes(blob[pos + 22..pos + 24].try_into().unwrap()) as usize;
+        pos += OBJ_FIXED;
+        if script_len > 256 || pos + script_len > blob.len() {
+            break;
+        }
+        let script = text_field(&blob[pos..pos + script_len]);
+        pos += script_len;
+        objs.push(ObjSpawn {
+            template,
+            x,
+            y,
+            dir,
+            script,
+        });
+    }
+    objs
 }
 
 pub fn npcs_in_region(bytes: &[u8]) -> Vec<NpcSpawn> {
@@ -315,12 +371,73 @@ mod tests {
     }
 
     #[test]
+    fn reads_one_obj_from_a_combined_region() {
+        let mut obj = Vec::new();
+        obj.extend_from_slice(&1u32.to_le_bytes());
+        obj.extend_from_slice(&[0u8; 8]);
+        let mut body = [0u8; OBJ_FIXED];
+        body[0..4].copy_from_slice(&303i32.to_le_bytes());
+        body[8..12].copy_from_slice(&57712i32.to_le_bytes());
+        body[12..16].copy_from_slice(&96746i32.to_le_bytes());
+        body[20..22].copy_from_slice(&1i16.to_le_bytes());
+        let script = br"\script\a.lua";
+        body[22..24].copy_from_slice(&(script.len() as u16 + 1).to_le_bytes());
+        obj.extend_from_slice(&body);
+        obj.extend_from_slice(script);
+        obj.push(0);
+
+        let mut file = Vec::new();
+        file.extend_from_slice(&4u32.to_le_bytes());
+        for index in 0..4 {
+            let (offset, length) = if index == 3 { (0u32, obj.len() as u32) } else { (0, 0) };
+            file.extend_from_slice(&offset.to_le_bytes());
+            file.extend_from_slice(&length.to_le_bytes());
+        }
+        file.extend_from_slice(&obj);
+
+        let found = objs_in_region(&file);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].template, found[0].x, found[0].y, found[0].dir), (303, 57712, 96746, 1));
+        assert_eq!(found[0].script, r"\script\a.lua");
+        assert!(objs_in_region(&file[..file.len() - 5]).is_empty(), "truncated record is dropped");
+        assert!(npcs_in_region(&file).is_empty());
+    }
+
+    #[test]
+    fn real_regions_carry_the_baling_and_tangmen_objs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        let Ok(root) = DataRoot::open(path) else {
+            return;
+        };
+        let slots = crate::world::load_worlds(&root);
+        let Some(baling) = slots.iter().find(|slot| slot.id == 53) else {
+            return;
+        };
+        let map = load_map(&root, baling).expect("巴陵县");
+        assert_eq!(map.objs.len(), 10);
+        let jade: Vec<&ObjSpawn> = map.objs.iter().filter(|o| o.script.ends_with(r"\obj\玉佩.lua")).collect();
+        assert_eq!(jade.len(), 1);
+        assert_eq!((jade[0].template, jade[0].x, jade[0].y), (303, 57712, 96746));
+        assert_eq!(jade[0].script, r"\script\两湖区\巴陵县\obj\玉佩.lua");
+        let Some(tangmen) = slots.iter().find(|slot| slot.id == 25) else {
+            return;
+        };
+        let map = load_map(&root, tangmen).expect("唐门");
+        assert_eq!(map.objs.len(), 10);
+        assert!(
+            !map.objs.iter().any(|o| o.script.contains("传送门")),
+            "no 传送门 obj instance exists in the shipped Tangmen Region_S files"
+        );
+    }
+
+    #[test]
     fn spawn_requires_walkable_data() {
         let mut map = LoadedMap {
             id: 100,
             folder: String::new(),
             cells: 0,
             npcs: Vec::new(),
+            objs: Vec::new(),
             spawn_x: 0,
             spawn_y: 0,
             obstacles: Default::default(),

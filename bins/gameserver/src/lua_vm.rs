@@ -727,6 +727,8 @@ pub struct ScriptOutcome {
     pub mission_messages: Vec<(i32, i32, String)>,
     pub added_npcs: Vec<AddNpcRequest>,
     pub revive_all_worlds: Vec<i32>,
+    /// `SetPropState([state])`: `Some(true)` hides the obj that ran the script, `Some(false)` shows it.
+    pub prop_hidden: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -1384,6 +1386,16 @@ lua_cb!(cb_open_box, |ctx, _lib, _l| {
     0
 });
 
+lua_cb!(cb_set_prop_state, |ctx, lib, l| {
+    let hidden = if (lib.gettop)(l) >= 1 {
+        (lib.tointegerx)(l, 1, ptr::null_mut()) != 0
+    } else {
+        true
+    };
+    ctx.outcome.prop_hidden = Some(hidden);
+    0
+});
+
 lua_cb!(cb_noop_zero, |_ctx, lib, l| {
     (lib.pushinteger)(l, 0);
     1
@@ -1790,7 +1802,7 @@ fn register_jx_api(st: &LuaState) {
         ("SetLogoutRV", cb_set_logout_rv),
         ("AddNpc", cb_add_npc),
         ("RevivalAllNpc", cb_revival_all_npc),
-        ("SetPropState", cb_noop_zero),
+        ("SetPropState", cb_set_prop_state),
     ];
     for &(name, f) in funcs {
         st.register_fn(name, f);
