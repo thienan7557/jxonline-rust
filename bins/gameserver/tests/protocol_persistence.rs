@@ -681,7 +681,7 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
         ("Wu", 1, 51891, 102620, " 五毒散人", "faction=五毒教", Some(("warp 183 55872 85536", (183, 55872, 85536, "五毒教", 183, 70)))),
         ("Cui", 2, 50608, 102481, " 翠烟花使", "faction=翠烟门", Some(("warp 154 12896 43552", (154, 12896, 43552, "翠烟门", 154, 61)))),
         ("Kun", 4, 50439, 100656, " 昆仑护法", "faction=昆仑派", Some(("warp 131 50624 101600", (131, 50624, 101600, "昆仑派", 131, 57)))),
-        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮", None),
+        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮", Some(("warp 115 48032 117504", (115, 48032, 117504, "丐帮", 115, 53)))),
     ] {
         assert_eq!(a.command("login recruit pw")?, ["ok"]);
         let created = a.command(&format!("createchar {name} {series} 0"))?;

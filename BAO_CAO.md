@@ -1416,3 +1416,65 @@ Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đườ
 ### Phạm vi / lát sau
 
 - Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Côn Lôn/overlay/engine. Không nạp script NPC/trap bên trong Côn Lôn; 6 ô server + 8 ô client ngoài rect không trích. Commit **local-only, chưa push**.
+
+
+## T2-2h — nạp world 115 (丐帮 / Cái Bang) cho NPC tuyển Cái Bang ở Ba Lăng
+
+- Vấn đề: script `巴陵_职能_丐帮弟子.lua` (T2-1fix, kích hoạt thật ở T2-2c) gọi `NewWorld(115, 1501, 3672)` + `SetRevPos(115,53)`, chiêu 122 và 119, hệ Hỏa (series 3), rank 37/camp 1; world 115 không có trong `WorldSet.ini` nên `warped=None`. Đây là map đích cuối cùng trong nhóm 9 phái tuyển ở Ba Lăng: sau lát này mọi phái (trừ Đường Môn có từ trước) đều warp thật. Không sửa script/overlay/engine; chỉ thêm dữ liệu bản đồ, tên Việt minimap và test. **Không phải sửa `MapList.ini`.**
+
+### Đường dẫn world 115 (kiểm, không đoán)
+
+- `data/server/settings/MapList.ini` và `data/client/settings/MapList.ini` (GBK): `115=中原南区\丐帮\丐帮` (kèm `115_MapType=Tong`, `115_MapPos=528,263`, tên `Cái Bang`). `maplist.ini` thật của `server1/settings` và `Client_VLTK/settings` ghi đúng dòng này ⇒ repo khớp bản gốc, MapList giữ nguyên.
+- Đường dẫn **có thật** trong cả hai pak: `\maps\中原南区\丐帮\丐帮.wor` (127 B ở cả `server1/pak/maps.pak` và `Client_VLTK/data/maps.pak`) và `\maps\中原南区\丐帮\丐帮\v_<yyy>\<xxx>_Region_{S,C}.dat`; client có `\maps\中原南区\丐帮\丐帮24.jpg` (minimap 394.021 B, client nạp `1056x1376`). Lá thư mục là **`丐帮`** (trùng tên thư mục cha), không trùng lá với map đã nạp khác (`中原南区` chỉ có 伏牛山/扬州/武当派/稻香村/蜀冈山/襄阳 trước đó).
+- Hai `.wor` **giống hệt nhau** (event=`丐帮`), `rect=79,85,110,126` (32×42 = 1344 ô), không `IsInDoor` (ngoài trời).
+- Trước lát này `data/server/maps/中原南区` và `data/client/maps/中原南区` chưa có thư mục `丐帮`.
+
+### Kê khai nguồn (chỉ đọc; tool `ext2` ngoài repo dựa trên `jx-pak`, như các lát T2-2a..g)
+
+Tái lập: crate cargo phụ `ext2` (phụ thuộc `crates/jx-pak` theo đường dẫn; lệnh `get <root> <root>/package.ini <vpath> <out>` và `scan <root> <root>/package.ini <base> Region_S|Region_C x0 y0 x1 y1 [out]`, tên đường dẫn mã hoá GBK + `file_name_to_id`), `base=\maps\中原南区\丐帮\丐帮`. Sprite: `target/debug/pak-export --root Client_VLTK --out <thư mục tạm có client/maps/中原南区/丐帮/丐帮> ground`, rồi chỉ chép file **chưa có** trong repo (`cp -n`). Mọi trích xuất làm vào thư mục tạm trước (kê khai: 1344 ô, nhỏ hơn mọi map ngoài trời lớn đã nạp ⇒ không cần dừng).
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server1/pak/maps.pak` | `data/server/maps/中原南区/丐帮/丐帮.wor` | 1 | 127 B |
+| Server Region_S | `server1/pak/maps.pak`, rect: pak có 660/1344 ô | `.../丐帮/丐帮/v_<y>/<x>_Region_S.dat` | 660 | 1.386.992 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` | `data/client/maps/中原南区/丐帮/丐帮.wor` | 1 | 127 B |
+| Client Region_C | `Client_VLTK/data/maps.pak`, rect: pak có 784/1344 ô | `.../丐帮/丐帮/v_<y>/<x>_Region_C.dat` | 784 | 5.486.752 B |
+| Client minimap | `\maps\中原南区\丐帮\丐帮24.jpg` | `data/client/maps/中原南区/丐帮/丐帮24.jpg` | 1 | 394.021 B |
+| Client sprite | `pak-export ground`: 142 tên từ Region_C, 141 có trong pak (thiếu `\system\spr\RegionTileDefault.spr` như các lát trước) | `data/client/游戏资源/...` | 9 file **mới** (15 đã có và giống hệt; 117 đã có nhưng khác → giữ bản repo, không ghi đè) | 771.528 B |
+| **Tổng** | | | **1456 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **8.039.547 B ≈ 8,0 MB** (server 661 file/1.387.119 B, client 786 file/5.880.900 B, sprite 9 file/771.528 B) |
+
+- 9 sprite mới: `黄水_黄稀.spr`, `黄水.spr` (địa hình), 4 tượng quan văn võ (`武官/01ah,01bh,02ah,03ah.spr`), 3 sprite nhà Cái Bang (`门派/丐帮/室外/房屋/...`: `house140house140a`, `破房1左`, `草系3`).
+- Quét viền rộng (0,0..150,150): server 661 ô tức **1 ô ngoài rect** (`v_117/117_Region_S.dat`, 2.417 B, cột 117 > 110); client 785 ô tức **1 ô ngoài rect** (12.772 B). Không trích (ngoài rect `.wor`).
+- Điểm đến `NewWorld(115, 1501, 3672)` → `(48032, 117504)`, Region `(93, 114)`: có `v_114/093_Region_S.dat` (2183 B) và `v_114/093_Region_C.dat` (14.849 B). Ô đi được: xác nhận bằng `jx_data::is_blocked` trong test ma trận.
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World53=115` (slot 53 ngay sau `World52=131`, CRLF + dòng trống cuối giữ nguyên), `Count=54`. Slot hiện tại tự kiểm: cuối file đúng `World52=131` trước khi thêm.
+- Boot thật (`JX_DB_PATH` file tạm, cổng 0): `worlds 54 listed, 50 loaded`; `ok  world 115  slot 53  1344 regions  indoor=false  中原南区\丐帮\丐帮`; map nạp `world 115  660 cells  267 npcs`; `loaded 48 maps, 17085 cells, 17415 npcs` (16425 + 660 = 17085, 17148 + 267 = 17415 khớp); `lua files 869`. 50 = 54 trừ 4 world thiếu `.wor` (63, 64, 88, 89); 48 map nạp thật (trước 47). Số đọc từ log boot thật, không cộng nhẩm.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 54 slot, 50 loaded, thêm khẳng định world 115 `Loaded`.
+- `lua_vm::tests::baling_faction_recruiters_matrix_gate_join_skills_and_warp`: Cái Bang `repo_loaded: true`: `go()` thật trên dữ liệu repo ⇒ `warped == Some((115, 1501*32, 3672*32))` = `(115, 48032, 117504)`, người chơi ở đó, Region_S đích `(93, 114)` tồn tại và ô đích đi được; vẫn kiểm phái 丐帮/chiêu 122,119/camp 1/rank 37/rev (115,53)/số thông báo, `go` lặp không nhân đôi. Cả 9 ca của ma trận nay đều `repo_loaded: true`.
+- `tests/protocol_persistence.rs::baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp` (binary gameserver thật qua TCP): nhân vật `Gai` (hệ Hỏa, series 3, lv10) tìm NPC `丐帮弟子` thật trong world 53 (id từ lệnh `npcs`, không tự insert), `talk` → `choose 0` đến khi vào phái: đúng một dòng `warp 115 48032 117504`; DB tạm sau `logout` có `world=115, x=48032, y=117504, faction=丐帮, rev_world=115, rev_index=53`. Mọi ca khác giữ nguyên; trước đây ca `Gai` khẳng định không có `warp`, nay không còn ca nào “không warp”.
+- Fail-trước: tạm dùng `WorldSet.ini` bản HEAD (53 slot, không có world 115; dữ liệu map giữ nguyên) thì cả ba test rớt: boot `left: 53, right: 54`, ma trận `丐帮: world 115 missing from WorldSet`, giao thức `left: [] right: ["warp 115 48032 117504"]`; khôi phục entry (`cmp` với bản lưu khớp) thì xanh.
+- `bins/client/src/minimap.rs`: `display_map_name` thêm `丐帮` → `Cái Bang`, khoá theo lá thư mục thật `丐帮` (không trùng lá với map đã nạp khác; lá trùng tên thư mục cha/phái vì dữ liệu gốc đặt vậy). Test `display_map_name_covers_loaded_tier1_maps` thêm ca `115` (`中原南区/丐帮/丐帮`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1 JX_DB_PATH=<file tạm>` cổng 0, script Python ngoài repo): tạo tài khoản + nhân vật `GaiHero` (series 3, sex 1), đặt trong DB tạm `level=10, world=53, (51214,99970)` cạnh NPC id 370 `丐帮弟子`; `talk` → `choose 0`: server trả `skill 122 0 20 30`, `skill 119 0 20 20`, `warp 115 48032 117504`; DB `world=115, x=48032, y=117504, faction=丐帮, rev=(115,53), level=10`.
+- Ảnh: `out/shots/m2-gaibang.png` (local, `out/` gitignore, 800×600): client thật (`JX_AUTOLOGIN` + `JX_SHOT` tới server tạm trên, nhân vật `GaiHero` đã vào Cái Bang, đứng ở điểm đến) thấy nền cỏ/đất, cây khô, thùng gỗ chất đống, bao rơm, hàng rào gỗ, lửa trại; minimap nhãn **`Cái Bang`**, toạ độ `480, 1175`; terrain không vỡ hình; log client 0 dòng `missing sprite`, 0 panic, minimap jpg nạp `1056x1376`, pathfind nạp 784 lưới vật cản.
+- Cách chụp: màn hình không khoá nên `JX_SHOT` chụp trực tiếp, **không cần hook offscreen, `main.rs` của client không bị sửa**.
+- Ghi nhận ngoài phạm vi: log client `WARN audio: no music configured for map 115` (chưa có nhạc cho world 115, như 131).
+
+### Sửa HANDOFF
+
+- `HANDOFF.md`: cấu trúc `data/server` 53 listed/49 có `.wor`/47 map nạp → **54/50/48** (theo boot thật), thêm `115 Cái Bang` vào danh sách map đã nạp; các câu mục 5 không còn nói world 115 chưa nạp (toàn bộ 9 phái Ba Lăng trừ Đường Môn warp thật), thêm Cái Bang vào ghi chú tên Việt minimap và danh mục mục BAO_CAO.
+
+### Gate
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì `verify.sh` lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 92, gameserver 130, giao thức 11, 7, 2, 1, 14, 10).
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, không chạy binary server clone, không mở `accounts.txt`, không sửa script tuyển Cái Bang/overlay/engine. Không nạp script NPC/trap bên trong Cái Bang; 1 ô server + 1 ô client ngoài rect không trích. Commit **local-only, chưa push**.

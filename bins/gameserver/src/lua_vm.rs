@@ -2265,7 +2265,7 @@ mod tests {
             rank: 37,
             fight_state: 0,
             join_messages: 1,
-            repo_loaded: false,
+            repo_loaded: true,
         },
     ];
 
