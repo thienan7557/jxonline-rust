@@ -397,6 +397,7 @@ pub fn serve(
                     }
                 }
             }
+            tick_role_timers(&world, &mut accounts, now);
             {
                 let mut npcs = world.npcs.lock().expect("npcs");
                 tick_npcs(
@@ -411,7 +412,7 @@ pub fn serve(
             for acc in accounts.values_mut() {
                 if let Some(role) = acc.role.as_mut() {
                     if role.save_pending {
-                        match world.store.save_core(&snapshot(role)) {
+                        match world.store.save_core(&snapshot(role, now)) {
                             Ok(()) => role.save_pending = false,
                             Err(e) => eprintln!("save character {}: {e}", role.name),
                         }
@@ -441,7 +442,7 @@ fn spawn_of(maps: &[LoadedMap]) -> (i32, i32, i32) {
     (0, 0, 0)
 }
 
-fn snapshot(role: &Role) -> PersistedCharacter {
+fn snapshot(role: &Role, now: u64) -> PersistedCharacter {
     PersistedCharacter {
         id: role.character_id,
         account_id: role.account_id,
@@ -480,7 +481,7 @@ fn snapshot(role: &Role) -> PersistedCharacter {
         skills: role.stats.skills.clone(),
         bag: role.stats.bag.clone(),
         equipped: role.stats.equipped.iter().cloned().collect(),
-        tasks: role.stats.tasks.clone(),
+        tasks: role.stats.tasks_with_timer(now),
         faction: role.stats.faction.clone(),
         camp: role.stats.camp,
         cur_camp: role.stats.cur_camp,
@@ -498,7 +499,10 @@ fn snapshot(role: &Role) -> PersistedCharacter {
 const SAVE_FAILED: &str = "fail save_failed\n";
 
 fn persist(world: &World, role: &Role) -> bool {
-    if let Err(e) = world.store.save_core(&snapshot(role)) {
+    if let Err(e) = world
+        .store
+        .save_core(&snapshot(role, world.frames.load(Ordering::Relaxed)))
+    {
         eprintln!("save character {}: {e}", role.name);
         return false;
     }
@@ -573,6 +577,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     }
     stats.equipped = equipped;
     stats.tasks = row.tasks.clone();
+    stats.restore_timer(world.frames.load(Ordering::Relaxed));
     stats.event_items = row.event_items.clone();
     stats.recalc_equip_bonuses(&world.player_tables);
     for item in stats.bag.iter().chain(stats.equipped.iter().flatten()) {
@@ -613,7 +618,8 @@ fn close_session(world: &World, session: &mut Session, disconnected: bool) -> bo
                     if !disconnected {
                         return false;
                     }
-                    account.pending_close = Some(snapshot(role));
+                    account.pending_close =
+                        Some(snapshot(role, world.frames.load(Ordering::Relaxed)));
                 }
                 account.role = None;
             }
@@ -637,6 +643,7 @@ struct StateSig {
     bag: Vec<ItemInstance>,
     equipped: Vec<Option<ItemInstance>>,
     tasks: HashMap<i32, i32>,
+    timer: Option<crate::player::RoleTimer>,
     faction: String,
     camp: i32,
     cur_camp: i32,
@@ -662,6 +669,7 @@ fn state_sig(role: &Role) -> StateSig {
         bag: role.stats.bag.clone(),
         equipped: role.stats.equipped.iter().cloned().collect(),
         tasks: role.stats.tasks.clone(),
+        timer: role.stats.timer,
         faction: role.stats.faction.clone(),
         camp: role.stats.camp,
         cur_camp: role.stats.cur_camp,
@@ -852,8 +860,28 @@ fn run_role_script(
             x: role.x,
             y: role.y,
             stats: role.stats.clone(),
+            now: world.frames.load(Ordering::Relaxed),
         }
     };
+    let outcome = run_view_script(world, &mut pv, script, func, sel)?;
+    Ok((
+        outcome,
+        RoleSnapshot {
+            world: pv.world,
+            x: pv.x,
+            y: pv.y,
+            stats: pv.stats,
+        },
+    ))
+}
+
+fn run_view_script(
+    world: &World,
+    pv: &mut ScriptPlayerView,
+    script: &str,
+    func: &str,
+    sel: Option<i32>,
+) -> Result<ScriptOutcome, String> {
     let mut outcome = {
         let root = world.root.lock().expect("root");
         run_script_with_items(
@@ -863,7 +891,7 @@ fn run_role_script(
             script,
             func,
             sel,
-            &mut pv,
+            pv,
             Some(ItemGrantEnv {
                 catalog: &world.item_catalog,
                 next_uid: &world.next_uid,
@@ -875,15 +903,68 @@ fn run_role_script(
         (pv.world, pv.x, pv.y) = pos;
         outcome.warped = Some(pos);
     }
-    Ok((
-        outcome,
-        RoleSnapshot {
-            world: pv.world,
-            x: pv.x,
-            y: pv.y,
-            stats: pv.stats,
-        },
-    ))
+    Ok(outcome)
+}
+
+fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
+    for acc in accounts.values_mut() {
+        let Some(role) = acc.role.as_mut() else {
+            continue;
+        };
+        let Some(timer) = role.stats.timer.filter(|t| t.deadline <= now) else {
+            continue;
+        };
+        let before = role.clone();
+        role.stats.timer = Some(crate::player::RoleTimer {
+            deadline: now + u64::from(timer.interval),
+            ..timer
+        });
+        let Some(script) = world.player_tables.timer_scripts.get(&timer.id).cloned() else {
+            eprintln!("timer {} of {} has no TimerTask.txt script", timer.id, role.name);
+            continue;
+        };
+        let mut pv = ScriptPlayerView {
+            world: role.world,
+            x: role.x,
+            y: role.y,
+            stats: role.stats.clone(),
+            now,
+        };
+        let outcome = match run_view_script(world, &mut pv, &script, "OnTimer", None) {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                eprintln!("timer {} script {script} for {}: {e}", timer.id, role.name);
+                continue;
+            }
+        };
+        role.world = pv.world;
+        role.x = pv.x;
+        role.y = pv.y;
+        role.stats = pv.stats;
+        let _ = sync_zone_fight_state(&world.safe_zones, role);
+        if !commit_change(world, role, before) {
+            continue;
+        }
+        role.pending_msgs.extend(outcome.messages);
+        match outcome.dialog {
+            Some(LuaDialog::Select { text, .. }) if !text.is_empty() => role.pending_msgs.push(text),
+            Some(LuaDialog::Talk { pages, .. }) => role.pending_msgs.extend(pages),
+            _ => {}
+        }
+        if outcome.skills_changed {
+            let mut lines = role.stats.skill_lines(&world.player_tables);
+            lines.push_str("skills_end");
+            role.pending_events.push(lines);
+        }
+        if outcome.bag_changed {
+            role.pending_events.push(role.stats.inv_lines().trim_end().to_string());
+        }
+        if let Some(pos) = outcome.warped {
+            role.active_sale = None;
+            role.pending_warp = Some(pos);
+        }
+        role.stat_dirty = true;
+    }
 }
 
 struct RoleSnapshot {
@@ -4221,5 +4302,155 @@ mod tests {
             command("getnotes", &mut sc, &world),
             "notes a\\\\nb\nok getnotes\n"
         );
+    }
+
+    const WINE_KEEPER: &str = r"\script\两湖区\巴陵县\npc\巴陵县_酒店老板对话.lua";
+
+    fn enter_role(world: &World, acct: &str, name: &str) -> Session {
+        let mut session = Session::default();
+        assert_eq!(command(&format!("register {acct} pw"), &mut session, world), "ok register\n");
+        assert_eq!(command(&format!("login {acct} pw"), &mut session, world), "ok\n");
+        let created = command(&format!("createchar {name}"), &mut session, world);
+        assert!(created.contains("ok createchar"), "{created}");
+        let sel = command(&format!("selectchar {name}"), &mut session, world);
+        assert!(sel.starts_with("ok "), "{sel}");
+        session
+    }
+
+    fn relog(world: &World, acct: &str, name: &str) -> Session {
+        let mut session = Session::default();
+        assert_eq!(command(&format!("login {acct} pw"), &mut session, world), "ok\n");
+        let sel = command(&format!("selectchar {name}"), &mut session, world);
+        assert!(sel.starts_with("ok "), "{sel}");
+        session
+    }
+
+    fn fire_due_timers(world: &World, now: u64) {
+        world.frames.store(now, Ordering::Relaxed);
+        let mut accounts = world.accounts.lock().expect("accounts");
+        tick_role_timers(world, &mut accounts, now);
+    }
+
+    fn stored_tasks(world: &World, acct: &str) -> HashMap<i32, i32> {
+        let id = with_role(world, acct, |r| r.character_id);
+        world.store.load_character(id).expect("load").expect("row").tasks
+    }
+
+    #[test]
+    fn wine_quest_timer_fires_from_tick_survives_relog_and_delivers_message() {
+        let Some(world) = test_world() else { return };
+        world.npcs.lock().expect("npcs").push(script_npc(9301, WINE_KEEPER));
+        let mut session = enter_role(&world, "brewer", "Brewer");
+        assert_eq!(
+            world.player_tables.timer_scripts.get(&1).map(String::as_str),
+            Some(r"\script\两湖区\巴陵县\npc\tw_ontime.lua")
+        );
+
+        world.frames.store(1000, Ordering::Relaxed);
+        with_role(&world, "brewer", |r| {
+            r.stats.tasks.insert(3, 4);
+            for item in ["灵芝", "玄参", "何首乌"] {
+                r.stats.event_items.insert(item.to_string(), 1);
+            }
+        });
+        let out = command("talk 9301", &mut session, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let timer = with_role(&world, "brewer", |r| {
+            assert_eq!(r.stats.tasks.get(&3), Some(&6));
+            r.stats.timer.expect("timer armed by SetTimer(14400, 1)")
+        });
+        assert_eq!((timer.id, timer.interval, timer.deadline), (1, 14400, 1000 + 14400));
+        let saved = stored_tasks(&world, "brewer");
+        assert_eq!((saved.get(&220), saved.get(&221)), (Some(&1), Some(&14400)));
+        assert_eq!(saved.get(&3), Some(&6));
+
+        world.frames.store(1100, Ordering::Relaxed);
+        let out = command("talk 9301", &mut session, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        assert!(out.contains("14300"), "GetRestTime shows remaining frames: {out}");
+        assert_eq!(with_role(&world, "brewer", |r| r.stats.tasks.get(&13).copied()), None);
+
+        world.frames.store(2000, Ordering::Relaxed);
+        assert_eq!(command("quit", &mut session, &world), "bye\n");
+        world.frames.store(90_000, Ordering::Relaxed);
+        let mut session = relog(&world, "brewer", "Brewer");
+        let t = with_role(&world, "brewer", |r| r.stats.timer).expect("timer restored after relog");
+        assert_eq!((t.id, t.interval, t.deadline), (1, 13_400, 90_000 + 13_400));
+        assert!(!with_role(&world, "brewer", |r| r.stats.tasks.contains_key(&220)));
+
+        fire_due_timers(&world, 90_000 + 13_400 - 1);
+        assert_eq!(with_role(&world, "brewer", |r| r.stats.tasks.get(&13).copied()), None);
+        assert!(with_role(&world, "brewer", |r| r.pending_msgs.is_empty()));
+
+        fire_due_timers(&world, 90_000 + 13_400);
+        with_role(&world, "brewer", |r| {
+            assert_eq!(r.stats.tasks.get(&13), Some(&1));
+            assert!(r.stats.timer.is_none(), "OnTimer calls StopTimer");
+            assert_eq!(r.pending_msgs.len(), 1, "{:?}", r.pending_msgs);
+        });
+        let saved = stored_tasks(&world, "brewer");
+        assert_eq!(saved.get(&13), Some(&1));
+        assert!(!saved.contains_key(&220) && !saved.contains_key(&221), "{saved:?}");
+
+        let polled = command("npcs 50432 100864 1000", &mut session, &world);
+        assert_eq!(polled.lines().filter(|l| l.starts_with("msg ")).count(), 1, "{polled}");
+        assert!(with_role(&world, "brewer", |r| r.pending_msgs.is_empty()));
+
+        fire_due_timers(&world, 1_000_000);
+        assert!(with_role(&world, "brewer", |r| r.pending_msgs.is_empty()));
+
+        let out = command("talk 9301", &mut session, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        with_role(&world, "brewer", |r| {
+            assert_eq!(r.stats.tasks.get(&3), Some(&8));
+            assert_eq!(r.stats.event_items.get("蓬莱春"), Some(&1));
+        });
+    }
+
+    #[test]
+    fn timer_repeats_by_interval_until_stopped_and_each_role_is_independent() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-timer-listen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/t.lua"),
+            "function OnTimer()\nSetTask(60, GetTask(60) + 1)\nMsg2Player('beat')\nend\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        world.player_tables.timer_scripts = Arc::new(HashMap::from([(9, r"\script\t.lua".to_string())]));
+
+        let _a = enter_role(&world, "ta", "TimerA");
+        let _b = enter_role(&world, "tb", "TimerB");
+        with_role(&world, "ta", |r| {
+            r.stats.timer = Some(crate::player::RoleTimer { id: 9, interval: 10, deadline: 110 });
+        });
+        let beats = |acct: &str| with_role(&world, acct, |r| r.stats.tasks.get(&60).copied());
+
+        fire_due_timers(&world, 109);
+        assert_eq!(beats("ta"), None);
+        fire_due_timers(&world, 110);
+        assert_eq!(beats("ta"), Some(1));
+        fire_due_timers(&world, 115);
+        assert_eq!(beats("ta"), Some(1));
+        fire_due_timers(&world, 120);
+        assert_eq!(beats("ta"), Some(2));
+        assert_eq!(beats("tb"), None, "other role has no timer and is untouched");
+        assert!(with_role(&world, "tb", |r| r.pending_msgs.is_empty()));
+        assert_eq!(with_role(&world, "ta", |r| r.pending_msgs.len()), 2);
+        assert_eq!(stored_tasks(&world, "ta").get(&60), Some(&2));
+
+        with_role(&world, "ta", |r| r.stats.timer = None);
+        fire_due_timers(&world, 500);
+        assert_eq!(beats("ta"), Some(2), "stopped timer never fires");
+
+        with_role(&world, "ta", |r| {
+            r.stats.timer = Some(crate::player::RoleTimer { id: 77, interval: 5, deadline: 501 });
+        });
+        fire_due_timers(&world, 501);
+        assert_eq!(beats("ta"), Some(2), "unknown TimerTask id fires nothing");
+        assert_eq!(with_role(&world, "ta", |r| r.stats.timer.map(|t| t.deadline)), Some(506));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -507,6 +507,7 @@ pub struct ScriptPlayerView {
     pub x: i32,
     pub y: i32,
     pub stats: CharacterStats,
+    pub now: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1167,6 +1168,38 @@ lua_cb!(cb_noop_zero, |_ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_set_timer, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        return 0;
+    }
+    let frames = (lib.tonumberx)(l, 1, ptr::null_mut()) as i64 as i32;
+    let id = (lib.tonumberx)(l, 2, ptr::null_mut()) as i64 as i32;
+    if frames <= 0 || id <= 0 {
+        return 0;
+    }
+    ctx.player.stats.timer = Some(crate::player::RoleTimer {
+        id,
+        interval: frames as u32,
+        deadline: ctx.player.now + frames as u64,
+    });
+    0
+});
+
+lua_cb!(cb_stop_timer, |ctx, _lib, _l| {
+    ctx.player.stats.timer = None;
+    0
+});
+
+lua_cb!(cb_get_rest_time, |ctx, lib, l| {
+    let rest = ctx
+        .player
+        .stats
+        .timer
+        .map_or(0, |t| t.rest(ctx.player.now));
+    (lib.pushinteger)(l, rest as i64);
+    1
+});
+
 lua_cb!(cb_include, |ctx, lib, l| {
     let Some(vpath) = read_str(lib, l, 1) else {
         return 0;
@@ -1248,9 +1281,9 @@ fn register_jx_api(st: &LuaState) {
         ("HaveItem", cb_have_item),
         ("Sale", cb_sale),
         ("OpenBox", cb_open_box),
-        ("SetTimer", cb_noop_zero),
-        ("StopTimer", cb_noop_zero),
-        ("GetRestTime", cb_noop_zero),
+        ("SetTimer", cb_set_timer),
+        ("StopTimer", cb_stop_timer),
+        ("GetRestTime", cb_get_rest_time),
         ("SetPropState", cb_noop_zero),
     ];
     for &(name, f) in funcs {
@@ -1374,6 +1407,7 @@ mod tests {
                 s.level = 5;
                 s
             },
+            now: 0,
         };
         let out = run_script(&root, &tables, &loaded_worlds, script, "yes", &mut pv5).unwrap();
         let Some(LuaDialog::Select { text, options }) = out.dialog else {
@@ -1394,6 +1428,7 @@ mod tests {
                 s.level = 10;
                 s
             },
+            now: 0,
         };
         let out_main = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
         assert!(matches!(out_main.dialog, Some(LuaDialog::Talk { callback, .. }) if callback == "select"));
@@ -1464,6 +1499,7 @@ mod tests {
                 s.level = 20;
                 s
             },
+            now: 0,
         };
         run_script(&root, &tables, &loaded_worlds, script, "go", &mut pv20).unwrap();
         assert_eq!(pv20.stats.faction, "唐门");
@@ -1482,6 +1518,7 @@ mod tests {
                 s.faction = "少林派".into();
                 s
             },
+            now: 0,
         };
         let out_o = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pvo).unwrap();
         assert!(!out_o.skills_changed);
@@ -1517,6 +1554,7 @@ mod tests {
             x: 52864,
             y: 103680,
             stats: CharacterStats::new_wood(&tables),
+            now: 0,
         };
         assert_eq!(pv.stats.fight_state, 0);
 
@@ -1544,6 +1582,7 @@ mod tests {
             x: 53493,
             y: 95313,
             stats: CharacterStats::new_wood(&tables),
+            now: 0,
         };
 
         // Step 0: Say("Võ Sư: ...", 2, "Học/yes", "Không học/no"); cash == 0 -> rejected, Task(33) stays 0
@@ -1702,6 +1741,7 @@ mod tests {
             x: 50432,
             y: 100864,
             stats,
+            now: 0,
         }
     }
 
@@ -2305,5 +2345,83 @@ mod tests {
         }
         assert!(tables.skill_effect(45, 0).is_none());
         assert!(tables.skill_effect(45, 21).is_none());
+    }
+
+    fn temp_script_root(tag: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, DataRoot) {
+        let dir = std::env::temp_dir().join(format!("jx-timer-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, body) in files {
+            let path = dir.join(name.trim_start_matches('/'));
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, body).expect("write script");
+        }
+        let root = DataRoot::open(&dir).expect("open temp root");
+        (dir, root)
+    }
+
+    #[test]
+    fn timer_functions_set_replace_stop_and_report_rest_frames() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "fns",
+            &[(
+                "script/t.lua",
+                "function arm() SetTimer(100, 7) end\n\
+                 function peek() SetTask(50, GetRestTime()) end\n\
+                 function say() Say('rest:'..GetRestTime(), 0) end\n\
+                 function stop() StopTimer() end\n\
+                 function rearm() SetTimer(40, 7) end\n\
+                 function zero() SetTimer(0, 7) end\n\
+                 function badid() SetTimer(50, 0) end\n\
+                 function other() SetTimer(60, 8) end\n",
+            )],
+        );
+        let worlds = HashMap::new();
+        let mut pv = ScriptPlayerView {
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 10,
+        };
+        let script = r"\script\t.lua";
+        let call = |pv: &mut ScriptPlayerView, now: u64, func: &str| {
+            pv.now = now;
+            run_script(&root, &tables, &worlds, script, func, pv).expect(func)
+        };
+        let timer = |pv: &ScriptPlayerView| pv.stats.timer.map(|t| (t.id, t.interval, t.deadline));
+        let task50 = |pv: &ScriptPlayerView| pv.stats.tasks.get(&50).copied();
+
+        call(&mut pv, 10, "peek");
+        assert_eq!(task50(&pv), Some(0), "no timer -> 0");
+        call(&mut pv, 10, "arm");
+        assert_eq!(timer(&pv), Some((7, 100, 110)));
+        call(&mut pv, 60, "peek");
+        assert_eq!(task50(&pv), Some(50));
+        call(&mut pv, 109, "peek");
+        assert_eq!(task50(&pv), Some(1));
+        call(&mut pv, 110, "peek");
+        assert_eq!(task50(&pv), Some(0));
+        call(&mut pv, 500, "peek");
+        assert_eq!(task50(&pv), Some(0), "expired rest never negative");
+        let out = call(&mut pv, 60, "say");
+        let Some(LuaDialog::Select { text, .. }) = out.dialog else {
+            panic!("expected Say dialog");
+        };
+        assert_eq!(text, "rest:50", "integer concatenation, not 50.0");
+
+        call(&mut pv, 75, "rearm");
+        assert_eq!(timer(&pv), Some((7, 40, 115)), "same id replaces the deadline");
+        call(&mut pv, 75, "zero");
+        call(&mut pv, 75, "badid");
+        assert_eq!(timer(&pv), Some((7, 40, 115)), "zero frames / zero id are no-ops");
+        call(&mut pv, 80, "other");
+        assert_eq!(timer(&pv), Some((8, 60, 140)), "single slot per role: new id replaces");
+        call(&mut pv, 90, "stop");
+        assert_eq!(timer(&pv), None);
+        call(&mut pv, 91, "peek");
+        assert_eq!(task50(&pv), Some(0));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

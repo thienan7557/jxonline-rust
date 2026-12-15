@@ -172,6 +172,38 @@ pub struct PlayerTables {
     pub travel: TravelTables,
     pub vi: Arc<ViOverlay>,
     pub string_ids: Arc<StringIds>,
+    pub timer_scripts: Arc<HashMap<i32, String>>,
+}
+
+pub const TIMER_TASK_ID_KEY: i32 = 220;
+pub const TIMER_TASK_REST_KEY: i32 = 221;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoleTimer {
+    pub id: i32,
+    pub interval: u32,
+    pub deadline: u64,
+}
+
+impl RoleTimer {
+    pub fn rest(&self, now: u64) -> u64 {
+        self.deadline.saturating_sub(now)
+    }
+}
+
+fn load_timer_scripts(root: &DataRoot) -> HashMap<i32, String> {
+    let mut map = HashMap::new();
+    if let Ok(txt) = root.read_text(r"\settings\TimerTask.txt") {
+        let tab = TabFile::parse(&txt);
+        for row in 2..=tab.height() {
+            let id = tab.get_int(row, "TASK", 0);
+            let script = tab.get(row, "SCRIPT").unwrap_or("").trim();
+            if id > 0 && !script.is_empty() {
+                map.insert(id, script.to_string());
+            }
+        }
+    }
+    map
 }
 
 impl PlayerTables {
@@ -261,6 +293,7 @@ impl PlayerTables {
             travel: TravelTables::load(root),
             vi: Arc::new(ViOverlay::load(root)),
             string_ids: Arc::new(StringIds::load(root)),
+            timer_scripts: Arc::new(load_timer_scripts(root)),
         }
     }
 
@@ -374,6 +407,7 @@ pub struct CharacterStats {
     pub return_pos: (i32, i32, i32),
     pub fight_state: i32,
     pub tasks: HashMap<i32, i32>,
+    pub timer: Option<RoleTimer>,
     pub task_temps: HashMap<i32, i32>,
     pub event_items: HashMap<String, i32>,
     pub equipped: [Option<ItemInstance>; EQUIP_SLOT_COUNT],
@@ -451,6 +485,7 @@ impl CharacterStats {
             return_pos: (0, 0, 0),
             fight_state: 0,
             tasks: HashMap::new(),
+            timer: None,
             task_temps: HashMap::new(),
             event_items: HashMap::new(),
             equipped: [const { None }; EQUIP_SLOT_COUNT],
@@ -461,6 +496,34 @@ impl CharacterStats {
             equip_ws_bonus: 0,
             equip_speed_bonus: 0,
         }
+    }
+
+    pub fn restore_timer(&mut self, now: u64) {
+        let id = self.tasks.remove(&TIMER_TASK_ID_KEY).unwrap_or(0);
+        let rest = self.tasks.remove(&TIMER_TASK_REST_KEY).unwrap_or(0);
+        self.timer = if id > 0 && rest > 0 {
+            Some(RoleTimer {
+                id,
+                interval: rest as u32,
+                deadline: now + rest as u64,
+            })
+        } else {
+            None
+        };
+    }
+
+    pub fn tasks_with_timer(&self, now: u64) -> HashMap<i32, i32> {
+        let mut tasks = self.tasks.clone();
+        tasks.remove(&TIMER_TASK_ID_KEY);
+        tasks.remove(&TIMER_TASK_REST_KEY);
+        if let Some(timer) = self.timer {
+            tasks.insert(TIMER_TASK_ID_KEY, timer.id);
+            tasks.insert(
+                TIMER_TASK_REST_KEY,
+                timer.rest(now).clamp(1, i32::MAX as u64) as i32,
+            );
+        }
+        tasks
     }
 
     pub fn is_basic_attack(skill_id: u16) -> bool {
@@ -1329,5 +1392,33 @@ mod tests {
 
         assert_eq!(stats.equip_from_bag(302, &tables), Ok("沙弥服".to_string()));
         assert!(stats.equipped[3].is_some());
+    }
+
+    #[test]
+    fn timer_persists_as_rest_frames_and_restores_relative_to_new_clock() {
+        let Some(tables) = load_tables() else { return };
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.tasks.insert(3, 6);
+        assert_eq!(stats.tasks_with_timer(500), HashMap::from([(3, 6)]));
+        stats.timer = Some(RoleTimer { id: 1, interval: 14400, deadline: 15400 });
+        let saved = stats.tasks_with_timer(1000);
+        assert_eq!(
+            saved,
+            HashMap::from([(3, 6), (TIMER_TASK_ID_KEY, 1), (TIMER_TASK_REST_KEY, 14400)])
+        );
+        assert_eq!(stats.tasks_with_timer(15400).get(&TIMER_TASK_REST_KEY), Some(&1));
+        assert!(!stats.tasks.contains_key(&TIMER_TASK_ID_KEY));
+
+        let mut loaded = CharacterStats::new_wood(&tables);
+        loaded.tasks = saved;
+        loaded.restore_timer(90_000);
+        assert_eq!(loaded.tasks, HashMap::from([(3, 6)]));
+        assert_eq!(loaded.timer, Some(RoleTimer { id: 1, interval: 14400, deadline: 104_400 }));
+
+        let mut empty = CharacterStats::new_wood(&tables);
+        empty.tasks = HashMap::from([(TIMER_TASK_ID_KEY, 1), (TIMER_TASK_REST_KEY, 0)]);
+        empty.restore_timer(10);
+        assert_eq!(empty.timer, None);
+        assert!(empty.tasks.is_empty());
     }
 }

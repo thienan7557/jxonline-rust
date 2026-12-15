@@ -641,3 +641,48 @@ Lúc boot, 4 skill có `LvlSetting` liệt kê `physicsenhance_p` nhưng file sc
 - Công thức không chứa cooldown/tầm đánh; `TimePerCast`/`WaitTime`/`AttackRadius` vẫn lấy từ `Skills.txt` như trước (tầm đánh đã dùng `AttackRadius`, cooldown server chưa kiểm).
 - LỆCH TẠM: `firedamage_v`/`colddamage_v`/`lightingdamage_v` (và `physicsdamage_v` script) là packet riêng chịu kháng hệ ở gốc (`CalcDamage`: `nDamage·(100−nRes)/100`, KNpc.cpp:2314); engine này chưa có bảng kháng của quái nên cộng thẳng không kháng. Thứ tự scale-trước-roll của nhóm enhance đã đúng gốc; yêu cầu trang bị phi tiêu (`EqtLimit`) chưa kiểm.
 - Hiệu ứng sprite thuộc M2.6b, không chạm client.
+
+## M5.1 — hẹn giờ theo nhân vật (`SetTimer` / `StopTimer` / `GetRestTime`)
+
+### Ngữ nghĩa đã chốt (bằng chứng)
+
+Script repo (`data/server/script`, grep toàn bộ) chỉ có hai file chạm hẹn giờ trong luồng thật; nguồn C++ gốc (`original-jxonline-minhphung/shared/Core/Src`) cho đúng ngữ nghĩa engine:
+
+| Hàm | Bằng chứng script repo | Ngữ nghĩa gốc (C++) |
+|---|---|---|
+| `SetTimer(frames, id)` | `两湖区/巴陵县/npc/巴陵县_酒店老板对话.lua:26` `SetTimer(14400, 1)` (nhận rượu, ngay sau `SetTask(3, 6)`) | `LuaSetTimer` (`ScriptFuns.cpp:1088`): cần ≥2 tham số; `KPlayer::SetTimer` (`KPlayer.cpp:965`) bỏ qua nếu `frames == 0` hoặc `id == 0` (không huỷ hẹn giờ cũ); ngược lại `KTimerTaskFun::SetTimer` ghi `interval = frames`, `deadline = GameTime + frames`, `id`. **Một ô duy nhất mỗi nhân vật**: gọi lại (cùng id hay id khác) ghi đè. Đơn vị = **frame** (18 frame/giây, cùng nhịp `TICK` của server; `server1/script/global/timerhead.lua`: `FramePerSec = 18`; 14400 frame = 800 giây) |
+| `StopTimer()` | `tw_ontime.lua:5`, `武当派/十方殿/npc/wd_ontime.lua:5` (đầu hàm `OnTimer`) | `KPlayer::CloseTimer` xoá ô (id, deadline, interval) |
+| `GetRestTime()` | `巴陵县_酒店老板对话.lua:32` `Say("…"..GetRestTime(), 0)` (task 3 = 6 nhưng task 13 chưa = 1) | `max(deadline − GameTime, 0)` tính bằng frame (số nguyên; không có hẹn giờ ⇒ 0) |
+| callback | không truyền hàm: tên cố định **`OnTimer`**, file script tra từ `settings/TimerTask.txt` theo `id` (`KTimerTaskFun::GetTimerTaskScript`, `g_PlayerTimerCallBackFun` → `ExecuteScript(file, "OnTimer", 0)`). Repo: id 1 → `两湖区/巴陵县/npc/tw_ontime.lua` (`SetTask(13, 1)`), id 2 → `武当派/十方殿/npc/wd_ontime.lua` (`SetTask(16, 1)`), id 3–7 là mission/PK/稻香村/龙泉村 (script repo không gọi `SetTimer` cho các id này) | |
+
+- **Lặp tự động**: `KTimerTaskFun::Activate` mỗi frame, khi `deadline ≤ GameTime`, đặt ngay `deadline = GameTime + interval` RỒI mới gọi callback; vì thế callback phải tự `StopTimer()` (cả hai `OnTimer` của repo đều làm) — đây là lý do script có dòng `StopTimer()` đầu hàm. Đã cài đúng thứ tự này.
+- Bản server1 (chỉ đọc) của cùng quest khác hẳn repo: dùng `GetByte/SetByte(GetTask(38)…)`, `GetTimerId()`, `GetRestSec(1)`, `SetTimer(1 * CTime * FramePerSec, 1)` (`CTime = 600`, tức 10800 frame), và hàm thêm kiểu `TM_SetTimer`/`GetRestTime(i)` ở script khác. Không port các hàm đó: repo chạy script repo (`SetTimer(14400, 1)`, `GetRestTime()`), chữ ký hai bên cùng `SetTimer(frames, id)`.
+- Mission timer (`TM_*`, `GetMissionV`…) KHÔNG đụng (M5.2).
+
+### Cơ chế state + persist (không đổi schema)
+
+- State: `CharacterStats.timer: Option<RoleTimer { id, interval, deadline }>` (`player.rs`), `deadline` theo đồng hồ `world.frames`. Script thấy đồng hồ qua `ScriptPlayerView.now` (thêm trường; mọi nơi dựng view đều điền).
+- Persist: dùng đúng ID dành sẵn của gốc trong `tasks` JSON — `220` = id hẹn giờ, `221` = số frame còn lại (`TASKVALUE_TIMERTASK_TAST/RESTTIME`, `KTaskFuns.h:19-20`). `snapshot(role, now)` ghi `220/221` từ `timer` (rest = `max(deadline − now, 1)`); `load_role` rút `220/221` khỏi `stats.tasks` vào `timer` (`restore_timer`, deadline = `now_login + rest`), nên `GetTask(220)` trong script là 0 và `StateSig.tasks` không nhiễu. `StateSig` có thêm `timer` để `talk`/`choose` chỉ đặt hẹn giờ vẫn được commit+persist. Tasks JSON đủ biểu đạt (id + rest), nên không đổi schema/migration.
+- Callback xác định lại sau relog bằng `id` → `PlayerTables.timer_scripts` (nạp từ `settings/TimerTask.txt` ở boot), không cần lưu đường dẫn script.
+- Thời gian relog giống gốc (`KTimerTaskFun::SaveTask/LoadTask`): lúc offline hẹn giờ **đóng băng** (lưu phần còn lại, nạp lại tính từ lúc login). Sai số: tới mức một chu kỳ lưu (persist chạy mỗi lần commit/logout/save_pending); `rest` lưu tối thiểu 1 (gốc lưu 0 và mất hẹn giờ nếu vừa tới hạn — lệch có chủ đích để không mất nhiệm vụ).
+- Lệch có chủ đích: gốc không lưu `interval`, sau relog `interval = 0` (callback không `StopTimer` sẽ bắn mỗi frame). Ở đây `interval = rest` lúc lưu.
+
+### Điểm bắn callback + giao thông điệp
+
+- `listen.rs::tick_role_timers`, gọi mỗi frame trong vòng tick chính ngay trước `tick_npcs`, dưới khoá `accounts` (thứ tự khoá `accounts` → `root` như `run_role_script`). Role online có `timer.deadline ≤ now` → ghi đè `deadline = now + interval` (trên bản `before`), chạy `OnTimer` qua `run_view_script` (phần chạy script tách ra từ `run_role_script`, dùng chung, cùng xử lý `warped`), commit bằng `commit_change` (persist; lỗi lưu ⇒ rollback `before`, thử lại frame sau, thông điệp không bị phát). Script lỗi/thiếu `TimerTask` id ⇒ chỉ log stderr, hẹn giờ vẫn rearm (không vòng lặp lỗi mỗi frame).
+- Thông điệp: `Msg2Player` (+ nội dung `Say`/`Talk` nếu có) → `role.pending_msgs`, `stat_dirty = true`; client đã poll `npcs` định kỳ (`flush_pending` ở `npcs`/`move`/`jump`/`chat`) nên tới đúng client của nhân vật đó qua kênh cũ — không thêm kênh mới. `bag_changed`/`skills_changed`/`warped` đi qua `pending_events`/`pending_warp` như các đường tick khác. Không mở hộp thoại từ callback.
+
+### Test
+
+- `lua_vm::tests::timer_functions_set_replace_stop_and_report_rest_frames`: `SetTimer` ghi `(id, interval, now+frames)`; `GetRestTime` giảm dần 50 → 1 → 0, không âm, `Say("rest:"..GetRestTime())` ra `rest:50` (số nguyên); gọi lại cùng id thay deadline; `SetTimer(0,…)`/`SetTimer(…,0)` no-op; id khác thay ô; `StopTimer` xoá, `GetRestTime` = 0.
+- `player::tests::timer_persists_as_rest_frames_and_restores_relative_to_new_clock`: roundtrip `220/221`, rest ≥ 1, `restore_timer` rút khỏi `tasks`.
+- `listen::tests::wine_quest_timer_fires_from_tick_survives_relog_and_delivers_message`: chuỗi thật qua giao thức `talk` NPC 酒店老板 (task 3 = 4 + ba nguyên liệu) → task 3 = 6, hẹn giờ `(1, 14400, 15400)`, DB có `220=1, 221=14400`; `talk` lại ở frame 1100 hiện `14300`; `quit` ở frame 2000 (rest 13400), login lại ở frame 90000 (deadline `103400`); tick ở `103399` không bắn; ở `103400` bắn `tw_ontime.lua`: task 13 = 1, hẹn giờ xoá (`StopTimer`), 1 thông điệp tới client qua lệnh `npcs`; DB không còn `220/221`; tick tiếp không bắn thừa; `talk` lại → task 3 = 8 + `AddEventItem("蓬莱春")`. Tiến đồng hồ bằng `world.frames.store` (không ngủ thật), gọi trực tiếp `tick_role_timers` — cùng hàm vòng tick chính gọi.
+- `listen::tests::timer_repeats_by_interval_until_stopped_and_each_role_is_independent`: script không `StopTimer` bắn đúng ở `110`, `120` (rearm `now + interval`), không bắn ở `109`/`115`; role khác không có hẹn giờ không bị đụng; xoá hẹn giờ ⇒ không bắn; id không có trong `TimerTask.txt` ⇒ không bắn nhưng rearm.
+- Hồi quy: toàn bộ `cargo test` xanh (gameserver 112 unit + 10 protocol_persistence).
+
+### Giới hạn còn lại
+
+- `tick_role_timers` chỉ test ở tầng in-process (đồng hồ giả); test giao thức qua tiến trình server thật không đợi được 14400 frame (≈ 13 phút) nên không chạy.
+- `GetCurTimerId` (C++ `LuaGetCurTimerId`) chưa đăng ký — script repo không gọi.
+- Id 3–7 của `TimerTask.txt` (mission/PK/稻香村/龙泉村) đã nạp nhưng không có đường `SetTimer` tới chúng trong script repo (script 稻香村/龙泉村 chỉ có ở server1).
+- Lúc `pending_close` (DB lỗi khi ngắt kết nối) hẹn giờ lưu theo rest tại thời điểm đó.
