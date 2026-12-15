@@ -1690,6 +1690,9 @@ fn network(
             ));
             sync.snap = None;
         } else if f.in_game {
+            if msg.starts_with("fail ") {
+                sync.fx.on_fail();
+            }
             let hint = match msg.as_str() {
                 "fail cannot_upgrade_basic" => "Đánh thường không thể cộng điểm nâng cấp!",
                 "fail not_learned" => "Chưa học võ công này, đạt cấp 10 hãy tìm đệ tử môn phái để nhập phái học!",

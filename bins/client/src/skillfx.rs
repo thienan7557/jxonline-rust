@@ -52,7 +52,8 @@ pub struct MissileDef {
     pub speed: f32,
     pub life_time: i32,
     pub height: i32,
-    /// `ColFollowTarget`: the missile keeps aiming at, and bursts on, the target's current spot.
+    /// `ColFollowTarget` in `Missles.txt`: in the original, flight is straight along `MoveKind`
+    /// and `ColFollowTarget` only pins the burst effect onto the struck NPC (`KMissle.cpp:1274`).
     pub follow_target: bool,
     /// `AnimFile2` (`MS_DoFly`).
     pub fly: AnimDef,
@@ -171,6 +172,19 @@ impl FxQueue {
         self.on_reply_at(Instant::now(), npc_id);
     }
 
+    /// Server refused a command (`fail ...`): per connection replies follow the order commands
+    /// were sent, so the refused cast is the oldest unanswered pending entry, whatever the reason.
+    pub fn on_fail(&mut self) {
+        self.on_fail_at(Instant::now());
+    }
+
+    fn on_fail_at(&mut self, now: Instant) {
+        self.pending.retain(|c| now.duration_since(c.at) <= PENDING_TTL);
+        if !self.pending.is_empty() {
+            self.pending.remove(0);
+        }
+    }
+
     fn note_cast_at(&mut self, now: Instant, skill: u16, npc_id: u32, from: Vec2, to: Vec2) {
         if !FX_SKILLS.contains(&skill) {
             return;
@@ -214,7 +228,9 @@ impl Missile {
         Self { skill: l.skill, npc_id: l.npc_id, pos: l.from, to: l.to, travelled: 0.0, phase: Phase::Fly, t: 0.0 }
     }
 
-    /// Follow the target NPC's current spot (`ColFollowTarget`).
+    /// Minimal deviation from the original: `KMissle.cpp` flies the missile straight along its
+    /// `MoveKind` and `ColFollowTarget` only pins the burst onto the struck NPC
+    /// (`KMissle.cpp:1274`). Homing is kept here for this small slice.
     fn aim(&mut self, at: Vec2) {
         match self.phase {
             Phase::Fly => self.to = at,
@@ -298,6 +314,8 @@ pub fn run(
             commands.entity(e).despawn();
             continue;
         };
+        // Deviation from the original (straight flight along MoveKind, burst pinned to the struck
+        // NPC by ColFollowTarget; KMissle.cpp:1274): keep homing for this small slice.
         if def.follow_target {
             if let Some(n) = npcs.iter().find(|n| n.id == m.npc_id) {
                 m.aim(n.render_pos);
@@ -429,6 +447,32 @@ mod tests {
             q.note_cast_at(t0, 45, i, Vec2::ZERO, Vec2::X);
         }
         assert_eq!(q.pending.len(), PENDING_CAP);
+    }
+
+    #[test]
+    fn failed_cast_drops_oldest_pending_entry() {
+        let t0 = Instant::now();
+        let mut q = FxQueue::default();
+        q.on_fail_at(t0);
+        assert!(q.pending.is_empty() && q.launch.is_empty());
+
+        q.note_cast_at(t0, 45, 9, Vec2::new(1.0, 2.0), Vec2::new(300.0, 2.0));
+        q.note_cast_at(t0, 47, 9, Vec2::new(1.0, 2.0), Vec2::new(300.0, 2.0));
+        q.on_fail_at(t0 + Duration::from_millis(10));
+        assert_eq!(q.pending.len(), 1);
+        assert_eq!(q.pending[0].skill, 47);
+        q.on_reply_at(t0 + Duration::from_millis(20), 9);
+        assert_eq!(
+            q.launch,
+            vec![Launch { skill: 47, npc_id: 9, from: Vec2::new(1.0, 2.0), to: Vec2::new(300.0, 2.0) }]
+        );
+
+        q.launch.clear();
+        q.note_cast_at(t0, 45, 9, Vec2::ZERO, Vec2::X);
+        q.on_fail_at(t0 + Duration::from_millis(30));
+        assert!(q.pending.is_empty());
+        q.on_reply_at(t0 + Duration::from_millis(40), 9);
+        assert!(q.launch.is_empty());
     }
 
     #[test]
