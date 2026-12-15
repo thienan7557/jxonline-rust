@@ -4411,12 +4411,12 @@ mod tests {
             }
         }
 
-        for (acct, id, series, sex, faction, skill_msg) in [
-            ("jtm", 9302, 1u8, 0u8, "唐门", Some("msg Học được kỹ năng Đường Môn")),
-            ("jtr", 9310, 3, 0, "天忍教", None),
-            ("jtw", 9306, 0, 0, "天王帮", None),
-            ("jem", 9311, 2, 1, "峨嵋派", None),
-            ("jwd", 9312, 4, 0, "武当派", None),
+        for (acct, id, series, sex, faction, skill_msg, skills) in [
+            ("jtm", 9302, 1u8, 0u8, "唐门", Some("msg Học được kỹ năng Đường Môn"), vec![43u16, 44, 45, 46]),
+            ("jtr", 9310, 3, 0, "天忍教", None, vec![135]),
+            ("jtw", 9306, 0, 0, "天王帮", None, vec![29, 30, 31]),
+            ("jem", 9311, 2, 1, "峨嵋派", None, vec![80]),
+            ("jwd", 9312, 4, 0, "武当派", None, vec![153]),
         ] {
             let mut s = enter_with(&world, acct, series, sex);
             with_role(&world, acct, |r| r.stats.level = 10);
@@ -4428,6 +4428,16 @@ mod tests {
                 all.push_str(&run_no_han(&world, &mut s, "choose 0", strict));
             }
             assert_eq!(with_role(&world, acct, |r| r.stats.faction.clone()), faction, "{all}");
+            let mut learned = with_role(&world, acct, |r| {
+                r.stats
+                    .skills
+                    .iter()
+                    .map(|s| s.id)
+                    .filter(|id| !crate::player::CharacterStats::is_basic_attack(*id))
+                    .collect::<Vec<u16>>()
+            });
+            learned.sort_unstable();
+            assert_eq!(learned, skills, "{faction}: {all}");
             if let Some(prefix) = skill_msg {
                 has(&all, prefix);
                 has(&all, "Phích Lịch Đạn");

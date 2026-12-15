@@ -109,7 +109,7 @@ AddMagic(31)
 --AddMagic(40)
 --AddMagic(41)
 --AddMagic(42)
---SetRank(43)
+SetRank(43)
 Msg2Player("欢迎你加入天王帮，先从一个小小的侍卫做起吧！")
 --Msg2Player("学会天王帮武功“斩龙诀”。")
 end;
