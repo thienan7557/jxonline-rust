@@ -1795,3 +1795,53 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 - `region.rs`: sửa comment layout `KSPObj` cho khớp C++ `SceneDataDef.h` (`i32 template`, `i16 state`, `u16 bioIndex`, `i32 x, y, z`, `char dir`, `bool skipPaint`, `u16 script_len`, tổng 24 byte); không đổi logic parse. Sửa câu layout tương ứng trong `BAO_CAO.md`.
 - `lua_vm.rs`: xoá `cb_noop_zero` (không còn đăng ký trong `register_jx_api`/test nào; chỉ còn chuỗi tên trong `scripts/parity/scan.py` và `data/parity/functions.csv` không phải tham chiếu code).
 - Gate: xem báo cáo worker; commit **local-only, chưa push**.
+
+## M-obj-portal — kích hoạt hai portal obj của Đường Môn (`传送门1/2`) bằng cách chèn instance vào `Region_S`
+
+- **Phần làm dở của phiên trước**: phiên đầu của lát này bị server restart ngắt sau khi đã chèn 2 bản ghi vào `Region_S` và sửa test; phiên hiện tại tiếp quản, kiểm lại độc lập (python đọc nhị phân + parser repo), giữ nguyên các thay đổi vì đúng phạm vi (2 file dữ liệu + test), chạy test, chụp ảnh, ghi báo cáo. Không sửa code engine/parser.
+- **Phương án (C)**: engine gốc chỉ nạp obj từ section 3 của `Region_S` (`KSubWorld::LoadMap` → `KRegion::LoadObject` → `KObjSet::ServerLoadRegionObj` đọc `KSPObj` rồi ghi đè script bằng chuỗi trong instance); không có API Lua tạo obj động (chỉ có `AddNpc`). Loại trừ (A) tìm instance sẵn có: 845 ô server + 932 ô client của Đường Môn trong pak gốc và toàn repo đều 0 instance portal / 0 template 39 tại Đường Môn. Loại trừ (B) tạo lúc chạy: không có API. Còn lại (C) chèn đúng 2 bản ghi `KSPObj` (template 39 `传送点`, `Box`, `\spr\obj\box\transport.spr`, ScriptName rỗng trong ObjData nên script lấy từ instance).
+- **Hai portal đã chèn** (template 39, state 0, bioIndex 0, z 0, dir 0, skipPaint 0 — giống 3 instance template 39 có sẵn trong repo; script là chuỗi GBK có NUL, `script_len` gồm NUL):
+  - Portal 1 “广场传送门1”: `data/server/maps/西南北区/唐门/唐门/v_163/248_Region_S.dat`, scene `(127376, 167568)`, ô `(12,20)` của Region (248,163), script `\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua`. Cùng file đã có biển chỉ đường (template 5, giữ nguyên). Khác ô spawn `(127424,167520)` = ô `(14,19)`.
+  - Portal 2 “后门传送门2”: `…/唐门/v_179/219_Region_S.dat`, scene `(112560, 184208)`, ô `(13,28)` của Region (219,179), script `…-传送门2.lua`. File này trước đó không có obj nào (section 3 rỗng, 0 byte) nên section 3 mới là `12 + 93` byte.
+  - Cả hai ô có byte obstacle = 0 (đi được) và không phải ô trap (file 219 không có trap).
+- **Kiểm toàn vẹn section**: python dựng lại file bằng bảng offset (đọc `u32 count` + `count×(offset,length)`, ghép tuần tự) và so với bản HEAD: section 0 (obstacle 2048 B), 1 (trap), 2 (NPC), 4, 5 giống HEAD từng byte; section 3 chỉ tăng đúng một bản ghi (header `count` 1→2 và 0→1, bản ghi cũ giữ nguyên); dựng lại cả file từ các section khớp từng byte với file mới và file cũ. `git status` chỉ có đúng 2 file dữ liệu này đổi trong `data/`. Sprite `transport.spr` đã có sẵn ở `data/client/Spr/obj/box/transport.spr` nên không trích thêm.
+- **Test** (tất cả xanh):
+  - `region::tests::real_regions_carry_the_baling_and_tangmen_objs`: Đường Môn 12 obj, đúng 2 instance 传送门, template 39, đúng tọa độ/script, ô đi được và không phải trap.
+  - `region::tests::tangmen_portal_region_files_keep_every_other_section_and_only_grow_the_obj_section`: bảng độ dài section `[2048,84,0,93+p1,0,0]` / `[2048,0,0,12+p2,0,0]`, tổng kích thước tăng đúng bằng bản ghi, parser đọc 2 và 1 obj.
+  - `listen::tests::tangmen_map_objs_load_from_real_data_including_the_two_portal_instances`: world 25 nạp 12 obj, id 1..12, 2 portal.
+  - `listen::tests::real_tangmen_portal_objs_return_to_the_saved_point_once_over_protocol` (thay test portal tổng hợp cũ bằng instance thật): với từng portal (1 rồi 2), `return_pos` đặt lại `(53,50432,100864)` trước mỗi lượt; xa 1000 → `fail too_far`, điểm còn nguyên; gần 150 → `warp 53 50432 100864` + `ok obj`, role về Ba Lăng, `return_pos` bị xoá, store lưu đúng; `obj <id>` lần nữa → `fail no_obj` (khác world); quay lại world 25 gọi lại → không `warp` (điểm đã dùng hết). Hồi quy: ngọc bội/task 47 (`baling_jade_obj_…`, `baling_task_47_…`) và `obj_command_is_ignored_…` xanh.
+- **Ảnh client**: `out/shots/m2-tangmen-portal.png` (local, `out/` gitignore, 800×600). Client thật + server tạm (`JX_DEV=1 JX_DB_PATH=<tạm>` cổng 0; tài khoản/nhân vật tạo qua giao thức, rồi đặt `world=25 x=127424 y=167520 level=10` trong DB tạm): `JX_WINDOW=800x600 JX_SHOT=… JX_AUTOLOGIN=<acct>:<pass> ./target/debug/client data/client 127.0.0.1:<cổng>`. Màn hình không khoá nên chụp trực tiếp, không dùng hook offscreen, `main.rs` không bị sửa. Ảnh thấy bệ đá có vòng phát sáng xanh (sprite `transport.spr`) cạnh nhân vật, minimap `Đường Môn`, log server `245 map objects` (243 + 2), log client không có `missing sprite`. Bấm chuột vào portal bằng tay chưa được thực hiện trong ảnh (đường click đã có từ M-obj và test lệnh `obj` ở trên chứng minh phía server).
+- **Giới hạn đúng phạm vi**: nhãn tên obj hiển thị `传送点` (chữ Hán) vì tên đến thẳng từ `ObjData.txt` qua dòng `obj … <tên>` của server, không đi qua overlay; không mở rộng dịch tên template trong lát này (tương tự nhãn `告示牌3` bên cạnh). Chỉ Đường Môn được chèn instance; portal các map khác (Nam Nhạc, Thiên Vương, Ba Lăng, Phụng Tường, Nga Mi, Thành Đô) vẫn chưa có instance.
+- Gate/commit: local-only, chưa push.
+
+## M-obj-portal — kích hoạt hai portal obj của Đường Môn (传送门1/2) bằng instance thật trong `Region_S`
+
+### Bằng chứng nguồn và phương án
+- Kết luận nghiên cứu (phương án C): engine gốc chỉ nạp obj từ section 3 của `Region_S`, không có API Lua tạo obj động, và quét dữ liệu thật cho 0 instance 传送门 ⇒ cách duy nhất là chèn bản ghi obj vào `Region_S` của repo (cùng mô hình T2-2c với NPC). Kiểm lại: `KSPObj` trong `SceneDataDef.h` gốc = `int nTemplateID`(0), `short nState`(4), `ushort nBioIndex`(6), `KTriDimensionCoord Pos` 3×int (8/12/16), `char nDir`(20), `bool bSkipPaint`(21), `ushort nScriptNameLen`(22), rồi chuỗi script — 24 byte cố định, khớp `region.rs::objs_in_region` (không sửa parser; parser đọc đúng bản ghi mới).
+- Mẫu bản ghi sống của template 39 (3 instance toàn repo: Võ Đang `井底迷宫`, Thiên Vương `洞庭湖底山洞1/2`): `state=0, bioIndex=0, z=0, dir=0, skipPaint=0`, `script_len` **gồm NUL kết thúc** (ví dụ 59/66). Bản ghi mới theo đúng mẫu đó. Template 39 = `传送点`, `Kind=Box`, ảnh `\spr\obj\box\transport.spr`, `ScriptName` rỗng (script lấy từ instance).
+- Hai script `西南北区-唐门-传送门1.lua` (“广场传送门1”) / `…传送门2.lua` (“后门传送门2”) đã có từ M2.2; kiểm lại, thân chỉ gọi `ReturnFromPortal()`, **không sửa**.
+
+### Hai portal đã chèn (tất cả world 25, template 39, state 0, dir 0)
+| portal | file region (repo) | (x, y) scene | ô trong region | script |
+|---|---|---|---|---|
+| 1 “广场” | `v_163/248_Region_S.dat` (2277→2358 byte, +81; section 3 từ 93→174) | (127376, 167568) | (12, 20) | `\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua` |
+| 2 “后门” | `v_179/219_Region_S.dat` (2100→2193 byte, +93; section 3 rỗng→93, header 12 + record 81) | (112560, 184208) | (13, 28) | `\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门2.lua` |
+
+- Lý do chọn vị trí (tự suy từ dữ liệu, không lấy từ gợi ý): portal 1 cách điểm spawn (127424,167520) 48×48 đơn vị, **khác ô spawn (14,19) và khác ô biển chỉ đường (5,19)**, ô đi được, không phải ô trap (cụm trap 3087351364 ở góc dưới phải). Portal 2 nằm cạnh cụm trap cổng ra Thành Đô (tid 1688369251, x 112576–112896, y 184096–184960), cách khoảng 180–240 đơn vị, ô đi được, không trap, ở vùng đất bằng trong region (219,179) (region này trước không có trap/obj).
+- Cách chèn/kiểm toàn vẹn (script Python ngoài repo, scratchpad, không commit): tách section → với file 248 tăng count 1→2 và nối bản ghi vào cuối section 3; với file 219 dựng section 3 mới (`count=1` + 8 byte 0 + bản ghi) → dựng lại offset tuần tự. Trước khi ghi: **17109/17109 file `Region_S` trong repo dựng lại giống từng byte** (round-trip). Sau khi ghi, so với `git show HEAD:<file>`: các section 0 (vật cản), 1 (trap), 2 (NPC), 4, 5 **bằng từng byte** ở cả hai file; ở file 248 bản ghi obj cũ (告示牌1) giữ nguyên và đứng đầu; chỉ `git status` hai file `.dat` đổi, mọi region khác không đụng.
+- Sprite client: `data/client/Spr/obj/box/transport.spr` **đã có sẵn và đã tracked** trong repo ⇒ không trích thêm (0 file). Client render theo `ObjData.ImageName` như obj khác; không sửa code client.
+
+### Test
+- `region::tests::real_regions_carry_the_baling_and_tangmen_objs` (cập nhật): Đường Môn 10→**12** obj; đúng 2 instance 传送门, template 39, `dir=0`, tọa độ/script như bảng, ô đi được theo lưới vật cản thật, không phải ô trap.
+- `region::tests::tangmen_portal_region_files_keep_every_other_section_and_only_grow_the_obj_section` (mới): độ dài section `[2048, 84, 0, 93+p1, 0, 0]` và `[2048, 0, 0, 12+p2, 0, 0]`, kích thước file, số obj đọc lại 2/1.
+- `listen::tests::tangmen_map_objs_load_from_real_data_including_the_two_portal_instances` (đổi từ `…have_no_portal_instance`): 12 obj, id 1..=12, obj chưa port vẫn `fail lua`.
+- `listen::tests::real_tangmen_portal_objs_return_to_the_saved_point_once_over_protocol` (thay test obj tổng hợp; **instance thật** nạp qua `boot` → `load_map` → `build_objs`, không tự insert): với từng portal 1/2, nhân vật có `return_pos = (53,50432,100864)` đặt tại tọa độ portal (+1000) → `fail too_far`, điểm còn nguyên; +150 → `warp 53 50432 100864` + `ok obj`, role/store về Ba Lăng và điểm bị xoá; lần hai (đã ở world 53) `fail no_obj`; quay lại world 25 gọi tiếp → `ok obj` nhưng không warp (điểm đã dùng).
+- E2E binary thật (`gameserver` + DB tạm, TCP; script scratchpad): `npcs` liệt kê `obj 148 127376 167568 39 box 传送点` và `obj 144 112560 184208 39 box 传送点`; cho từng portal xa 1000 → `fail too_far`; gần → `warp 53 50432 100864`, DB `(53,50432,100864, return 0,0,0)`; gọi lại `fail no_obj`.
+- Hồi quy: các nhóm `obj`/`tangmen`/`portal`/ngọc bội task 47 xanh (xem Gate).
+
+### Ảnh client
+- `out/shots/m2-tangmen-portal.png` (local, `out/` gitignore): nhân vật lv10 đứng cạnh portal ở quảng trường Đường Môn, thấy sprite `transport.spr` (bệ đá có vòng sáng xanh) và nhãn `传送点`; Cách làm: server tạm + DB tạm (vị trí đặt sẵn trong DB tạm cạnh portal), `JX_WINDOW=800x600 JX_SHOT=… JX_AUTOLOGIN=… ./target/debug/client data/client 127.0.0.1:<cổng>`; log client không có `missing sprite`.
+- **Giới hạn**: nhãn `传送点` (và `告示牌3` cạnh đó) là **chữ Hán**: tên obj gửi qua dòng `obj … <name>` lấy thẳng từ `ObjData.txt`, đường này không qua overlay Việt. Không mở rộng dịch tên template trong lát này.
+
+### Gate
+- Xem commit/báo cáo worker; commit **local-only, chưa push**.

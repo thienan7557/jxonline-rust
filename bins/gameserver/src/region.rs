@@ -424,11 +424,47 @@ mod tests {
             return;
         };
         let map = load_map(&root, tangmen).expect("唐门");
-        assert_eq!(map.objs.len(), 10);
-        assert!(
-            !map.objs.iter().any(|o| o.script.contains("传送门")),
-            "no 传送门 obj instance exists in the shipped Tangmen Region_S files"
-        );
+        assert_eq!(map.objs.len(), 12);
+        let portals: Vec<&ObjSpawn> = map.objs.iter().filter(|o| o.script.contains("传送门")).collect();
+        assert_eq!(portals.len(), 2);
+        let expected = [
+            (127376, 167568, r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua"),
+            (112560, 184208, r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门2.lua"),
+        ];
+        for (x, y, script) in expected {
+            let portal = portals.iter().find(|o| o.script == script).expect("portal instance");
+            assert_eq!((portal.template, portal.x, portal.y, portal.dir), (39, x, y, 0));
+            let (region, cell) = jx_data::locate(x, y);
+            let grid = map.obstacles.get(&region).expect("portal region obstacles");
+            assert!(!jx_data::is_blocked(grid, cell), "portal cell ({x},{y}) is walkable");
+            assert!(!map.traps.contains_key(&(x.div_euclid(32), y.div_euclid(32))));
+        }
+    }
+
+    #[test]
+    fn tangmen_portal_region_files_keep_every_other_section_and_only_grow_the_obj_section() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/server/maps/西南北区/唐门/唐门");
+        let first = base.join("v_163/248_Region_S.dat");
+        let second = base.join("v_179/219_Region_S.dat");
+        let (Ok(first), Ok(second)) = (std::fs::read(first), std::fs::read(second)) else {
+            return;
+        };
+        // 24 fixed + script bytes (NUL included, as the shipped records store it).
+        let record = |script: &str| 24 + jx_data::encode_gbk(script).len() + 1;
+        let p1 = record(r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua");
+        let p2 = record(r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门2.lua");
+        let lens = |b: &[u8]| -> Vec<usize> {
+            (0..6)
+                .map(|i| u32::from_le_bytes(b[4 + i * 8 + 4..4 + i * 8 + 8].try_into().unwrap()) as usize)
+                .collect()
+        };
+        assert_eq!(lens(&first), vec![2048, 84, 0, 93 + p1, 0, 0]);
+        assert_eq!(lens(&second), vec![2048, 0, 0, 12 + p2, 0, 0]);
+        assert_eq!(first.len(), 2277 + p1);
+        assert_eq!(second.len(), 2100 + 12 + p2);
+        assert_eq!(objs_in_region(&first).len(), 2);
+        assert_eq!(objs_in_region(&second).len(), 1);
     }
 
     #[test]

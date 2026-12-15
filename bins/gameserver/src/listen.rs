@@ -6405,14 +6405,15 @@ end\n",
     }
 
     #[test]
-    fn tangmen_map_objs_load_from_real_data_and_have_no_portal_instance() {
+    fn tangmen_map_objs_load_from_real_data_including_the_two_portal_instances() {
         let Some(mut world) = test_world() else { return };
         load_objs_from_real_maps(&mut world, &[25]);
-        assert_eq!(world.objs.len(), 10);
+        assert_eq!(world.objs.len(), 12);
         assert!(world.objs.iter().all(|o| o.world == 25 && o.interactive()));
-        assert!(!world.objs.iter().any(|o| o.script.contains("传送门")));
-        let ids: Vec<u32> = world.objs.iter().map(|o| o.id).collect();
-        assert_eq!(ids, (1..=10).collect::<Vec<u32>>());
+        assert_eq!(world.objs.iter().filter(|o| o.script.contains("传送门")).count(), 2);
+        let mut ids: Vec<u32> = world.objs.iter().map(|o| o.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=12).collect::<Vec<u32>>());
         let (id, x, y) = obj_by_script_in(&world, 25, r"\obj\西南北区-唐门-储物箱1.lua");
         let mut s = enter_game(&world, "tmmiss", "Tmmiss");
         with_role(&world, "tmmiss", |r| (r.world, r.x, r.y) = (25, x, y));
@@ -6423,55 +6424,50 @@ end\n",
     }
 
     #[test]
-    fn obj_runs_return_from_portal_once_with_distance_and_world_checks_over_protocol() {
+    fn real_tangmen_portal_objs_return_to_the_saved_point_once_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_objs_from_real_maps(&mut world, &[53, 25]);
-        let (px, py) = (127424, 167520);
-        let portal_script = r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-传送门1.lua".to_string();
-        let portal_id = world.objs.iter().map(|o| o.id).max().expect("objs") + 1;
-        // Synthetic: the shipped Region_S files hold no 传送门 instance, so one is placed here.
-        world.objs.push(ObjInstance {
-            id: portal_id,
-            world: 25,
-            template: 1,
-            name: "portal".into(),
-            kind: crate::objects::ObjKind::Box,
-            x: px,
-            y: py,
-            script: portal_script,
-            life_time: 0,
-            hidden_until: AtomicU64::new(0),
-        });
-        let mut s = enter_game(&world, "objp", "Objp");
         let field = (53, 50432, 100864);
-        with_role(&world, "objp", |r| {
-            (r.world, r.x, r.y) = (25, px + 1000, py);
-            r.stats.return_pos = field;
-        });
-        assert_eq!(command(&format!("obj {portal_id}"), &mut s, &world), "fail too_far\n");
-        with_role(&world, "objp", |r| {
-            assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (25, px + 1000, py, field));
-        });
-        with_role(&world, "objp", |r| (r.x, r.y) = (px + 150, py));
-        let out = command(&format!("obj {portal_id}"), &mut s, &world);
-        assert!(out.contains(&format!("warp {} {} {}\n", field.0, field.1, field.2)), "{out}");
-        assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "objp", |r| {
-            assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (53, field.1, field.2, (0, 0, 0)));
-        });
-        let saved = world.store.load_character(1).expect("load").expect("row");
-        assert_eq!((saved.world, saved.x, saved.y), field);
-        assert_eq!((saved.return_world, saved.return_x, saved.return_y), (0, 0, 0));
-        assert_eq!(
-            command(&format!("obj {portal_id}"), &mut s, &world),
-            "fail no_obj\n",
-            "the player is now in world 53, the portal is in world 25"
-        );
-        with_role(&world, "objp", |r| (r.world, r.x, r.y) = (25, px, py));
-        let again = command(&format!("obj {portal_id}"), &mut s, &world);
-        assert!(!again.contains("warp "), "the point is used up: {again}");
-        assert!(again.ends_with("ok obj\n"), "{again}");
-        with_role(&world, "objp", |r| assert_eq!((r.world, r.x, r.y), (25, px, py)));
+        let portals = [
+            (r"\obj\西南北区-唐门-传送门1.lua", 127376, 167568),
+            (r"\obj\西南北区-唐门-传送门2.lua", 112560, 184208),
+        ];
+        for (n, (suffix, px, py)) in portals.into_iter().enumerate() {
+            let (portal_id, x, y) = obj_by_script_in(&world, 25, suffix);
+            assert_eq!((x, y), (px, py));
+            let found = world.objs.iter().find(|o| o.id == portal_id).expect("portal");
+            assert_eq!((found.template, found.kind, found.name.as_str()), (39, crate::objects::ObjKind::Box, "传送点"));
+            let user = format!("objp{n}");
+            let mut s = enter_game(&world, &user, &format!("Objp{n}"));
+            with_role(&world, &user, |r| {
+                (r.world, r.x, r.y) = (25, px + 1000, py);
+                r.stats.return_pos = field;
+            });
+            assert_eq!(command(&format!("obj {portal_id}"), &mut s, &world), "fail too_far\n");
+            with_role(&world, &user, |r| {
+                assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (25, px + 1000, py, field));
+            });
+            with_role(&world, &user, |r| (r.x, r.y) = (px + 150, py));
+            let out = command(&format!("obj {portal_id}"), &mut s, &world);
+            assert!(out.contains(&format!("warp {} {} {}\n", field.0, field.1, field.2)), "{out}");
+            assert!(out.ends_with("ok obj\n"), "{out}");
+            with_role(&world, &user, |r| {
+                assert_eq!((r.world, r.x, r.y, r.stats.return_pos), (53, field.1, field.2, (0, 0, 0)));
+            });
+            let saved = world.store.load_character(n as i64 + 1).expect("load").expect("row");
+            assert_eq!((saved.world, saved.x, saved.y), field);
+            assert_eq!((saved.return_world, saved.return_x, saved.return_y), (0, 0, 0));
+            assert_eq!(
+                command(&format!("obj {portal_id}"), &mut s, &world),
+                "fail no_obj\n",
+                "the player is now in world 53, the portal is in world 25"
+            );
+            with_role(&world, &user, |r| (r.world, r.x, r.y) = (25, px, py));
+            let again = command(&format!("obj {portal_id}"), &mut s, &world);
+            assert!(!again.contains("warp "), "the point is used up: {again}");
+            assert!(again.ends_with("ok obj\n"), "{again}");
+            with_role(&world, &user, |r| assert_eq!((r.world, r.x, r.y), (25, px, py)));
+        }
     }
 
     #[test]
