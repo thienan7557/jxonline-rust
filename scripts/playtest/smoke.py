@@ -348,6 +348,10 @@ def travel(client, maps, scripts_by_id, world_id, start_pos, step, goal_xy=None,
                     break
                 best = j
             if best == idx:
+                next_cell = path[idx + 1]
+                if wm.line_hits_forbidden(pos, wm.center(next_cell), allowed_base):
+                    fail(step, f"no safe one-cell move from {pos} to path cell {next_cell}",
+                         [f"map {wm.map_dir}"])
                 best = idx + 1
             dest = wm.center(path[best])
             reply = client.command(f"move {dest[0]} {dest[1]}")
@@ -743,6 +747,10 @@ def run(host, port, root):
 
     world, pos, _ = travel(client, maps, scripts_by_id, 53, pos, "i",
                            goal_xy=HUNTING_GROUND, goal_radius=60)
+    if world != 53:
+        fail("i", f"expected to stay in world 53 at hunting ground, got world {world} pos {pos}")
+    if (pos[0] - HUNTING_GROUND[0]) ** 2 + (pos[1] - HUNTING_GROUND[1]) ** 2 > 300 * 300:
+        fail("i", f"expected pos near hunting ground {HUNTING_GROUND} in Ba Lăng, got {pos}")
     stat_before, _ = get_stats(client, "i", "before closing kill")
     pos, (nid, name, level, gained, levels), kill_reply = approach_and_kill(
         client, maps, scripts_by_id, pos, "i")
