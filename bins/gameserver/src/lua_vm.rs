@@ -1444,6 +1444,12 @@ lua_cb!(cb_get_rest_time, |ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_get_timer_id, |ctx, lib, l| {
+    let id = ctx.player.stats.timer.map_or(0, |t| t.id);
+    (lib.pushinteger)(l, i64::from(id));
+    1
+});
+
 unsafe fn int_arg(lib: &LuaLib, l: *mut c_void, idx: c_int) -> i64 {
     (lib.tonumberx)(l, idx, ptr::null_mut()) as i64
 }
@@ -1798,6 +1804,7 @@ fn register_jx_api(st: &LuaState) {
         ("SetTimer", cb_set_timer),
         ("StopTimer", cb_stop_timer),
         ("GetRestTime", cb_get_rest_time),
+        ("GetTimerId", cb_get_timer_id),
         ("GetMissionV", cb_get_mission_v),
         ("SetMissionV", cb_set_mission_v),
         ("StartMissionTimer", cb_start_mission_timer),
@@ -3805,6 +3812,120 @@ mod tests {
     }
 
     #[test]
+    fn get_timer_id_reports_role_timer_id_and_zero_without_or_after_stop() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "timerid",
+            &[(
+                "script/t.lua",
+                "function get() SetTask(50, GetTimerId()) end\n\
+                 function arm1() SetTimer(100, 1) end\n\
+                 function arm8() SetTimer(60, 8) end\n\
+                 function stop() StopTimer() end\n\
+                 function say() Say('id:'..GetTimerId(), 0) end\n",
+            )],
+        );
+        let worlds = HashMap::new();
+        let mut pv = ScriptPlayerView {
+            name: String::new(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 10,
+        };
+        let script = r"\script\t.lua";
+        let call = |pv: &mut ScriptPlayerView, func: &str| {
+            run_script(&root, &tables, &worlds, script, func, pv).expect(func)
+        };
+        let task50 = |pv: &ScriptPlayerView| pv.stats.tasks.get(&50).copied();
+
+        call(&mut pv, "get");
+        assert_eq!(task50(&pv), Some(0), "no timer -> 0");
+        call(&mut pv, "arm1");
+        call(&mut pv, "get");
+        assert_eq!(task50(&pv), Some(1));
+        call(&mut pv, "arm8");
+        call(&mut pv, "get");
+        assert_eq!(task50(&pv), Some(8));
+        let out = call(&mut pv, "say");
+        let Some(LuaDialog::Select { text, .. }) = out.dialog else {
+            panic!("expected Say dialog");
+        };
+        assert_eq!(text, "id:8", "integer concatenation, not 8.0");
+        call(&mut pv, "stop");
+        call(&mut pv, "get");
+        assert_eq!(task50(&pv), Some(0), "StopTimer -> 0");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn flower_obj_uses_real_timer_id_to_block_grant_and_hide() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let (dir, tmp) = temp_script_root(
+            "flower",
+            &[(
+                "script/t.lua",
+                "function arm1() SetTimer(100, 1) end\n\
+                 function arm8() SetTimer(60, 8) end\n\
+                 function stop() StopTimer() end\n",
+            )],
+        );
+        let worlds = HashMap::new();
+        let script = r"\script\西南南区\翠烟门\翠烟门\obj\捡拾_cyl20_大曼陀罗花.lua";
+        let new_view = || {
+            let mut stats = CharacterStats::new_wood(&tables);
+            stats.series = 2;
+            stats.faction = "翠烟门".into();
+            stats.tasks.insert(6, 20 * 256 + 10);
+            ScriptPlayerView {
+                name: String::new(),
+                world: 154,
+                x: 0,
+                y: 0,
+                stats,
+                now: 100,
+            }
+        };
+        let arm = |pv: &mut ScriptPlayerView, func: &str| {
+            run_script(&tmp, &tables, &worlds, r"\script\t.lua", func, pv).expect(func);
+        };
+
+        let mut pv = new_view();
+        arm(&mut pv, "arm1");
+        assert_eq!(pv.stats.timer.map(|t| (t.id, t.interval, t.deadline)), Some((1, 100, 200)));
+        let out = run_script(&root, &tables, &worlds, script, "main", &mut pv).unwrap();
+        assert!(matches!(out.dialog, Some(LuaDialog::Talk { .. })), "{:?}", out.dialog);
+        assert_eq!(pv.stats.event_items.get("1"), None, "timer 1 must block the pickup");
+        assert_eq!(out.prop_hidden, None, "Prop must stay visible");
+        assert_eq!(pv.stats.tasks.get(&6), Some(&(20 * 256 + 10)), "task unchanged");
+        assert_eq!(pv.stats.timer.map(|t| (t.id, t.interval, t.deadline)), Some((1, 100, 200)));
+
+        arm(&mut pv, "stop");
+        let out = run_script(&root, &tables, &worlds, script, "main", &mut pv).unwrap();
+        assert!(out.dialog.is_none(), "{:?}", out.dialog);
+        assert_eq!(out.prop_hidden, Some(true));
+        assert_eq!(pv.stats.event_items.get("1"), Some(&1));
+        assert_eq!(pv.stats.tasks.get(&6), Some(&(20 * 256 + 20)));
+        assert_eq!(
+            pv.stats.timer.map(|t| (t.id, t.interval, t.deadline)),
+            Some((8, 3 * 600 * 18, 100 + 3 * 600 * 18))
+        );
+
+        let mut pv = new_view();
+        arm(&mut pv, "arm8");
+        let out = run_script(&root, &tables, &worlds, script, "main", &mut pv).unwrap();
+        assert!(out.dialog.is_none(), "{:?}", out.dialog);
+        assert_eq!(out.prop_hidden, Some(true));
+        assert_eq!(pv.stats.event_items.get("1"), Some(&1));
+        assert_eq!(pv.stats.tasks.get(&6), Some(&(20 * 256 + 10)), "i==8 does not advance task");
+        assert_eq!(pv.stats.timer.map(|t| (t.id, t.interval, t.deadline)), Some((8, 60, 160)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn mission_values_are_world_level_per_mission_id_and_separate_from_tasks() {
         let Some(real) = server_data() else { return };
         let tables = PlayerTables::load(&real);
@@ -4529,6 +4650,123 @@ mod tests {
         assert_eq!(role.stats.rev_pos, (53, 19));
         assert_eq!(role.pending_warp, Some((53, 52032, 101696)));
         assert_eq!((role.world, role.x, role.y), (53, 52032, 101696));
+        assert_eq!(role.stats.fight_state, 0);
+        assert_eq!(role.stats.life, role.stats.life_max);
+        assert!(role.save_pending);
+    }
+
+    #[test]
+    fn new_faction_kunlun_chest_rev_pos_respawns_at_ported_revive_point() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let revive_txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+        crate::combat::register_revive_points(crate::combat::parse_revive_points(&revive_txt));
+        assert_eq!(crate::combat::revive_point((131, 57)), Some((50624, 101600)));
+
+        let loaded = HashMap::from([(9001, (2000, 2000)), (131, (50624, 101600))]);
+        let mut pv = ScriptPlayerView {
+            name: "K".into(),
+            world: 131,
+            x: 50624,
+            y: 101600,
+            stats: CharacterStats::new_wood(&tables),
+            now: 0,
+        };
+        pv.stats.faction = "昆仑派".into();
+        run_script(
+            &root,
+            &tables,
+            &loaded,
+            r"\script\西北北区\昆仑派\昆仑派\obj\昆仑派储物箱1.lua",
+            "main",
+            &mut pv,
+        )
+        .unwrap();
+        assert_eq!(pv.stats.rev_pos, (131, 57));
+
+        let mut stats = pv.stats;
+        stats.fight_state = 1;
+        stats.life = 1;
+        let role = crate::listen::Role {
+            name: "K".into(),
+            world: 9001,
+            x: 2000,
+            y: 2000,
+            stats,
+            stat_dirty: false,
+            last_combat_tick: 0,
+            last_trap_id: 0,
+            dialog: None,
+            active_sale: None,
+            pending_events: Vec::new(),
+            pending_msgs: Vec::new(),
+            pending_warp: None,
+            character_id: 1,
+            account_id: 1,
+            save_pending: false,
+        };
+        let mut accounts = HashMap::new();
+        accounts.insert(
+            "acct".to_string(),
+            crate::listen::Account {
+                account_id: 1,
+                role: Some(role),
+                pending_close: None,
+            },
+        );
+        let mut npcs = vec![crate::combat::NpcInstance {
+            id: 1,
+            world: 9001,
+            template: 0,
+            name: "wolf".into(),
+            script: String::new(),
+            kind: 0,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 2000,
+            spawn_y: 2000,
+            x: 2000,
+            y: 2040,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 4,
+            revive_ticks: 360,
+            has_drops: false,
+            state: crate::combat::NpcState::Stand,
+            aggro: Some("acct".into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+        }];
+        let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
+        for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (131, 50624, 101600)] {
+            let ((rx, ry), _) = jx_data::locate(x, y);
+            obstacles
+                .entry((world, rx, ry))
+                .or_insert_with(|| Box::new([0u8; 16 * 32]));
+        }
+        let safe: HashMap<i32, HashSet<(i32, i32)>> = HashMap::new();
+        let mut fallen = None;
+        for now in 1..=400u64 {
+            crate::combat::tick_npcs(now, &mut accounts, &mut npcs, &obstacles, &loaded, &safe);
+            let died = accounts
+                .get("acct")
+                .and_then(|a| a.role.as_ref())
+                .is_some_and(|r| r.pending_warp.is_some());
+            if died {
+                fallen = accounts.remove("acct").and_then(|a| a.role);
+                break;
+            }
+        }
+        let role = fallen.expect("npc never killed the role");
+        assert_eq!(role.stats.rev_pos, (131, 57));
+        assert_eq!(role.pending_warp, Some((131, 50624, 101600)));
+        assert_eq!((role.world, role.x, role.y), (131, 50624, 101600));
         assert_eq!(role.stats.fight_state, 0);
         assert_eq!(role.stats.life, role.stats.life_max);
         assert!(role.save_pending);

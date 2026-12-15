@@ -6,9 +6,7 @@ Include("\\Script\\Global\\TimerHead.lua")
 function main()
 	UTask_cy = GetTask(6)
 	if (GetSeries() == 2) and (GetFaction() == "翠烟门") and (UTask_cy >= 20*256+10) and (UTask_cy < 30*256) then		--翠烟20级任务中才能捡此道具
-		i = 0
-		-- M-obj3: GetTimerId is not implemented; derive from the role timer this script arms (id 8).
-		if GetRestTime() > 0 then i = 8 end
+		i = GetTimerId()
 		if (i ~= 0) and (i ~= 8) then		-- 另有计时器在运行中
 			Talk(1,"","Ngươi đang mang nhiệm vụ cấp bách như thế, mà còn chạy lung tung à?")
 			return
