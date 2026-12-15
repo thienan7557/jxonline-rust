@@ -13,6 +13,7 @@ use crate::region::LoadedMap;
 pub struct NpcTemplate {
     pub name: String,
     pub kind: i16,
+    pub action_script: String,
     pub level_script: String,
     pub params: NpcFormulaParams,
     pub walk_speed: i32,
@@ -41,6 +42,7 @@ impl NpcTemplateTable {
         for row in 2..=tab.height() {
             let name = tab.get(row, "Name").unwrap_or("").trim().to_string();
             let kind = tab.get_int(row, "Kind", 0) as i16;
+            let action_script = tab.get(row, "ActionScript").unwrap_or("").trim().to_string();
             let level_script = tab.get(row, "LevelScript").unwrap_or("").trim().to_string();
             let walk_speed = tab.get_int(row, "WalkSpeed", 4);
             let revive_frame = tab.get_int(row, "ReviveFrame", 0);
@@ -82,6 +84,7 @@ impl NpcTemplateTable {
             rows.push(NpcTemplate {
                 name,
                 kind,
+                action_script,
                 level_script,
                 params,
                 walk_speed,
@@ -331,7 +334,7 @@ pub fn build_dynamic_npc(
         world,
         template: template_id,
         name: tpl.name.clone(),
-        script: String::new(),
+        script: tpl.action_script.clone(),
         kind: tpl.kind,
         level: lv,
         cur_frame: 0,

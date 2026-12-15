@@ -930,7 +930,7 @@ fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
     for &world_id in &outcome.revive_all_worlds {
         let mut npcs = world.npcs.lock().expect("npcs");
         for npc in npcs.iter_mut() {
-            if npc.world == world_id && matches!(npc.state, NpcState::Dead { .. }) {
+            if npc.world == world_id {
                 npc.hp = npc.hp_max;
                 npc.x = npc.spawn_x;
                 npc.y = npc.spawn_y;
@@ -946,14 +946,14 @@ fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
 fn deliver_mission_messages(
     world: &World,
     accounts: &mut HashMap<String, Account>,
-    msgs: &[(i32, String)],
+    msgs: &[(i32, i32, String)],
 ) {
     if msgs.is_empty() {
         return;
     }
     let missions = world.missions.lock().expect("missions");
-    for (mission_id, text) in msgs {
-        let (mission_world, recipients) = missions.recipients(*mission_id);
+    for (mission_world, mission_id, text) in msgs {
+        let recipients = missions.recipients(*mission_world, *mission_id);
         if recipients.is_empty() {
             continue;
         }
@@ -961,7 +961,7 @@ fn deliver_mission_messages(
             let Some(role) = acc.role.as_mut() else {
                 continue;
             };
-            if (mission_world == 0 || role.world == mission_world)
+            if (*mission_world == 0 || role.world == *mission_world)
                 && recipients.contains(&(role.character_id as u64))
             {
                 role.pending_msgs.push(text.clone());
@@ -1011,7 +1011,7 @@ fn run_view_script(
 }
 
 fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
-    let mut pending_mission_msgs: Vec<(i32, String)> = Vec::new();
+    let mut pending_mission_msgs: Vec<(i32, i32, String)> = Vec::new();
     for acc in accounts.values_mut() {
         let Some(role) = acc.role.as_mut() else {
             continue;
@@ -1080,10 +1080,10 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
         let mut missions = world.missions.lock().expect("missions");
         missions.due_timers(now)
     };
-    for (mission_id, timer_id) in due {
+    for (world_id, mission_id, timer_id) in due {
         let still_armed = {
             let missions = world.missions.lock().expect("missions");
-            missions.has_timer(mission_id, timer_id)
+            missions.has_timer(world_id, mission_id, timer_id)
         };
         if !still_armed {
             continue;
@@ -1091,10 +1091,6 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
         let Some(script) = world.player_tables.timer_scripts.get(&timer_id).cloned() else {
             eprintln!("mission {mission_id} timer {timer_id} has no TimerTask.txt script");
             continue;
-        };
-        let world_id = {
-            let missions = world.missions.lock().expect("missions");
-            missions.mission(mission_id).map_or(0, |m| m.world)
         };
         let mut pv = ScriptPlayerView {
             name: String::new(),
@@ -5068,11 +5064,11 @@ end\n",
         with_role(&world, "md", |r| r.world = 25);
         {
             let mut missions = world.missions.lock().expect("missions");
-            missions.set_value(1, 53, 1, 0);
-            missions.start_timer(1, 53, 9, 10, 100);
-            missions.add_player(1, 53, ida, 1);
-            missions.add_player(1, 53, idb, 2);
-            missions.add_player(1, 53, idd, 1);
+            missions.set_value(53, 1, 1, 0);
+            missions.start_timer(53, 1, 9, 10, 100);
+            missions.add_player(53, 1, ida, 1);
+            missions.add_player(53, 1, idb, 2);
+            missions.add_player(53, 1, idd, 1);
         }
         let fire = |now: u64| {
             world.frames.store(now, Ordering::Relaxed);
@@ -5081,15 +5077,15 @@ end\n",
         };
 
         fire(109);
-        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 0);
+        assert_eq!(world.missions.lock().expect("missions").get_value(53, 1, 1), 0);
         assert!(with_role(&world, "ma", |r| r.pending_msgs.is_empty()));
 
         fire(110);
         {
             let missions = world.missions.lock().expect("missions");
-            assert_eq!(missions.get_value(1, 1), 1);
+            assert_eq!(missions.get_value(53, 1, 1), 1);
             let timer = missions
-                .mission(1)
+                .mission(53, 1)
                 .and_then(|m| m.timers.iter().find(|t| t.id == 9))
                 .expect("timer rearmed before callback");
             assert_eq!((timer.interval, timer.deadline), (10, 120));
@@ -5101,12 +5097,12 @@ end\n",
         assert_eq!(idc, 3);
 
         fire(115);
-        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 1);
+        assert_eq!(world.missions.lock().expect("missions").get_value(53, 1, 1), 1);
         fire(120);
         let missions = world.missions.lock().expect("missions");
-        assert_eq!(missions.get_value(1, 1), 2);
+        assert_eq!(missions.get_value(53, 1, 1), 2);
         assert!(
-            !missions.has_timer(1, 9),
+            !missions.has_timer(53, 1, 9),
             "StopMissionTimer in callback cancels the timer"
         );
         drop(missions);
@@ -5116,7 +5112,7 @@ end\n",
         assert!(with_role(&world, "md", |r| r.pending_msgs.is_empty()));
 
         fire(130);
-        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 2);
+        assert_eq!(world.missions.lock().expect("missions").get_value(53, 1, 1), 2);
         assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.len()), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -5168,6 +5164,64 @@ end\n",
                 patrol_target: Some((1, 1)),
                 next_patrol_tick: 0,
             });
+            npcs.push(NpcInstance {
+                id: 7002,
+                world: 53,
+                template: 42,
+                name: "hurt".into(),
+                script: r"\script\keep.lua".into(),
+                kind: 3,
+                level: 7,
+                cur_frame: 2,
+                spawn_x: 320,
+                spawn_y: 420,
+                x: 350,
+                y: 450,
+                hp: 10,
+                hp_max: 50,
+                exp: 0,
+                ar: 0,
+                def: 0,
+                min_dmg: 0,
+                max_dmg: 0,
+                walk_speed: 4,
+                revive_ticks: 360,
+                has_drops: false,
+                state: NpcState::Walk,
+                aggro: Some("hero".into()),
+                next_attack_tick: 0,
+                patrol_target: Some((2, 2)),
+                next_patrol_tick: 0,
+            });
+            npcs.push(NpcInstance {
+                id: 7003,
+                world: 25,
+                template: 42,
+                name: "otherworld".into(),
+                script: r"\script\keep.lua".into(),
+                kind: 3,
+                level: 7,
+                cur_frame: 0,
+                spawn_x: 500,
+                spawn_y: 500,
+                x: 510,
+                y: 510,
+                hp: 5,
+                hp_max: 50,
+                exp: 0,
+                ar: 0,
+                def: 0,
+                min_dmg: 0,
+                max_dmg: 0,
+                walk_speed: 4,
+                revive_ticks: 360,
+                has_drops: false,
+                state: NpcState::Walk,
+                aggro: Some("hero".into()),
+                next_attack_tick: 0,
+                patrol_target: Some((3, 3)),
+                next_patrol_tick: 0,
+            });
         }
         let mut pv = ScriptPlayerView {
             name: "Hero".into(),
@@ -5203,7 +5257,134 @@ end\n",
             assert_eq!((dead.x, dead.y), (300, 400));
             assert!(dead.aggro.is_none());
             assert!(dead.patrol_target.is_none());
+
+            let hurt = npcs.iter().find(|n| n.id == 7002).expect("living hurt npc");
+            assert_eq!(hurt.state, NpcState::Stand, "living hurt npc resets to Stand");
+            assert_eq!(hurt.hp, hurt.hp_max, "living hurt npc heals to full");
+            assert_eq!((hurt.x, hurt.y), (320, 420), "living moved npc returns to spawn");
+            assert!(hurt.aggro.is_none());
+            assert!(hurt.patrol_target.is_none());
+            assert_eq!(hurt.script, r"\script\keep.lua", "template script is preserved");
+            assert_eq!((hurt.kind, hurt.level, hurt.template), (3, 7, 42));
+
+            let other = npcs.iter().find(|n| n.id == 7003).expect("other world npc");
+            assert_eq!(other.state, NpcState::Walk, "other world NPC untouched");
+            assert_eq!(other.hp, 5);
+            assert_eq!((other.x, other.y), (510, 510));
+            assert!(other.aggro.is_some());
+            assert!(other.patrol_target.is_some());
         }
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[test]
+    fn mission_same_id_in_two_worlds_keeps_values_timers_and_messages_separate() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-mission-worlds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/wt.lua"),
+            "function OnTimer()\n\
+SetMissionV(1, GetMissionV(1) + 1)\n\
+Msg2MSAll(1, 'w'..GetMissionV(1))\n\
+end\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        world.player_tables.timer_scripts = Arc::new(HashMap::from([(9, r"\script\wt.lua".to_string())]));
+
+        let _a = enter_role(&world, "wa", "WorldA");
+        let _b = enter_role(&world, "wb", "WorldB");
+        let ida = with_role(&world, "wa", |r| r.character_id) as u64;
+        let idb = with_role(&world, "wb", |r| r.character_id) as u64;
+        with_role(&world, "wb", |r| r.world = 25);
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(53, 1, 1, 0);
+            missions.start_timer(53, 1, 9, 10, 100);
+            missions.add_player(53, 1, ida, 1);
+            missions.set_value(25, 1, 1, 10);
+            missions.start_timer(25, 1, 9, 10, 100);
+            missions.add_player(25, 1, idb, 1);
+        }
+        world.frames.store(110, Ordering::Relaxed);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_mission_timers(&world, &mut accounts, 110);
+        }
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(53, 1, 1), 1);
+            assert_eq!(missions.get_value(25, 1, 1), 11);
+            assert_eq!(missions.next_player(53, 1, 0, 0), (1, ida));
+            assert_eq!(missions.next_player(25, 1, 0, 0), (1, idb));
+        }
+        assert_eq!(with_role(&world, "wa", |r| r.pending_msgs.clone()), vec!["w1"]);
+        assert_eq!(with_role(&world, "wb", |r| r.pending_msgs.clone()), vec!["w11"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn add_npc_talker_copies_action_script_and_talks_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        let real_npcs = world
+            .root
+            .lock()
+            .expect("root")
+            .read(r"\settings\NpcS.txt")
+            .expect("real NpcS.txt");
+        let text = jx_data::decode_gbk(&real_npcs);
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let header: Vec<&str> = lines[0].split('\t').collect();
+        let action_col = header
+            .iter()
+            .position(|name| *name == "ActionScript")
+            .expect("ActionScript column in real NpcS.txt header");
+        let kind_col = header.iter().position(|name| *name == "Kind").expect("Kind column");
+        let name_col = header.iter().position(|name| *name == "Name").expect("Name column");
+        let mut row: Vec<String> = lines[1].split('\t').map(str::to_string).collect();
+        row[name_col] = "Talker".to_string();
+        row[kind_col] = "3".to_string();
+        row[action_col] = r"\script\talker.lua".to_string();
+        lines[1] = row.join("\t");
+        let dir = std::env::temp_dir().join(format!("jx-npc-talker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("settings")).expect("mkdir settings");
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir script");
+        std::fs::write(dir.join("settings/NpcS.txt"), lines.join("\n")).expect("write NpcS");
+        std::fs::write(
+            dir.join("script/talker.lua"),
+            "function spawn() local i = AddNpc(0, 1, 53, 50432, 100864); Msg2Player(i) end\n\
+             function main() Msg2Player('talker ok') end\n",
+        )
+        .expect("write script");
+        let root = DataRoot::open(&dir).expect("temp root");
+        world.npc_templates = NpcTemplateTable::load(&root);
+        *world.root.lock().expect("root") = root;
+
+        let mut pv = ScriptPlayerView {
+            name: "Hero".into(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&world.player_tables),
+            now: 100,
+        };
+        let out = run_view_script(&world, &mut pv, r"\script\talker.lua", "spawn", None)
+            .expect("spawn script");
+        let added_id = out.added_npcs.first().expect("AddNpc request").id;
+        {
+            let npcs = world.npcs.lock().expect("npcs");
+            let added = npcs.iter().find(|n| n.id == added_id).expect("added npc");
+            assert_eq!(added.script, r"\script\talker.lua");
+            assert_eq!(added.kind, 3);
+            assert_eq!(added.name, "Talker");
+        }
+        let mut session = enter_role(&world, "talker", "Hero");
+        let reply = command(&format!("talk {added_id}"), &mut session, &world);
+        assert!(reply.contains("msg talker ok"), "{reply}");
+        assert!(reply.ends_with("ok talk\n"), "{reply}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
 }
