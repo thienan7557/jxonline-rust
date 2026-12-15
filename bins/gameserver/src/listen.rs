@@ -3686,7 +3686,7 @@ mod tests {
         for id in [43u16, 44, 45, 46] {
             assert!(has(&at10, id), "lv10 missing {id}: {at10:?}");
         }
-        for id in [47u16, 48] {
+        for id in [47u16, 48, 49] {
             assert!(!has(&at10, id), "lv10 must not have {id}: {at10:?}");
         }
         {
@@ -3702,28 +3702,29 @@ mod tests {
         set_state(&world, 19, 0);
         command("talk 9100", &mut session, &world);
         assert!(!has(&skills(&world), 47), "lv19 must not learn 47");
+        assert!(!has(&skills(&world), 49), "lv19 must not learn 49");
 
-        set_state(&world, 20, 6);
+        set_state(&world, 20, 7);
         let out = command("talk 9100", &mut session, &world);
         assert!(out.ends_with("ok talk\n"), "{out}");
         assert!(out.contains("skills_end"), "client must get the skill list: {out}");
         let at20 = skills(&world);
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             assert_eq!(at20.iter().filter(|s| s.0 == id).count(), 1, "{id}: {at20:?}");
         }
         let again = command("talk 9100", &mut session, &world);
         assert!(again.ends_with("ok talk\n"), "{again}");
         assert_eq!(skills(&world), at20);
 
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             let out = command(&format!("addskill {id}"), &mut session, &world);
             assert!(out.contains(&format!("ok addskill {id}")), "{out}");
         }
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             assert_eq!(skills(&world).iter().find(|s| s.0 == id).map(|s| s.1), Some(1), "{id}");
         }
 
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             set_state(&world, 20, 0);
             let out = command(&format!("attack 9101 {id}"), &mut session, &world);
             assert!(!out.contains("skill_not_learned"), "skill {id}: {out}");

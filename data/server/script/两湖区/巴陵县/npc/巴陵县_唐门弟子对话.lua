@@ -93,8 +93,9 @@ function LearnTangmenSkills()
 		{46, 10, "刀刃机关"},
 		{47, 20, "夺魂镖"},
 		{48, 20, "心眼"},
+		{49, 20, "地焰机关"},
 	}
-	for i = 1, 6 do
+	for i = 1, 7 do
 		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
 			AddMagic(tbSkill[i][1])
 			Msg2Player("学会唐门技能“"..tbSkill[i][3].."”。")

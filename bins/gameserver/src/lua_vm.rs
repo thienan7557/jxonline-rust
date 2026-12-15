@@ -2000,7 +2000,7 @@ mod tests {
         for id in [43u16, 44, 45, 46] {
             assert_eq!(pv10.stats.have_magic(id), 0, "skill {id} learned at lv10");
         }
-        for id in [47u16, 48] {
+        for id in [47u16, 48, 49] {
             assert_eq!(pv10.stats.have_magic(id), -1, "skill {id} must wait for lv20");
         }
         let count = |pv: &ScriptPlayerView, id: u16| pv.stats.skills.iter().filter(|s| s.id == id).count();
@@ -2016,28 +2016,30 @@ mod tests {
             }
             assert_eq!(pv10.stats.have_magic(47), -1);
             assert_eq!(pv10.stats.have_magic(48), -1);
+            assert_eq!(pv10.stats.have_magic(49), -1);
         }
 
-        // 4. Level 20, talk again -> 47 and 48 added, once
+        // 4. Level 20, talk again -> 47, 48 and 49 added, once
         pv10.stats.level = 20;
         pv10.stats.learn_magic(45, 3);
         let at20 = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
         assert!(at20.skills_changed);
-        assert_eq!(at20.messages.len(), 2, "{:?}", at20.messages);
+        assert_eq!(at20.messages.len(), 3, "{:?}", at20.messages);
         assert!(at20.messages.iter().any(|m| m.contains("Đoạt Hồn Tiêu")));
         assert!(at20.messages.iter().any(|m| m.contains("Tâm Nhãn")));
-        for id in [47u16, 48] {
+        assert!(at20.messages.iter().any(|m| m.contains("Địa Diễm Cơ Quan")));
+        for id in [47u16, 48, 49] {
             assert_eq!(pv10.stats.have_magic(id), 0);
         }
         assert_eq!(pv10.stats.have_magic(45), 3, "existing skill level must be kept");
         let again20 = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
         assert!(!again20.skills_changed);
         assert!(again20.messages.is_empty());
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             assert_eq!(count(&pv10, id), 1, "skill {id} duplicated");
         }
 
-        // 5. Joining directly at lv20 learns all six at once
+        // 5. Joining directly at lv20 learns all seven at once
         let mut pv20 = ScriptPlayerView {
             name: String::new(),
             world: 53,
@@ -2052,7 +2054,7 @@ mod tests {
         };
         run_script(&root, &tables, &loaded_worlds, script, "go", &mut pv20).unwrap();
         assert_eq!(pv20.stats.faction, "唐门");
-        for id in [43u16, 44, 45, 46, 47, 48] {
+        for id in [43u16, 44, 45, 46, 47, 48, 49] {
             assert_eq!(pv20.stats.have_magic(id), 0, "skill {id}");
         }
 
