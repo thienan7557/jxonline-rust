@@ -10,6 +10,7 @@ if (GetFaction() ~= "") then						--如果玩家已经属于某一门派
 		Say("唐门侍卫：本门行事虽然不拘常规，但是也不会欺负弱质女子。", 0)
 	end
 	if (GetFaction() == "唐门") then				
+		LearnTangmenSkills()
 		Say("唐门侍卫：掌门派你来是有什么吩咐吗？", 0)
 	end
 	if (GetFaction() == "五毒教") then				
@@ -77,8 +78,26 @@ SetTask(2, 10)
 SetFaction("唐门")      				--玩家加入唐门
 SetCamp(3)
 SetCurCamp(3)
-AddMagic(45)
+LearnTangmenSkills()
 SetRank(25)
 Msg2Player("恭喜你加入唐门，先从杂役做起吧！")
-Msg2Player("学会唐门特技“霹雳弹”。")
+end;
+
+
+function LearnTangmenSkills()
+	local nLevel = GetLevel()
+	local tbSkill = {
+		{43, 10, "唐门暗器"},
+		{44, 10, "唐门刀法"},
+		{45, 10, "霹雳弹"},
+		{46, 10, "刀刃机关"},
+		{47, 20, "夺魂镖"},
+		{48, 20, "心眼"},
+	}
+	for i = 1, 6 do
+		if (nLevel >= tbSkill[i][2] and HaveMagic(tbSkill[i][1]) == -1) then
+			AddMagic(tbSkill[i][1])
+			Msg2Player("学会唐门技能“"..tbSkill[i][3].."”。")
+		end
+	end
 end;

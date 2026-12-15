@@ -3226,6 +3226,101 @@ mod tests {
     }
 
     #[test]
+    fn tangmen_disciple_learns_all_skills_over_protocol_and_can_attack_with_them() {
+        let Some(world) = test_world() else { return };
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            npcs.push(script_npc(9100, r"\script\两湖区\巴陵县\npc\巴陵县_唐门弟子对话.lua"));
+            let mut dummy = script_npc(9101, "");
+            dummy.kind = 0;
+            dummy.hp = 1_000_000;
+            dummy.hp_max = 1_000_000;
+            npcs.push(dummy);
+        }
+        let mut session = Session::default();
+        assert_eq!(command("register tm pw", &mut session, &world), "ok register\n");
+        assert_eq!(command("login tm pw", &mut session, &world), "ok\n");
+        let created = command("createchar Tm 1 0", &mut session, &world);
+        assert!(created.contains("ok createchar"), "{created}");
+        let sel = command("selectchar Tm", &mut session, &world);
+        assert!(sel.starts_with("ok "), "{sel}");
+
+        let skills = |world: &World| -> Vec<(u16, i32)> {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get("tm").and_then(|a| a.role.as_ref()).expect("role");
+            let mut v: Vec<(u16, i32)> = role.stats.skills.iter().map(|s| (s.id, s.level)).collect();
+            v.sort();
+            v
+        };
+        let set_state = |world: &World, level: i32, points: i32| {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get_mut("tm").and_then(|a| a.role.as_mut()).expect("role");
+            role.stats.level = level;
+            role.stats.skill_points = points;
+            role.stats.fight_state = 1;
+            role.stats.mana = 100;
+            role.stats.mana_max = 100;
+        };
+        let has = |v: &[(u16, i32)], id: u16| v.iter().any(|s| s.0 == id);
+
+        set_state(&world, 10, 0);
+        assert_eq!(command("attack 9101 47", &mut session, &world), "fail skill_not_learned\n");
+        for i in 0..5 {
+            let out = command(if i == 0 { "talk 9100" } else { "choose 0" }, &mut session, &world);
+            assert!(out.contains("ok talk") || out.contains("ok choose"), "{out}");
+        }
+        let at10 = skills(&world);
+        for id in [43u16, 44, 45, 46] {
+            assert!(has(&at10, id), "lv10 missing {id}: {at10:?}");
+        }
+        for id in [47u16, 48] {
+            assert!(!has(&at10, id), "lv10 must not have {id}: {at10:?}");
+        }
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts.get("tm").and_then(|a| a.role.as_ref()).expect("role");
+            assert_eq!(role.stats.faction, "唐门");
+        }
+
+        let out = command("talk 9100", &mut session, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        assert_eq!(skills(&world), at10, "repeat talk at lv10 must change nothing");
+
+        set_state(&world, 19, 0);
+        command("talk 9100", &mut session, &world);
+        assert!(!has(&skills(&world), 47), "lv19 must not learn 47");
+
+        set_state(&world, 20, 6);
+        let out = command("talk 9100", &mut session, &world);
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        assert!(out.contains("skills_end"), "client must get the skill list: {out}");
+        let at20 = skills(&world);
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            assert_eq!(at20.iter().filter(|s| s.0 == id).count(), 1, "{id}: {at20:?}");
+        }
+        let again = command("talk 9100", &mut session, &world);
+        assert!(again.ends_with("ok talk\n"), "{again}");
+        assert_eq!(skills(&world), at20);
+
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            let out = command(&format!("addskill {id}"), &mut session, &world);
+            assert!(out.contains(&format!("ok addskill {id}")), "{out}");
+        }
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            assert_eq!(skills(&world).iter().find(|s| s.0 == id).map(|s| s.1), Some(1), "{id}");
+        }
+
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            set_state(&world, 20, 0);
+            let out = command(&format!("attack 9101 {id}"), &mut session, &world);
+            assert!(!out.contains("skill_not_learned"), "skill {id}: {out}");
+            if id == 45 || id == 47 {
+                assert!(out.contains("ok attack 9101"), "active skill {id}: {out}");
+            }
+        }
+    }
+
+    #[test]
     fn dev_enabled_requires_exactly_one() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("JX_DEV");

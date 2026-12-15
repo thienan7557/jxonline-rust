@@ -1109,6 +1109,78 @@ mod tests {
         assert!(out_go.skills_changed);
         assert_eq!(pv10.stats.have_magic(45), 0);
         assert!(out_go.messages.iter().any(|m| m.contains("唐门") || m.contains("霹雳弹")));
+        for id in [43u16, 44, 45, 46] {
+            assert_eq!(pv10.stats.have_magic(id), 0, "skill {id} learned at lv10");
+        }
+        for id in [47u16, 48] {
+            assert_eq!(pv10.stats.have_magic(id), -1, "skill {id} must wait for lv20");
+        }
+        let count = |pv: &ScriptPlayerView, id: u16| pv.stats.skills.iter().filter(|s| s.id == id).count();
+
+        // 3. Repeat talk at lv10 and lv15: nothing new, no duplicates
+        for lvl in [10, 15] {
+            pv10.stats.level = lvl;
+            let again = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
+            assert!(!again.skills_changed, "lv{lvl} repeat must not change skills");
+            assert!(matches!(again.dialog, Some(LuaDialog::Select { .. })));
+            for id in [43u16, 44, 45, 46] {
+                assert_eq!(count(&pv10, id), 1);
+            }
+            assert_eq!(pv10.stats.have_magic(47), -1);
+            assert_eq!(pv10.stats.have_magic(48), -1);
+        }
+
+        // 4. Level 20, talk again -> 47 and 48 added, once
+        pv10.stats.level = 20;
+        pv10.stats.learn_magic(45, 3);
+        let at20 = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
+        assert!(at20.skills_changed);
+        assert_eq!(at20.messages.len(), 2, "{:?}", at20.messages);
+        assert!(at20.messages.iter().any(|m| m.contains("夺魂镖")));
+        assert!(at20.messages.iter().any(|m| m.contains("心眼")));
+        for id in [47u16, 48] {
+            assert_eq!(pv10.stats.have_magic(id), 0);
+        }
+        assert_eq!(pv10.stats.have_magic(45), 3, "existing skill level must be kept");
+        let again20 = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pv10).unwrap();
+        assert!(!again20.skills_changed);
+        assert!(again20.messages.is_empty());
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            assert_eq!(count(&pv10, id), 1, "skill {id} duplicated");
+        }
+
+        // 5. Joining directly at lv20 learns all six at once
+        let mut pv20 = ScriptPlayerView {
+            world: 53,
+            x: 50432,
+            y: 100864,
+            stats: {
+                let mut s = CharacterStats::new_wood(&tables);
+                s.level = 20;
+                s
+            },
+        };
+        run_script(&root, &tables, &loaded_worlds, script, "go", &mut pv20).unwrap();
+        assert_eq!(pv20.stats.faction, "唐门");
+        for id in [43u16, 44, 45, 46, 47, 48] {
+            assert_eq!(pv20.stats.have_magic(id), 0, "skill {id}");
+        }
+
+        // 6. Other-faction player never gets Tangmen skills from the faction branch
+        let mut pvo = ScriptPlayerView {
+            world: 53,
+            x: 50432,
+            y: 100864,
+            stats: {
+                let mut s = CharacterStats::new_wood(&tables);
+                s.level = 30;
+                s.faction = "少林派".into();
+                s
+            },
+        };
+        let out_o = run_script(&root, &tables, &loaded_worlds, script, "main", &mut pvo).unwrap();
+        assert!(!out_o.skills_changed);
+        assert_eq!(pvo.stats.have_magic(43), -1);
     }
 
     #[test]

@@ -322,3 +322,34 @@ Lệnh đếm: `iconv -f GB18030 -t UTF-8 data/server/settings/<File>.txt | tr -
 - **Ảnh** (local, `out/` đã gitignore, không commit): `out/shots/m2-tangmen-mapname.png` — 800x600, nhân vật `TestHero` đứng ở Đường Môn (world 25, tọa độ `127424, 167520` = 3982, 5235 × 32), minimap/title hiện `Đường Môn` dưới tọa độ `1274, 1675`, không còn `唐门`.
   - Cách đặt nhân vật: sao lưu DB thật sang file tạm (`JX_DB_PATH=<tạm>/server.sqlite`), sửa trực tiếp trong DB tạm `characters.world=25, x=127424, y=167520` cho `TestHero` (không đụng `data/server.sqlite`), không dùng warp giao thức.
   - Ghi chú chụp: màn hình máy đang khóa nên `JX_SHOT` mặc định (surface cửa sổ) ra ảnh đen; đã dùng hook local tạm thời trong `main.rs` (camera `RenderTarget::Image` offscreen + `IsDefaultUiCamera`, env `JX_OFFSCREEN=800x600`) để lấy đúng frame render của client thật, sau đó khôi phục `main.rs` (không nằm trong commit).
+
+## M2.4 — Đường Môn học đủ chiêu tới lv20
+
+### Cơ chế học chiêu (không sửa Rust ở tầng engine)
+
+- Script `data/server/script/两湖区/巴陵县/npc/巴陵县_唐门弟子对话.lua` (NPC 唐门侍卫 Ba Lăng; chính script mà test `tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10` chạy) trước đây chỉ `AddMagic(45)` trong `go()`.
+- Engine đã đủ biểu đạt: `AddMagic(<id số>)` → `cb_add_magic` (`lua_vm.rs`) gọi `stats.learn_magic(id, level)` với level mặc định 0 (đặt `skills_changed` để `emit_script_outcome` gửi lại danh sách chiêu); `HaveMagic(id)` trả `-1` nếu chưa có, ngược lại là cấp hiện tại (0 = đã học nhưng chưa cộng điểm). Dùng `HaveMagic(id) == -1` làm cơ chế chống học trùng; `learn_magic` cũng không nhân bản dòng (giữ `max` cấp) nên gọi lại không làm mất cấp đã cộng.
+- Sửa script: thêm hàm `LearnTangmenSkills()` (bảng `{id, cấp yêu cầu, tên}`): học chiêu nào chưa có mà `GetLevel()` đạt mốc, mỗi chiêu mới một `Msg2Player`. Được gọi ở (1) `go()` thay `AddMagic(45)` và dòng `Msg2Player` “霹雳弹” cứng (nay thông báo theo từng chiêu); (2) nhánh `GetFaction() == "唐门"` của `main()` nên đệ tử đã vào phái chỉ cần nói chuyện lại với 唐门侍卫 khi đủ cấp (kể cả nhân vật cũ chỉ có chiêu 45 sẽ được bù 43/44/46). Hành vi chặn dưới lv10, điều kiện Mộc hệ, nhãn nội bộ `"唐门"`, `SetTask/SetFaction/SetCamp/SetRank/NewWorld` giữ nguyên.
+
+### Danh sách chiêu theo mốc (chốt theo `data/server/settings/Skills.txt` của repo)
+
+| Mốc | Id | Tên | SkillStyle / LRSkill | Loại |
+|---|---|---|---|---|
+| lv10 | 43 | 唐门暗器 | 3 / 3 | bị động (không target, AttackRadius 0, DoHurt 0) |
+| lv10 | 44 | 唐门刀法 | 3 / 3 | bị động |
+| lv10 | 45 | 霹雳弹 | 0 / 0, TargetEnemy 1, bán kính 400 | chủ động (tấn công) |
+| lv10 | 46 | 刀刃机关 | 4 / 2, bán kính 180 | chủ động kiểu bẫy (đặt xuống đất, `LvlSetScript` 夹子) |
+| lv20 | 47 | 夺魂镖 | 0 / 0, TargetEnemy 1, bán kính 450, EqtLimit 100, HorseLimit 1 | chủ động (tấn công; bản gốc yêu cầu vũ khí phi tiêu) |
+| lv20 | 48 | 心眼 | 3 / 3 | bị động |
+
+Chiêu học ở cấp 0 và phải cộng điểm kỹ năng (`addskill <id>` → `add_skill`: cần `skill_points ≥ 1`, `level ≥ ReqLevel`, cấp chiêu kế tiếp ≤ `level - ReqLevel + 1` và ≤ `MaxLevel`) mới dùng được; `attack <npc> <skill>` đòi `have_magic(skill) ≥ 1`, nếu không trả `fail skill_not_learned`.
+
+### Sửa file GB18030
+
+- Script là GB18030 + CRLF, không phải UTF-8. Không dùng editor: file được decode `gb18030` → sửa chuỗi (kèm `\r\n`, mỗi chuỗi thay thế khẳng định chỉ khớp đúng 1 chỗ) → encode lại `gb18030` → ghi bytes. Trước khi ghi: kiểm `bytes_gốc.decode('gb18030').encode('gb18030') == bytes_gốc` (round-trip nguyên vẹn, nên mọi byte không đụng tới giữ nguyên) và sau khi ghi `decode(encode(x)) == x`. File cuối: không hợp lệ UTF-8 (đúng là GB18030), 3425 byte, không có LF trần. `git diff` chỉ hiện đúng các dòng mong muốn (3 vùng).
+
+### Test
+
+- `lua_vm::tests::tangmen_script_blocks_under_lv10_and_teaches_skill_45_at_lv10` (giữ nguyên các khẳng định cũ, thêm): lv10 nhập phái → có {43,44,45,46}, chưa có {47,48}; nói chuyện lặp ở lv10/lv15 → không đổi kỹ năng, không trùng; lv20 nói lại → thêm đúng {47,48} (2 thông báo), giữ cấp 45 đã cộng, nói tiếp lần nữa không có gì mới; nhập thẳng ở lv20 (`go`) → đủ 6 chiêu; người đã thuộc phái khác (少林派) lv30 không được chiêu 唐门.
+- `listen::tests::tangmen_disciple_learns_all_skills_over_protocol_and_can_attack_with_them` (giao thức thật `talk`/`choose`/`addskill`/`attack`, World mẫu, NPC thật 唐门侍卫 + mục tiêu hostile hp lớn): chưa học → `attack ... 47` = `fail skill_not_learned`; nhập phái lv10 qua 5 bước hội thoại → đủ {43,44,45,46}, `faction=唐门`; lv19 chưa có 47; lv20 nói lại → phản hồi chứa `skills_end` (client nhận danh sách), đủ 6 chiêu, mỗi chiêu 1 bản, nói lặp không đổi; `addskill` từng chiêu → mỗi chiêu cấp 1; `attack` bằng cả 6 chiêu không trả `skill_not_learned`, và chiêu chủ động 45, 47 trả `ok attack 9101`. Đã kiểm: khôi phục script gốc thì cả hai test fail.
+- Giới hạn: đường `attack` của server hiện KHÔNG phân biệt chiêu bị động/bẫy — mọi chiêu đã học (trừ 210) đều đánh được và gây `base_dmg + cấp*8` với 4 mana. Nên 43/44/46/48 “đánh được” chỉ theo nghĩa server không từ chối; chiêu thật sự tấn công là 45 và 47 (kiểm bằng `ok attack`). Chưa sửa (ngoài phạm vi: cần phân loại SkillStyle/hệ chiêu ở bước combat), không có kiểm tra `EqtLimit`/`HorseLimit` của 47. Cấu hình `Skills.txt` của chiêu 43–48 và công thức cấp (`script/skill/tangmeng`) không đổi.
