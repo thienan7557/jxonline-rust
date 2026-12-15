@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 use jx_data::DataRoot;
 
 use crate::combat::{
-    build_npcs, check_hit_target, damage_roll, scene_dist, skill_formula_damage, tick_npcs, NpcInstance, NpcState,
-    NpcTemplateTable,
+    build_dynamic_npc, build_npcs, check_hit_target, damage_roll, scene_dist, skill_formula_damage, tick_npcs,
+    NpcInstance, NpcState, NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
-use crate::lua_vm::{run_script_with_items, ItemGrantEnv, LuaDialog, ScriptOutcome, ScriptPlayerView};
+use crate::lua_vm::{
+    run_script_with_env, ItemGrantEnv, LuaDialog, MissionState, ScriptOutcome, ScriptPlayerView, ScriptWorldEnv,
+};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
@@ -79,10 +81,15 @@ struct World {
     player_tables: PlayerTables,
     loaded_worlds: HashMap<i32, (i32, i32)>,
     /// Strictly lock `accounts` BEFORE `npcs` BEFORE `ground_items`.
+    /// Lock order with mission state: `accounts` -> `root` -> `missions` -> `npcs`.
     npcs: Mutex<Vec<NpcInstance>>,
+    npc_templates: NpcTemplateTable,
     item_catalog: ItemCatalog,
     ground_items: Mutex<Vec<GroundItem>>,
     next_uid: AtomicU32,
+    next_npc_id: AtomicU32,
+    /// World-level mission state (MissionV, mission timers, mission player list).
+    missions: Mutex<MissionState>,
     /// (world, region x, region y) -> obstacle kinds
     obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles>,
     /// (world, cell gx, cell gy) -> trap script ID
@@ -293,6 +300,12 @@ pub fn serve(
     let templates = NpcTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
     let npc_instances = build_npcs(&root, maps, &templates);
+    let next_npc_id = npc_instances
+        .iter()
+        .map(|n| n.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
     let loaded_worlds: HashMap<i32, (i32, i32)> = maps
         .iter()
         .map(|m| (m.id, (m.spawn_x, m.spawn_y)))
@@ -338,9 +351,12 @@ pub fn serve(
         safe_zones,
         toggle_gate_tids,
         npcs: Mutex::new(npc_instances),
+        npc_templates: templates,
         item_catalog,
         ground_items: Mutex::new(Vec::new()),
         next_uid: AtomicU32::new(1),
+        next_npc_id: AtomicU32::new(next_npc_id),
+        missions: Mutex::new(MissionState::default()),
     });
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     listener.set_nonblocking(true)?;
@@ -398,6 +414,7 @@ pub fn serve(
                 }
             }
             tick_role_timers(&world, &mut accounts, now);
+            tick_mission_timers(&world, &mut accounts, now);
             {
                 let mut npcs = world.npcs.lock().expect("npcs");
                 tick_npcs(
@@ -856,6 +873,7 @@ fn run_role_script(
             .and_then(|a| a.role.as_ref())
             .ok_or_else(|| "enter first".to_string())?;
         ScriptPlayerView {
+            name: role.name.clone(),
             world: role.world,
             x: role.x,
             y: role.y,
@@ -864,6 +882,10 @@ fn run_role_script(
         }
     };
     let outcome = run_view_script(world, &mut pv, script, func, sel)?;
+    if !outcome.mission_messages.is_empty() {
+        let mut accounts = world.accounts.lock().expect("accounts");
+        deliver_mission_messages(world, &mut accounts, &outcome.mission_messages);
+    }
     Ok((
         outcome,
         RoleSnapshot {
@@ -875,6 +897,80 @@ fn run_role_script(
     ))
 }
 
+fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
+    if !outcome.added_npcs.is_empty() {
+        let built: Vec<NpcInstance> = {
+            let root = world.root.lock().expect("root");
+            outcome
+                .added_npcs
+                .iter()
+                .filter_map(|req| {
+                    build_dynamic_npc(
+                        req.id,
+                        req.template,
+                        req.level,
+                        req.world,
+                        req.x,
+                        req.y,
+                        &root,
+                        &world.npc_templates,
+                    )
+                })
+                .collect()
+        };
+        if !built.is_empty() {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            for npc in built {
+                if !npcs.iter().any(|existing| existing.id == npc.id) {
+                    npcs.push(npc);
+                }
+            }
+        }
+    }
+    for &world_id in &outcome.revive_all_worlds {
+        let mut npcs = world.npcs.lock().expect("npcs");
+        for npc in npcs.iter_mut() {
+            if npc.world == world_id && matches!(npc.state, NpcState::Dead { .. }) {
+                npc.hp = npc.hp_max;
+                npc.x = npc.spawn_x;
+                npc.y = npc.spawn_y;
+                npc.aggro = None;
+                npc.patrol_target = None;
+                npc.next_patrol_tick = now.saturating_add(54);
+                npc.state = NpcState::Stand;
+            }
+        }
+    }
+}
+
+fn deliver_mission_messages(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    msgs: &[(i32, String)],
+) {
+    if msgs.is_empty() {
+        return;
+    }
+    let missions = world.missions.lock().expect("missions");
+    for (mission_id, text) in msgs {
+        let (mission_world, recipients) = missions.recipients(*mission_id);
+        if recipients.is_empty() {
+            continue;
+        }
+        for acc in accounts.values_mut() {
+            let Some(role) = acc.role.as_mut() else {
+                continue;
+            };
+            if (mission_world == 0 || role.world == mission_world)
+                && recipients.contains(&(role.character_id as u64))
+            {
+                role.pending_msgs.push(text.clone());
+                role.stat_dirty = true;
+            }
+        }
+    }
+}
+
 fn run_view_script(
     world: &World,
     pv: &mut ScriptPlayerView,
@@ -884,7 +980,8 @@ fn run_view_script(
 ) -> Result<ScriptOutcome, String> {
     let mut outcome = {
         let root = world.root.lock().expect("root");
-        run_script_with_items(
+        let mut missions = world.missions.lock().expect("missions");
+        run_script_with_env(
             &root,
             &world.player_tables,
             &world.loaded_worlds,
@@ -896,8 +993,15 @@ fn run_view_script(
                 catalog: &world.item_catalog,
                 next_uid: &world.next_uid,
             }),
+            ScriptWorldEnv {
+                missions: &mut missions,
+                mission_id: 1,
+                npc_templates: Some(&world.npc_templates),
+                next_npc_id: Some(&world.next_npc_id),
+            },
         )?
     };
+    apply_world_effects(world, &mut outcome, pv.now);
     if outcome.warped.is_some() {
         let pos = playable_position(world, pv.world, pv.x, pv.y);
         (pv.world, pv.x, pv.y) = pos;
@@ -907,6 +1011,7 @@ fn run_view_script(
 }
 
 fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
+    let mut pending_mission_msgs: Vec<(i32, String)> = Vec::new();
     for acc in accounts.values_mut() {
         let Some(role) = acc.role.as_mut() else {
             continue;
@@ -924,6 +1029,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             continue;
         };
         let mut pv = ScriptPlayerView {
+            name: role.name.clone(),
             world: role.world,
             x: role.x,
             y: role.y,
@@ -937,6 +1043,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
                 continue;
             }
         };
+        pending_mission_msgs.extend(outcome.mission_messages.iter().cloned());
         role.world = pv.world;
         role.x = pv.x;
         role.y = pv.y;
@@ -964,6 +1071,70 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             role.pending_warp = Some(pos);
         }
         role.stat_dirty = true;
+    }
+    deliver_mission_messages(world, accounts, &pending_mission_msgs);
+}
+
+fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
+    let due = {
+        let mut missions = world.missions.lock().expect("missions");
+        missions.due_timers(now)
+    };
+    for (mission_id, timer_id) in due {
+        let still_armed = {
+            let missions = world.missions.lock().expect("missions");
+            missions.has_timer(mission_id, timer_id)
+        };
+        if !still_armed {
+            continue;
+        }
+        let Some(script) = world.player_tables.timer_scripts.get(&timer_id).cloned() else {
+            eprintln!("mission {mission_id} timer {timer_id} has no TimerTask.txt script");
+            continue;
+        };
+        let world_id = {
+            let missions = world.missions.lock().expect("missions");
+            missions.mission(mission_id).map_or(0, |m| m.world)
+        };
+        let mut pv = ScriptPlayerView {
+            name: String::new(),
+            world: world_id,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&world.player_tables),
+            now,
+        };
+        let mut outcome = {
+            let root = world.root.lock().expect("root");
+            let mut missions = world.missions.lock().expect("missions");
+            match run_script_with_env(
+                &root,
+                &world.player_tables,
+                &world.loaded_worlds,
+                &script,
+                "OnTimer",
+                None,
+                &mut pv,
+                Some(ItemGrantEnv {
+                    catalog: &world.item_catalog,
+                    next_uid: &world.next_uid,
+                }),
+                ScriptWorldEnv {
+                    missions: &mut missions,
+                    mission_id,
+                    npc_templates: Some(&world.npc_templates),
+                    next_npc_id: Some(&world.next_npc_id),
+                },
+            ) {
+                Ok(outcome) => outcome,
+                Err(e) => {
+                    eprintln!("mission {mission_id} timer {timer_id} script {script}: {e}");
+                    continue;
+                }
+            }
+        };
+        apply_world_effects(world, &mut outcome, now);
+        deliver_mission_messages(world, accounts, &outcome.mission_messages);
     }
 }
 
@@ -2651,6 +2822,7 @@ mod tests {
         let root = DataRoot::open(path).ok()?;
         let player_tables = PlayerTables::load(&root);
         let item_catalog = ItemCatalog::load(&root);
+        let npc_templates = NpcTemplateTable::load(&root);
         let mut obstacles = HashMap::new();
         for &(x, y) in &[(50432, 100864), (50464, 100864)] {
             let ((rx, ry), _) = jx_data::locate(x, y);
@@ -2674,9 +2846,12 @@ mod tests {
             safe_zones: HashMap::new(),
             toggle_gate_tids: HashSet::new(),
             npcs: Mutex::new(Vec::new()),
+            npc_templates,
             item_catalog,
             ground_items: Mutex::new(Vec::new()),
             next_uid: AtomicU32::new(1),
+            next_npc_id: AtomicU32::new(1),
+            missions: Mutex::new(MissionState::default()),
         })
     }
 
@@ -4859,6 +5034,176 @@ mod tests {
         fire_due_timers(&world, 501);
         assert_eq!(beats("ta"), Some(2), "unknown TimerTask id fires nothing");
         assert_eq!(with_role(&world, "ta", |r| r.stats.timer.map(|t| t.deadline)), Some(506));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mission_timer_tick_rearms_to_players_in_same_world_and_stops() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-mission-timer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/mt.lua"),
+            "function OnTimer()\n\
+SetMissionV(1, GetMissionV(1) + 1)\n\
+Msg2MSAll(1, 'beat'..GetMissionV(1)..':'..GetMSRestTime(1, 9))\n\
+if GetMissionV(1) >= 2 then StopMissionTimer(1, 9) end\n\
+end\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        world.player_tables.timer_scripts = Arc::new(HashMap::from([(9, r"\script\mt.lua".to_string())]));
+
+        let _a = enter_role(&world, "ma", "MissionA");
+        let _b = enter_role(&world, "mb", "MissionB");
+        let _c = enter_role(&world, "mc", "MissionC");
+        let _d = enter_role(&world, "md", "MissionD");
+        let (ida, idb, idc, idd) = (
+            with_role(&world, "ma", |r| r.character_id) as u64,
+            with_role(&world, "mb", |r| r.character_id) as u64,
+            with_role(&world, "mc", |r| r.character_id) as u64,
+            with_role(&world, "md", |r| r.character_id) as u64,
+        );
+        with_role(&world, "md", |r| r.world = 25);
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(1, 53, 1, 0);
+            missions.start_timer(1, 53, 9, 10, 100);
+            missions.add_player(1, 53, ida, 1);
+            missions.add_player(1, 53, idb, 2);
+            missions.add_player(1, 53, idd, 1);
+        }
+        let fire = |now: u64| {
+            world.frames.store(now, Ordering::Relaxed);
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_mission_timers(&world, &mut accounts, now);
+        };
+
+        fire(109);
+        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 0);
+        assert!(with_role(&world, "ma", |r| r.pending_msgs.is_empty()));
+
+        fire(110);
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(1, 1), 1);
+            let timer = missions
+                .mission(1)
+                .and_then(|m| m.timers.iter().find(|t| t.id == 9))
+                .expect("timer rearmed before callback");
+            assert_eq!((timer.interval, timer.deadline), (10, 120));
+        }
+        assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.clone()), vec!["beat1:10"]);
+        assert_eq!(with_role(&world, "mb", |r| r.pending_msgs.clone()), vec!["beat1:10"]);
+        assert!(with_role(&world, "mc", |r| r.pending_msgs.is_empty()), "role outside mission");
+        assert!(with_role(&world, "md", |r| r.pending_msgs.is_empty()), "role in another world");
+        assert_eq!(idc, 3);
+
+        fire(115);
+        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 1);
+        fire(120);
+        let missions = world.missions.lock().expect("missions");
+        assert_eq!(missions.get_value(1, 1), 2);
+        assert!(
+            !missions.has_timer(1, 9),
+            "StopMissionTimer in callback cancels the timer"
+        );
+        drop(missions);
+        assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.len()), 2);
+        assert_eq!(with_role(&world, "mb", |r| r.pending_msgs.len()), 2);
+        assert!(with_role(&world, "mc", |r| r.pending_msgs.is_empty()));
+        assert!(with_role(&world, "md", |r| r.pending_msgs.is_empty()));
+
+        fire(130);
+        assert_eq!(world.missions.lock().expect("missions").get_value(1, 1), 2);
+        assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.len()), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn add_npc_and_revival_all_npc_update_the_world_npc_list() {
+        let Some(world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-mission-npc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/npc.lua"),
+            "function spawn() local i = AddNpc(0, 5, 53, 100, 200); Msg2Player(i) end\n\
+             function revive() RevivalAllNpc() end\n",
+        )
+        .expect("script");
+        *world.root.lock().expect("root") = DataRoot::open(&dir).expect("temp root");
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            npcs.push(NpcInstance {
+                id: 7001,
+                world: 53,
+                template: 0,
+                name: "dead".into(),
+                script: String::new(),
+                kind: 0,
+                level: 1,
+                cur_frame: 0,
+                spawn_x: 300,
+                spawn_y: 400,
+                x: 310,
+                y: 410,
+                hp: 0,
+                hp_max: 50,
+                exp: 0,
+                ar: 0,
+                def: 0,
+                min_dmg: 0,
+                max_dmg: 0,
+                walk_speed: 4,
+                revive_ticks: 360,
+                has_drops: false,
+                state: NpcState::Dead {
+                    death_tick: 1,
+                    revive_at: 9999,
+                },
+                aggro: Some("hero".into()),
+                next_attack_tick: 0,
+                patrol_target: Some((1, 1)),
+                next_patrol_tick: 0,
+            });
+        }
+        let mut pv = ScriptPlayerView {
+            name: "Hero".into(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&world.player_tables),
+            now: 100,
+        };
+        let script = r"\script\npc.lua";
+        let out = run_view_script(&world, &mut pv, script, "spawn", None).expect("spawn script");
+        assert_eq!(out.added_npcs.len(), 1);
+        let added_id = out.added_npcs[0].id;
+        assert!(added_id > 0);
+        {
+            let npcs = world.npcs.lock().expect("npcs");
+            let added = npcs
+                .iter()
+                .find(|n| n.id == added_id)
+                .expect("added npc appears in world list");
+            assert_eq!((added.template, added.level, added.world), (0, 5, 53));
+            assert_eq!((added.x, added.y), (100, 200));
+            assert_eq!(added.state, NpcState::Stand);
+            assert_eq!(added.name, "东北虎");
+        }
+        let out = run_view_script(&world, &mut pv, script, "revive", None).expect("revive script");
+        assert_eq!(out.revive_all_worlds, vec![53]);
+        {
+            let npcs = world.npcs.lock().expect("npcs");
+            let dead = npcs.iter().find(|n| n.id == 7001).expect("dead npc");
+            assert_eq!(dead.state, NpcState::Stand);
+            assert_eq!(dead.hp, dead.hp_max);
+            assert_eq!((dead.x, dead.y), (300, 400));
+            assert!(dead.aggro.is_none());
+            assert!(dead.patrol_target.is_none());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -11,6 +11,7 @@ use crate::region::LoadedMap;
 
 #[derive(Clone, Debug)]
 pub struct NpcTemplate {
+    pub name: String,
     pub kind: i16,
     pub level_script: String,
     pub params: NpcFormulaParams,
@@ -38,6 +39,7 @@ impl NpcTemplateTable {
         let tab = TabFile::parse(&txt);
         let mut rows = Vec::with_capacity(tab.data_rows());
         for row in 2..=tab.height() {
+            let name = tab.get(row, "Name").unwrap_or("").trim().to_string();
             let kind = tab.get_int(row, "Kind", 0) as i16;
             let level_script = tab.get(row, "LevelScript").unwrap_or("").trim().to_string();
             let walk_speed = tab.get_int(row, "WalkSpeed", 4);
@@ -78,6 +80,7 @@ impl NpcTemplateTable {
                 max_dmg_p3: col_f64(&tab, row, "MaxDamageParam3", 0.0),
             };
             rows.push(NpcTemplate {
+                name,
                 kind,
                 level_script,
                 params,
@@ -91,6 +94,14 @@ impl NpcTemplateTable {
 
     pub fn get(&self, template_id: i32) -> Option<&NpcTemplate> {
         usize::try_from(template_id).ok().and_then(|idx| self.rows.get(idx))
+    }
+
+    pub fn find_by_name(&self, name: &str) -> Option<i32> {
+        let target = name.trim();
+        self.rows
+            .iter()
+            .position(|row| row.name == target)
+            .and_then(|idx| i32::try_from(idx).ok())
     }
 }
 
@@ -288,6 +299,62 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
         }
     }
     out
+}
+
+pub fn build_dynamic_npc(
+    id: u32,
+    template_id: i32,
+    level: i32,
+    world: i32,
+    x: i32,
+    y: i32,
+    root: &DataRoot,
+    templates: &NpcTemplateTable,
+) -> Option<NpcInstance> {
+    let tpl = templates.get(template_id)?;
+    let lv = level.max(1).min(i16::MAX as i32) as i16;
+    let stats = if tpl.kind == 0 {
+        let mut eval = NpcLevelScriptEvaluator::new(root);
+        eval.eval(&tpl.level_script, lv as i32, &tpl.params)
+    } else {
+        NpcComputedStats {
+            hp_max: 100,
+            exp: 0,
+            ar: 0,
+            def: 0,
+            min_dmg: 0,
+            max_dmg: 0,
+        }
+    };
+    Some(NpcInstance {
+        id,
+        world,
+        template: template_id,
+        name: tpl.name.clone(),
+        script: String::new(),
+        kind: tpl.kind,
+        level: lv,
+        cur_frame: 0,
+        spawn_x: x,
+        spawn_y: y,
+        x,
+        y,
+        hp: stats.hp_max,
+        hp_max: stats.hp_max,
+        exp: stats.exp,
+        ar: stats.ar,
+        def: stats.def,
+        min_dmg: stats.min_dmg,
+        max_dmg: stats.max_dmg,
+        walk_speed: tpl.walk_speed,
+        revive_ticks: tpl.revive_ticks,
+        has_drops: tpl.has_drops,
+        state: NpcState::Stand,
+        aggro: None,
+        next_attack_tick: 0,
+        patrol_target: None,
+        next_patrol_tick: 18 + ((id as u64 * 17) % 108),
+    })
 }
 
 pub fn rng_percent(seed: u64) -> i32 {

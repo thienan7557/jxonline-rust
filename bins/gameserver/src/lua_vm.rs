@@ -2,7 +2,7 @@
 //! on Linux or a `.dylib` on macOS; override with env `JX_LUA_LIB`)
 //! for executing `data/server/script/` NPC level formulas and NPC dialog/faction scripts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use jx_data::DataRoot;
 use libloading::{Library, Symbol};
 
+use crate::combat::NpcTemplateTable;
 use crate::item::{ItemCatalog, BAG_CAPACITY};
 use crate::player::{CharacterStats, PlayerTables};
 use crate::vi_overlay::ViOverlay;
@@ -501,8 +502,213 @@ pub enum LuaDialog {
     },
 }
 
+pub const MAX_MISSION_VALUE_COUNT: i32 = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissionTimer {
+    pub id: i32,
+    pub interval: u32,
+    pub deadline: u64,
+}
+
+impl MissionTimer {
+    pub fn rest(&self, now: u64) -> u64 {
+        self.deadline.saturating_sub(now)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissionPlayer {
+    pub player_index: u64,
+    pub group: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Mission {
+    pub world: i32,
+    pub values: HashMap<i32, i32>,
+    pub timers: Vec<MissionTimer>,
+    pub players: Vec<MissionPlayer>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MissionState {
+    missions: BTreeMap<i32, Mission>,
+}
+
+impl MissionState {
+    pub fn mission(&self, mission_id: i32) -> Option<&Mission> {
+        self.missions.get(&mission_id)
+    }
+
+    pub fn mission_mut(&mut self, mission_id: i32, world: i32) -> &mut Mission {
+        self.missions
+            .entry(mission_id)
+            .or_insert_with(|| Mission {
+                world,
+                ..Mission::default()
+            })
+    }
+
+    pub fn contains_mission(&self, mission_id: i32) -> bool {
+        self.missions.contains_key(&mission_id)
+    }
+
+    pub fn set_value(&mut self, mission_id: i32, world: i32, value_id: i32, value: i32) {
+        if value_id < 0 || value_id >= MAX_MISSION_VALUE_COUNT {
+            return;
+        }
+        let mission = self.mission_mut(mission_id, world);
+        if mission.world == 0 {
+            mission.world = world;
+        }
+        mission.values.insert(value_id, value);
+    }
+
+    pub fn get_value(&self, mission_id: i32, value_id: i32) -> i32 {
+        if value_id <= 0 || value_id >= MAX_MISSION_VALUE_COUNT {
+            return 0;
+        }
+        self.missions
+            .get(&mission_id)
+            .and_then(|m| m.values.get(&value_id).copied())
+            .unwrap_or(0)
+    }
+
+    pub fn start_timer(
+        &mut self,
+        mission_id: i32,
+        world: i32,
+        timer_id: i32,
+        frames: u32,
+        now: u64,
+    ) {
+        if mission_id < 0 || timer_id <= 0 || frames == 0 {
+            return;
+        }
+        let mission = self.mission_mut(mission_id, world);
+        if mission.world == 0 {
+            mission.world = world;
+        }
+        let timer = MissionTimer {
+            id: timer_id,
+            interval: frames,
+            deadline: now.saturating_add(u64::from(frames)),
+        };
+        if let Some(existing) = mission.timers.iter_mut().find(|t| t.id == timer_id) {
+            *existing = timer;
+        } else {
+            mission.timers.push(timer);
+        }
+    }
+
+    pub fn stop_timer(&mut self, mission_id: i32, timer_id: i32) {
+        if mission_id < 0 || timer_id < 0 {
+            return;
+        }
+        if let Some(mission) = self.missions.get_mut(&mission_id) {
+            mission.timers.retain(|t| t.id != timer_id);
+        }
+    }
+
+    pub fn timer_rest(&self, mission_id: i32, timer_id: i32, now: u64) -> u64 {
+        if mission_id < 0 || timer_id < 0 {
+            return 0;
+        }
+        self.missions
+            .get(&mission_id)
+            .and_then(|m| m.timers.iter().find(|t| t.id == timer_id))
+            .map_or(0, |t| t.rest(now))
+    }
+
+    pub fn due_timers(&mut self, now: u64) -> Vec<(i32, i32)> {
+        let mut due = Vec::new();
+        for (&mission_id, mission) in self.missions.iter_mut() {
+            for timer in mission.timers.iter_mut() {
+                if timer.deadline != 0 && timer.deadline <= now {
+                    timer.deadline = now.saturating_add(u64::from(timer.interval));
+                    if timer.id != 0 {
+                        due.push((mission_id, timer.id));
+                    }
+                }
+            }
+        }
+        due
+    }
+
+    pub fn has_timer(&self, mission_id: i32, timer_id: i32) -> bool {
+        self.missions
+            .get(&mission_id)
+            .is_some_and(|m| m.timers.iter().any(|t| t.id == timer_id))
+    }
+
+    pub fn add_player(&mut self, mission_id: i32, world: i32, player_index: u64, group: i32) -> i32 {
+        if mission_id < 0 || player_index == 0 || group < 0 {
+            return 0;
+        }
+        let mission = self.mission_mut(mission_id, world);
+        if mission.world == 0 {
+            mission.world = world;
+        }
+        mission.players.push(MissionPlayer { player_index, group });
+        mission.players.len() as i32
+    }
+
+    pub fn next_player(&self, mission_id: i32, idx: i32, group: i32) -> (i32, u64) {
+        if mission_id < 0 || idx < 0 || group < 0 {
+            return (0, 0);
+        }
+        let Some(mission) = self.missions.get(&mission_id) else {
+            return (0, 0);
+        };
+        let start = idx as usize;
+        for (pos, player) in mission.players.iter().enumerate().skip(start) {
+            if group == 0 || player.group == group {
+                return (pos as i32 + 1, player.player_index);
+            }
+        }
+        (0, 0)
+    }
+
+    pub fn player_count(&self, mission_id: i32, group: i32) -> u64 {
+        if mission_id < 0 || group < 0 {
+            return 0;
+        }
+        let Some(mission) = self.missions.get(&mission_id) else {
+            return 0;
+        };
+        if group == 0 {
+            mission.players.len() as u64
+        } else {
+            mission.players.iter().filter(|p| p.group == group).count() as u64
+        }
+    }
+
+    pub fn close_mission(&mut self, mission_id: i32) -> bool {
+        self.missions.remove(&mission_id).is_some()
+    }
+
+    pub fn recipients(&self, mission_id: i32) -> (i32, Vec<u64>) {
+        match self.missions.get(&mission_id) {
+            Some(m) => (m.world, m.players.iter().map(|p| p.player_index).collect()),
+            None => (0, Vec::new()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddNpcRequest {
+    pub id: u32,
+    pub template: i32,
+    pub level: i32,
+    pub world: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ScriptPlayerView {
+    pub name: String,
     pub world: i32,
     pub x: i32,
     pub y: i32,
@@ -518,12 +724,22 @@ pub struct ScriptOutcome {
     pub warped: Option<(i32, i32, i32)>,
     pub sale: Option<i32>,
     pub bag_changed: bool,
+    pub mission_messages: Vec<(i32, String)>,
+    pub added_npcs: Vec<AddNpcRequest>,
+    pub revive_all_worlds: Vec<i32>,
 }
 
 #[derive(Clone, Copy)]
 pub struct ItemGrantEnv<'a> {
     pub catalog: &'a ItemCatalog,
     pub next_uid: &'a AtomicU32,
+}
+
+pub struct ScriptWorldEnv<'a> {
+    pub missions: &'a mut MissionState,
+    pub mission_id: i32,
+    pub npc_templates: Option<&'a NpcTemplateTable>,
+    pub next_npc_id: Option<&'a AtomicU32>,
 }
 
 struct ScriptCtx<'a> {
@@ -536,6 +752,10 @@ struct ScriptCtx<'a> {
     player: &'a mut ScriptPlayerView,
     outcome: ScriptOutcome,
     prepaid: i32,
+    missions: &'a mut MissionState,
+    mission_id: i32,
+    npc_templates: Option<&'a NpcTemplateTable>,
+    next_npc_id: Option<&'a AtomicU32>,
 }
 
 unsafe fn get_ctx<'a>(l: *mut c_void) -> Option<&'a mut ScriptCtx<'a>> {
@@ -1201,6 +1421,244 @@ lua_cb!(cb_get_rest_time, |ctx, lib, l| {
     1
 });
 
+unsafe fn int_arg(lib: &LuaLib, l: *mut c_void, idx: c_int) -> i64 {
+    (lib.tonumberx)(l, idx, ptr::null_mut()) as i64
+}
+
+lua_cb!(cb_get_mission_v, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let value_id = int_arg(lib, l, 1) as i32;
+    let value = ctx.missions.get_value(ctx.mission_id, value_id);
+    (lib.pushinteger)(l, value as i64);
+    1
+});
+
+lua_cb!(cb_set_mission_v, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        return 0;
+    }
+    let value_id = int_arg(lib, l, 1) as i32;
+    let value = int_arg(lib, l, 2) as i32;
+    if value_id < 0 {
+        return 0;
+    }
+    let world = ctx.player.world;
+    ctx.missions.set_value(ctx.mission_id, world, value_id, value);
+    0
+});
+
+lua_cb!(cb_start_mission_timer, |ctx, lib, l| {
+    if (lib.gettop)(l) < 3 {
+        return 0;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    let timer_id = int_arg(lib, l, 2) as i32;
+    let frames = int_arg(lib, l, 3);
+    if mission_id < 0 || timer_id < 0 || frames < 0 {
+        return 0;
+    }
+    if frames > 0 {
+        let world = ctx.player.world;
+        let now = ctx.player.now;
+        ctx.missions
+            .start_timer(mission_id, world, timer_id, frames as u32, now);
+    }
+    0
+});
+
+lua_cb!(cb_stop_mission_timer, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        return 0;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    let timer_id = int_arg(lib, l, 2) as i32;
+    if mission_id < 0 || timer_id < 0 {
+        return 0;
+    }
+    ctx.missions.stop_timer(mission_id, timer_id);
+    0
+});
+
+lua_cb!(cb_get_ms_rest_time, |ctx, lib, l| {
+    let mut rest = 0u64;
+    if (lib.gettop)(l) >= 2 {
+        let mission_id = int_arg(lib, l, 1) as i32;
+        let timer_id = int_arg(lib, l, 2) as i32;
+        if mission_id >= 0 && timer_id >= 0 {
+            rest = ctx.missions.timer_rest(mission_id, timer_id, ctx.player.now);
+        }
+    }
+    (lib.pushinteger)(l, rest as i64);
+    1
+});
+
+lua_cb!(cb_close_mission, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        return 0;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    if mission_id < 0 {
+        return 0;
+    }
+    ctx.missions.close_mission(mission_id);
+    0
+});
+
+lua_cb!(cb_game_over, |ctx, _lib, _l| {
+    let mission_id = ctx.mission_id;
+    ctx.missions.close_mission(mission_id);
+    0
+});
+
+lua_cb!(cb_msg2ms_all, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        return 0;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    if mission_id < 0 {
+        return 0;
+    }
+    let Some(raw) = read_str(lib, l, 2) else {
+        return 0;
+    };
+    if raw.is_empty() {
+        return 0;
+    }
+    if ctx.missions.mission(mission_id).is_none() {
+        return 0;
+    }
+    let text = ctx.tables.vi.translate(&raw);
+    ctx.outcome.mission_messages.push((mission_id, text));
+    0
+});
+
+lua_cb!(cb_get_next_player, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        (lib.pushinteger)(l, 0);
+        (lib.pushinteger)(l, 0);
+        return 2;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    let idx = int_arg(lib, l, 2) as i32;
+    let group = if (lib.gettop)(l) >= 3 {
+        int_arg(lib, l, 3) as i32
+    } else {
+        0
+    };
+    let (next_idx, player_index) = if mission_id < 0 || idx < 0 || group < 0 {
+        (0, 0)
+    } else {
+        ctx.missions.next_player(mission_id, idx, group)
+    };
+    (lib.pushinteger)(l, next_idx as i64);
+    (lib.pushinteger)(l, player_index as i64);
+    2
+});
+
+lua_cb!(cb_get_ms_player_count, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
+    let count = if top < 1 {
+        0
+    } else {
+        let mission_id = int_arg(lib, l, 1) as i32;
+        let group = if top >= 2 {
+            int_arg(lib, l, 2) as i32
+        } else {
+            0
+        };
+        if mission_id < 0 || group < 0 {
+            0
+        } else {
+            ctx.missions.player_count(mission_id, group)
+        }
+    };
+    (lib.pushinteger)(l, count as i64);
+    1
+});
+
+lua_cb!(cb_put_message, |ctx, lib, l| {
+    if let Some(msg) = read_str(lib, l, 1) {
+        if !msg.trim().is_empty() {
+            ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
+        }
+    }
+    0
+});
+
+lua_cb!(cb_get_name, |ctx, lib, l| {
+    push_str(lib, l, &ctx.player.name);
+    1
+});
+
+lua_cb!(cb_set_logout_rv, |ctx, lib, l| {
+    let value = int_arg(lib, l, 1);
+    ctx.player.stats.logout_rv = i32::from(value != 0);
+    0
+});
+
+lua_cb!(cb_add_npc, |ctx, lib, l| {
+    if (lib.gettop)(l) < 5 {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let Some(templates) = ctx.npc_templates else {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    };
+    let template_id = if (lib.lua_type)(l, 1) == LUA_TNUMBER {
+        int_arg(lib, l, 1) as i32
+    } else if let Some(name) = read_str(lib, l, 1) {
+        match templates.find_by_name(&name) {
+            Some(id) => id,
+            None => {
+                (lib.pushinteger)(l, 0);
+                return 1;
+            }
+        }
+    } else {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    };
+    if template_id < 0 || templates.get(template_id).is_none() {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let level = (int_arg(lib, l, 2) as i32).max(1);
+    let world_id = int_arg(lib, l, 3) as i32;
+    let x = int_arg(lib, l, 4) as i32;
+    let y = int_arg(lib, l, 5) as i32;
+    let Some(next_id) = ctx.next_npc_id else {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    };
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    if id == 0 {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    ctx.outcome.added_npcs.push(AddNpcRequest {
+        id,
+        template: template_id,
+        level,
+        world: world_id,
+        x,
+        y,
+    });
+    (lib.pushinteger)(l, id as i64);
+    1
+});
+
+lua_cb!(cb_revival_all_npc, |ctx, _lib, _l| {
+    let world_id = ctx.player.world;
+    if !ctx.outcome.revive_all_worlds.contains(&world_id) {
+        ctx.outcome.revive_all_worlds.push(world_id);
+    }
+    0
+});
+
 lua_cb!(cb_include, |ctx, lib, l| {
     let Some(vpath) = read_str(lib, l, 1) else {
         return 0;
@@ -1285,6 +1743,21 @@ fn register_jx_api(st: &LuaState) {
         ("SetTimer", cb_set_timer),
         ("StopTimer", cb_stop_timer),
         ("GetRestTime", cb_get_rest_time),
+        ("GetMissionV", cb_get_mission_v),
+        ("SetMissionV", cb_set_mission_v),
+        ("StartMissionTimer", cb_start_mission_timer),
+        ("StopMissionTimer", cb_stop_mission_timer),
+        ("GetMSRestTime", cb_get_ms_rest_time),
+        ("CloseMission", cb_close_mission),
+        ("GameOver", cb_game_over),
+        ("Msg2MSAll", cb_msg2ms_all),
+        ("GetNextPlayer", cb_get_next_player),
+        ("GetMSPlayerCount", cb_get_ms_player_count),
+        ("PutMessage", cb_put_message),
+        ("GetName", cb_get_name),
+        ("SetLogoutRV", cb_set_logout_rv),
+        ("AddNpc", cb_add_npc),
+        ("RevivalAllNpc", cb_revival_all_npc),
         ("SetPropState", cb_noop_zero),
     ];
     for &(name, f) in funcs {
@@ -1313,12 +1786,48 @@ pub fn run_script_with_items(
     player: &mut ScriptPlayerView,
     items: Option<ItemGrantEnv<'_>>,
 ) -> Result<ScriptOutcome, String> {
+    let mut missions = MissionState::default();
+    run_script_with_env(
+        root,
+        tables,
+        loaded_worlds,
+        script_vpath,
+        func_name,
+        sel,
+        player,
+        items,
+        ScriptWorldEnv {
+            missions: &mut missions,
+            mission_id: 1,
+            npc_templates: None,
+            next_npc_id: None,
+        },
+    )
+}
+
+pub fn run_script_with_env(
+    root: &DataRoot,
+    tables: &PlayerTables,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    script_vpath: &str,
+    func_name: &str,
+    sel: Option<i32>,
+    player: &mut ScriptPlayerView,
+    items: Option<ItemGrantEnv<'_>>,
+    env: ScriptWorldEnv<'_>,
+) -> Result<ScriptOutcome, String> {
     let code = root
         .read_text(script_vpath)
         .map_err(|e| format!("read {script_vpath}: {e}"))?;
     let st = LuaState::new()?;
     register_jx_api(&st);
 
+    let ScriptWorldEnv {
+        missions,
+        mission_id,
+        npc_templates,
+        next_npc_id,
+    } = env;
     let mut ctx = ScriptCtx {
         lib: st.lib,
         items,
@@ -1329,6 +1838,10 @@ pub fn run_script_with_items(
         player,
         outcome: ScriptOutcome::default(),
         prepaid: 0,
+        missions,
+        mission_id,
+        npc_templates,
+        next_npc_id,
     };
     ctx.included
         .insert(script_vpath.trim().replace('/', "\\").to_ascii_lowercase());
@@ -1400,6 +1913,7 @@ mod tests {
 
         // 1. Lv 5 Wood novice -> Talk -> select -> yes -> rejected ("十级"), no skill 45
         let mut pv5 = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 50432,
             y: 100864,
@@ -1421,6 +1935,7 @@ mod tests {
 
         // 2. Lv 10 Wood -> main (Talk) -> select -> yes -> go -> faction="唐门" + skill 45 added!
         let mut pv10 = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 50432,
             y: 100864,
@@ -1492,6 +2007,7 @@ mod tests {
 
         // 5. Joining directly at lv20 learns all six at once
         let mut pv20 = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 50432,
             y: 100864,
@@ -1510,6 +2026,7 @@ mod tests {
 
         // 6. Other-faction player never gets Tangmen skills from the faction branch
         let mut pvo = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 50432,
             y: 100864,
@@ -1551,6 +2068,7 @@ mod tests {
         let loaded_worlds = HashMap::new();
         let script = r"\script\两湖区\巴陵县\trap\巴陵县东门.lua";
         let mut pv = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 52864,
             y: 103680,
@@ -1579,6 +2097,7 @@ mod tests {
         let dummy = r"\script\两湖区\巴陵县\npc\巴陵县木人.lua";
 
         let mut pv = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 53493,
             y: 95313,
@@ -1738,6 +2257,7 @@ mod tests {
         stats.sex = sex;
         stats.cash = cash;
         ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 50432,
             y: 100864,
@@ -2392,6 +2912,7 @@ mod tests {
         );
         let worlds = HashMap::new();
         let mut pv = ScriptPlayerView {
+            name: String::new(),
             world: 53,
             x: 0,
             y: 0,
@@ -2435,6 +2956,273 @@ mod tests {
         assert_eq!(timer(&pv), None);
         call(&mut pv, 91, "peek");
         assert_eq!(task50(&pv), Some(0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mission_values_are_world_level_per_mission_id_and_separate_from_tasks() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "missionv",
+            &[(
+                "script/m.lua",
+                "function set5() SetMissionV(1, 5); SetTask(1, 105) end\n\
+                 function set9() SetMissionV(1, 9); SetTask(1, 109) end\n\
+                 function get() Msg2Player(GetMissionV(1)..','..GetTask(1)) end\n",
+            )],
+        );
+        let worlds = HashMap::new();
+        let mut pv = ScriptPlayerView {
+            name: "Hero".into(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 100,
+        };
+        let mut missions = MissionState::default();
+        let script = r"\script\m.lua";
+        let call = |missions: &mut MissionState, mission_id: i32, pv: &mut ScriptPlayerView, func: &str| {
+            run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                script,
+                func,
+                None,
+                pv,
+                None,
+                ScriptWorldEnv {
+                    missions,
+                    mission_id,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            )
+            .expect(func)
+        };
+
+        call(&mut missions, 1, &mut pv, "set5");
+        assert_eq!(missions.get_value(1, 1), 5);
+        assert_eq!(pv.stats.tasks.get(&1), Some(&105));
+        call(&mut missions, 2, &mut pv, "set9");
+        assert_eq!(missions.get_value(2, 1), 9);
+        assert_eq!(missions.get_value(1, 1), 5, "mission 1 stays independent of mission 2");
+        assert_eq!(pv.stats.tasks.get(&1), Some(&109));
+
+        let out = call(&mut missions, 1, &mut pv, "get");
+        assert_eq!(out.messages, vec!["5,109"], "GetMissionV = mission value, GetTask = character task");
+        let out = call(&mut missions, 2, &mut pv, "get");
+        assert_eq!(out.messages, vec!["9,109"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mission_timers_next_player_close_and_game_over_are_isolated() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "missiont",
+            &[(
+                "script/t.lua",
+                "function set1() SetMissionV(1, 5) end\n\
+                 function set2() SetMissionV(1, 9) end\n\
+                 function get1() Msg2Player(GetMissionV(1)) end\n\
+                 function get2() Msg2Player(GetMissionV(1)) end\n\
+                 function arm1() StartMissionTimer(1, 5, 50) end\n\
+                 function arm2() StartMissionTimer(2, 5, 80) end\n\
+                 function rest() Msg2Player(GetMSRestTime(1, 5)..':'..GetMSRestTime(2, 5)) end\n\
+                 function stop1() StopMissionTimer(1, 5) end\n\
+                 function close1() CloseMission(1) end\n\
+                 function over2() GameOver() end\n\
+                 function nextp0() local i,p=GetNextPlayer(1,0,0); Msg2Player(i..':'..p) end\n\
+                 function nextp1() local i,p=GetNextPlayer(1,1,0); Msg2Player(i..':'..p) end\n\
+                 function nextp2() local i,p=GetNextPlayer(1,2,0); Msg2Player(i..':'..p) end\n\
+                 function nextg1a() local i,p=GetNextPlayer(1,0,1); Msg2Player(i..':'..p) end\n\
+                 function nextg1b() local i,p=GetNextPlayer(1,1,1); Msg2Player(i..':'..p) end\n",
+            )],
+        );
+        let worlds = HashMap::new();
+        let mut pv = ScriptPlayerView {
+            name: "Hero".into(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 100,
+        };
+        let mut missions = MissionState::default();
+        let script = r"\script\t.lua";
+        let call = |missions: &mut MissionState, mission_id: i32, pv: &mut ScriptPlayerView, func: &str| {
+            run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                script,
+                func,
+                None,
+                pv,
+                None,
+                ScriptWorldEnv {
+                    missions,
+                    mission_id,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            )
+            .expect(func)
+        };
+        let msg = |out: ScriptOutcome| out.messages.last().cloned().unwrap_or_default();
+
+        call(&mut missions, 1, &mut pv, "set1");
+        call(&mut missions, 2, &mut pv, "set2");
+        assert_eq!(missions.get_value(1, 1), 5);
+        assert_eq!(missions.get_value(2, 1), 9);
+        assert_eq!(missions.add_player(1, 53, 101, 1), 1);
+        assert_eq!(missions.add_player(1, 53, 202, 2), 2);
+        assert_eq!(missions.add_player(2, 53, 303, 1), 1);
+
+        call(&mut missions, 1, &mut pv, "arm1");
+        call(&mut missions, 2, &mut pv, "arm2");
+        assert_eq!(missions.timer_rest(1, 5, 100), 50);
+        assert_eq!(missions.timer_rest(2, 5, 100), 80);
+        pv.now = 110;
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "rest")), "40:70");
+        pv.now = 150;
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "rest")), "0:30");
+        call(&mut missions, 1, &mut pv, "stop1");
+        pv.now = 110;
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "rest")), "0:70");
+        assert!(missions.mission(2).is_some_and(|m| m.timers.iter().any(|t| t.id == 5)));
+
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp0")), "1:101");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp1")), "2:202");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextp2")), "0:0");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextg1a")), "1:101");
+        assert_eq!(msg(call(&mut missions, 1, &mut pv, "nextg1b")), "0:0");
+
+        missions.set_value(3, 53, 1, 33);
+        call(&mut missions, 1, &mut pv, "close1");
+        assert!(!missions.contains_mission(1));
+        assert_eq!(missions.get_value(1, 1), 0);
+        assert_eq!(missions.get_value(2, 1), 9);
+        assert_eq!(missions.next_player(2, 0, 0), (1, 303));
+
+        call(&mut missions, 2, &mut pv, "over2");
+        assert!(!missions.contains_mission(2));
+        assert_eq!(missions.get_value(3, 1), 33);
+        assert!(missions.contains_mission(3));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_songjin_mission_scripts_run_without_lua_failures() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let dir = std::env::temp_dir().join(format!("jx-songjin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mission_dir = dir.join("script").join("missions").join("宋金战场pk战");
+        std::fs::create_dir_all(&mission_dir).expect("mkdir");
+        let names = ["宋金战场pk大战.lua", "宋金战场消息触发器.lua", "赛程总时间触发器.lua"];
+        for name in names {
+            let vpath = format!("\\script\\missions\\宋金战场pk战\\{name}");
+            let bytes = real.read(&vpath).expect("read real mission script");
+            std::fs::write(mission_dir.join(name), bytes).expect("copy script");
+        }
+        std::fs::write(
+            dir.join("宋金战场头文件.lua"),
+            "FRAME2TIME=18;\nTIMER_1=20;\nTIMER_2=60;\nMS_STATE=1;\nMS_KEY=7;\nMS_J_DEATHCOUNT=3;\nMS_S_DEATHCOUNT=4;\n",
+        )
+        .expect("write header fixture");
+        let root = DataRoot::open(&dir).expect("open fixture root");
+        let worlds = HashMap::new();
+        let mut pv = ScriptPlayerView {
+            name: "Hero".into(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+            now: 100,
+        };
+        let mut missions = MissionState::default();
+        let pk = r"\script\missions\宋金战场pk战\宋金战场pk大战.lua";
+        let reports = r"\script\missions\宋金战场pk战\宋金战场消息触发器.lua";
+        let schedule = r"\script\missions\宋金战场pk战\赛程总时间触发器.lua";
+        let run = |missions: &mut MissionState, mission_id: i32, pv: &mut ScriptPlayerView, script: &str, func: &str| {
+            run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                script,
+                func,
+                None,
+                pv,
+                None,
+                ScriptWorldEnv {
+                    missions,
+                    mission_id,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{script} {func}: {e}"))
+        };
+
+        let out = run(&mut missions, 1, &mut pv, pk, "InitMission");
+        assert_eq!(missions.get_value(1, 1), 1);
+        assert!(missions.get_value(1, 7) > 0, "MS_KEY random stored");
+        let timer4 = missions
+            .mission(1)
+            .and_then(|m| m.timers.iter().find(|t| t.id == 4))
+            .expect("timer 4 armed by InitMission");
+        assert_eq!((timer4.interval, timer4.deadline), (20, 120));
+        assert_eq!(out.revive_all_worlds, vec![53]);
+        assert!(!out.messages.is_empty(), "Msg2Player in InitMission");
+
+        assert_eq!(missions.add_player(1, 53, 101, 1), 1);
+        assert_eq!(missions.add_player(1, 53, 202, 2), 2);
+        pv.now = 120;
+        let out = run(&mut missions, 1, &mut pv, pk, "RunMission");
+        assert_eq!(missions.get_value(1, 1), 2);
+        assert_eq!(pv.stats.fight_state, 1);
+        let timer5 = missions
+            .mission(1)
+            .and_then(|m| m.timers.iter().find(|t| t.id == 5))
+            .expect("timer 5 armed by RunMission");
+        assert_eq!((timer5.interval, timer5.deadline), (60, 180));
+        assert_eq!(out.messages.len(), 1, "PutMessage emitted");
+
+        missions.set_value(1, 53, 3, 5);
+        missions.set_value(1, 53, 4, 2);
+        pv.now = 140;
+        let out = run(&mut missions, 1, &mut pv, reports, "OnTimer");
+        assert_eq!(out.mission_messages.len(), 1, "ReportBattle Msg2MSAll");
+        assert!(out.mission_messages.iter().any(|(id, text)| *id == 1 && text.contains('5') && text.contains('2')));
+
+        missions.set_value(1, 53, 1, 1);
+        let out = run(&mut missions, 1, &mut pv, reports, "OnTimer");
+        let m = out.mission_messages.first().expect("ReportMemberState Msg2MSAll");
+        assert_eq!(m.0, 1);
+        assert!(m.1.contains('1') && m.1.contains('1'), "{}", m.1);
+
+        missions.set_value(2, 53, 1, 9);
+        missions.start_timer(2, 53, 5, 30, pv.now);
+        let out = run(&mut missions, 1, &mut pv, schedule, "OnTimer");
+        assert_eq!(out.mission_messages.len(), 1);
+        assert!(!missions.contains_mission(1), "CloseMission(1) removes mission 1");
+        assert_eq!(missions.get_value(2, 1), 9);
+        assert!(missions.mission(2).is_some_and(|m| m.timers.iter().any(|t| t.id == 5)));
+
+        pv.now = 200;
+        let out = run(&mut missions, 1, &mut pv, pk, "InitMission");
+        assert_eq!(missions.get_value(1, 1), 1);
+        assert_eq!(out.revive_all_worlds, vec![53]);
+        pv.now = 201;
+        run(&mut missions, 1, &mut pv, pk, "EndMission");
+        assert!(!missions.contains_mission(1), "EndMission -> GameOver clears mission 1");
+        assert_eq!(missions.get_value(2, 1), 9, "mission 2 untouched");
+        assert!(missions.mission(2).is_some_and(|m| m.timers.iter().any(|t| t.id == 5)));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
