@@ -741,7 +741,6 @@ lua_cb!(cb_new_world, |ctx, lib, l| {
     let mps_x = tx.saturating_mul(32);
     let mps_y = ty.saturating_mul(32);
     if ctx.loaded_worlds.contains_key(&wid) {
-        ctx.player.stats.return_pos = (ctx.player.world, ctx.player.x, ctx.player.y);
         ctx.player.world = wid;
         ctx.player.x = mps_x;
         ctx.player.y = mps_y;
@@ -759,7 +758,8 @@ lua_cb!(cb_new_world, |ctx, lib, l| {
 lua_cb!(cb_return_from_portal, |ctx, lib, l| {
     let (wid, rx, ry) = ctx.player.stats.return_pos;
     if wid != 0 && ctx.loaded_worlds.contains_key(&wid) {
-        ctx.player.stats.return_pos = (ctx.player.world, ctx.player.x, ctx.player.y);
+        ctx.player.stats.return_pos = (0, 0, 0);
+        ctx.player.stats.fight_state = 1;
         ctx.player.world = wid;
         ctx.player.x = rx;
         ctx.player.y = ry;
@@ -1343,7 +1343,7 @@ mod tests {
     }
 
     #[test]
-    fn return_from_portal_returns_to_last_warp_origin_via_real_tangmen_portal_scripts() {
+    fn return_from_portal_uses_only_stored_town_portal_point_once() {
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let mut loaded_worlds = HashMap::new();
@@ -1367,24 +1367,41 @@ mod tests {
             let out = run_script(&root, &tables, &loaded_worlds, go, "go", &mut pv).unwrap();
             assert_eq!(out.warped, Some((25, 127424, 167520)));
             assert_eq!((pv.world, pv.x, pv.y), (25, 127424, 167520));
-            assert_eq!(pv.stats.return_pos, (53, 50432, 100864));
+            assert_eq!(pv.stats.return_pos, (0, 0, 0));
 
             let out = run_script(&root, &tables, &loaded_worlds, portal, "main", &mut pv).unwrap();
-            assert_eq!(out.warped, Some((53, 50432, 100864)), "{portal}");
-            assert_eq!((pv.world, pv.x, pv.y), (53, 50432, 100864));
-            assert_eq!(pv.stats.return_pos, (25, 127424, 167520));
+            assert_eq!(out.warped, None, "{portal}");
+            assert_eq!((pv.world, pv.x, pv.y), (25, 127424, 167520));
 
-            let out = run_script(&root, &tables, &loaded_worlds, portal, "main", &mut pv).unwrap();
-            assert_eq!(out.warped, Some((25, 127424, 167520)), "{portal}");
-            assert_eq!(pv.stats.return_pos, (53, 50432, 100864));
+            let mut kept = grant_view(&tables, 0, 0);
+            kept.stats.level = 10;
+            kept.stats.return_pos = (77, 11, 22);
+            loaded_worlds.insert(77, (0, 0));
+            run_script(&root, &tables, &loaded_worlds, go, "go", &mut kept).unwrap();
+            assert_eq!((kept.world, kept.x, kept.y), (25, 127424, 167520));
+            assert_eq!(kept.stats.return_pos, (77, 11, 22), "NewWorld must not touch return_pos");
+
+            kept.stats.fight_state = 0;
+            let out = run_script(&root, &tables, &loaded_worlds, portal, "main", &mut kept).unwrap();
+            assert_eq!(out.warped, Some((77, 11, 22)), "{portal}");
+            assert_eq!((kept.world, kept.x, kept.y), (77, 11, 22));
+            assert_eq!(kept.stats.return_pos, (0, 0, 0));
+            assert_eq!(kept.stats.fight_state, 1);
+
+            let out = run_script(&root, &tables, &loaded_worlds, portal, "main", &mut kept).unwrap();
+            assert_eq!(out.warped, None, "{portal}");
+            assert_eq!((kept.world, kept.x, kept.y), (77, 11, 22));
+            loaded_worlds.remove(&77);
 
             let mut stale = grant_view(&tables, 0, 0);
             stale.stats.return_pos = (99, 1, 2);
+            stale.stats.fight_state = 0;
             let out =
                 run_script(&root, &tables, &loaded_worlds, portal, "main", &mut stale).unwrap();
             assert_eq!(out.warped, None);
             assert_eq!((stale.world, stale.x, stale.y), (53, 50432, 100864));
             assert_eq!(stale.stats.return_pos, (99, 1, 2));
+            assert_eq!(stale.stats.fight_state, 0);
         }
     }
 

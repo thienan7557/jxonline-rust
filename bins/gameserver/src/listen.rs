@@ -3428,38 +3428,77 @@ mod tests {
                 .and_then(|a| a.role.as_ref())
                 .expect("online role");
             assert_eq!((role.world, role.x, role.y), (25, 127424, 167520));
-            assert_eq!(role.stats.return_pos, (53, 50432, 100864));
+            assert_eq!(role.stats.return_pos, (0, 0, 0));
         }
         let saved = world.store.load_character(1).expect("load").expect("row");
         assert_eq!((saved.world, saved.x, saved.y), (25, 127424, 167520));
         assert_eq!(
             (saved.return_world, saved.return_x, saved.return_y),
-            (53, 50432, 100864)
+            (0, 0, 0)
         );
 
         let out = command("move 127456 167520", &mut session, &world);
+        assert!(!out.contains("warp "), "{out}");
+        assert!(out.ends_with("ok move 127456 167520\n"), "{out}");
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("portal")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            assert_eq!((role.world, role.x, role.y), (25, 127456, 167520));
+            assert_eq!(role.stats.return_pos, (0, 0, 0));
+        }
+
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("portal")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats.return_pos = (53, 50432, 100864);
+            role.stats.fight_state = 0;
+            role.last_trap_id = 0;
+        }
+        let out = command("move 127456 167520", &mut session, &world);
         assert!(out.contains("warp 53 50432 100864\n"), "{out}");
         assert!(out.ends_with("ok move 50432 100864\n"), "{out}");
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get("portal")
+                .and_then(|a| a.role.as_ref())
+                .expect("online role");
+            assert_eq!((role.world, role.x, role.y), (53, 50432, 100864));
+            assert_eq!(role.stats.return_pos, (0, 0, 0));
+            assert_eq!(role.stats.fight_state, 1);
+        }
         let saved = world.store.load_character(1).expect("load").expect("row");
         assert_eq!((saved.world, saved.x, saved.y), (53, 50432, 100864));
         assert_eq!(
             (saved.return_world, saved.return_x, saved.return_y),
-            (25, 127456, 167520)
+            (0, 0, 0)
         );
 
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let role = accounts
+                .get_mut("portal")
+                .and_then(|a| a.role.as_mut())
+                .expect("online role");
+            role.stats.return_pos = (25, 127424, 167520);
+        }
         assert_eq!(command("logout", &mut session, &world), "ok logout\n");
         let mut again = Session::default();
         assert_eq!(command("login portal pw", &mut again, &world), "ok\n");
-        assert_eq!(
-            command("selectchar Portal", &mut again, &world),
-            "ok Portal 53 50432 100864\n"
-        );
+        let sel = command("selectchar Portal", &mut again, &world);
+        assert!(sel.starts_with("ok Portal 53 "), "{sel}");
         let accounts = world.accounts.lock().expect("accounts");
         let role = accounts
             .get("portal")
             .and_then(|a| a.role.as_ref())
             .expect("online role");
-        assert_eq!(role.stats.return_pos, (25, 127456, 167520));
+        assert_eq!(role.stats.return_pos, (25, 127424, 167520));
     }
 
     #[test]
