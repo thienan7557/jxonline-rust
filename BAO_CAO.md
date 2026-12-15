@@ -503,8 +503,8 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 | 巴陵县 (id 10, world 53) | 南岳镇 100 (world 54) | 龙泉村 300 (không có điểm) |
 | 南岳镇 (11, world 54) | 巴陵县 100 | — |
 | 江津村 (8, world 20) | 成都府 100 (11), 襄阳府 400 (78), 扬州府 500 (80) | 凤翔府 300 (1), 汴京府 400 (37) |
-| 襄阳府 (5, world 78) | 成都府 300, 扬州府 100, 江津村 400, 稻香村 100 (101), 朱仙镇 300 (100) | 凤翔府 (1), 汴京府 (37), 永乐镇 (99) |
-| 扬州府 (6, world 80) | 成都府 400, 襄阳府 100, 江津村 500, 稻香村 100, 朱仙镇 400 | 凤翔府, 汴京府, 永乐镇 |
+| 襄阳府 (5, world 78) | 成都府 300, 扬州府 100, 江津村 400 | 凤翔府 (1), 汴京府 (37), 稻香村 100 (101, world có slot nhưng 0 cells ⇒ hoàn tiền; đi được thật từ T2-4a), 朱仙镇 300 (100, như vậy), 永乐镇 (99) |
+| 扬州府 (6, world 80) | 成都府 400, 襄阳府 100, 江津村 500 | 凤翔府, 汴京府, 稻香村 100 (0 cells ⇒ hoàn tiền; đi được thật từ T2-4a), 朱仙镇 400 (0 cells), 永乐镇 |
 
 - **Phát hiện mâu thuẫn với kỳ vọng “Ba Lăng ↔ Thành Đô”**: `StationPrice.txt` không có tuyến xe giữa 巴陵县 (id 10) và 成都府 (id 2) (cả hai chiều là `-1`); Thành Đô chỉ nối với 凤翔/汴京/襄阳/扬州/江津村/稻香村/永乐/朱仙镇. Thành Đô cũng không có script xa phu trong repo (chỉ trap `连接Trap`). Nên test Thành Đô dùng xa phu 江津村 (`西南北区--江津村-驿站车夫对话.lua`, id 8 → 成都府 100); chiều từ Thành Đô đi các trạm khác chờ script xa phu Thành Đô (không có trong repo). Ba Lăng đi thuyền (`WharfFun`) tới 江津村/襄阳/扬州 (400/100/400).
 
@@ -551,7 +551,7 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 
 ### Tuyến từ Thành Đô (id 2) — đọc từ `Station.txt`/`StationPrice.txt` (ô = hàng đích, cột đi; × 10)
 
-`GetStation` lọc trạm có giá > 0 và `StationFun` chỉ lấy 6 mục đầu (`Num = min(Count, 6)`, giới hạn sẵn có của `Station.lua`), nên menu thật là: 凤翔府 200, 汴京府 300, 襄阳府 300, 扬州府 400, **江津村 100**, 稻香村 500 (永乐镇 300, 朱仙镇 400 có giá nhưng bị cắt khỏi 6 mục đầu). Ba Lăng↔Thành Đô vẫn là `-1`; đường về Ba Lăng = Thành Đô → 江津村 (100, `Station.txt` id 8 → world 20 `(3450,6106)×32`) rồi thuyền 江津村 → 巴陵县 (`WharfPrice`: hàng 巴陵县, cột 江津村 = 40 ⇒ **400**, `CurWharf = 2`, cần cấp ≥ 10; điểm đáp `Wharf.txt` id 5: world 53 `(1519,2894)` hoặc `(1803,3148)` ×32). Đích 凤翔/汴京 (world 1, 37) chưa nạp ⇒ chọn thì hoàn tiền như M4.2; 襄阳/扬州/稻香村 đã nạp.
+`GetStation` lọc trạm có giá > 0 và `StationFun` chỉ lấy 6 mục đầu (`Num = min(Count, 6)`, giới hạn sẵn có của `Station.lua`), nên menu thật là: 凤翔府 200, 汴京府 300, 襄阳府 300, 扬州府 400, **江津村 100**, 稻香村 500 (永乐镇 300, 朱仙镇 400 có giá nhưng bị cắt khỏi 6 mục đầu). Ba Lăng↔Thành Đô vẫn là `-1`; đường về Ba Lăng = Thành Đô → 江津村 (100, `Station.txt` id 8 → world 20 `(3450,6106)×32`) rồi thuyền 江津村 → 巴陵县 (`WharfPrice`: hàng 巴陵县, cột 江津村 = 40 ⇒ **400**, `CurWharf = 2`, cần cấp ≥ 10; điểm đáp `Wharf.txt` id 5: world 53 `(1519,2894)` hoặc `(1803,3148)` ×32). Đích 凤翔/汴京 (world 1, 37) chưa nạp ⇒ chọn thì hoàn tiền như M4.2; 襄阳/扬州 đã nạp; 稻香村 (world 101) chỉ có slot, 0 cells nên cũng hoàn tiền cho tới T2-4a.
 
 ### Test giao thức (server thật qua TCP, không `JX_DEV`, NPC thật nạp từ map) — `bins/gameserver/tests/protocol_persistence.rs`
 
@@ -1846,3 +1846,71 @@ Chưa có nguồn nhận 土地符 trong game (shop/rơi/nhiệm vụ) — thu�
 ### Gate
 - `~/harness/gates/verify.sh .` PASS (bước riêng, trước commit); vì gate lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp: mọi nhóm `ok`, 0 failed (gameserver 150, jx-data 96, giao thức 11, còn lại 7/2/1/14/10).
 - Commit **local-only, chưa push**.
+
+## T2-4a — nạp world 1 (凤翔 / Phượng Tường) và region world 101 (稻香村 / Đạo Hương) để xa phu các trạm đã nạp tới được nơi thật
+
+### Kiểm kê điểm đến (trước lát)
+
+- Nguồn: `Station.txt`, `Wharf.txt`, `StationPrice.txt`, `WharfPrice.txt`, `Station.lua` (`StationFun` cắt 6 mục đầu có giá > 0 từ trạm hiện tại; `WharfFun` không cắt), 6 xa phu + 4 thuyền phu đã có script: Ba Lăng (10), Nam Nhạc (11), Giang Tân (8), Thành Đô (2), Tương Dương (5), Dương Châu (6). Boot thật trước lát (DB tạm, cổng 0): `worlds 58 listed, 54 loaded`, `loaded 52 maps, 17109 cells, 17419 npcs`, `lua files 877`.
+- Đích menu chưa tới được: **world 1** 凤翔府 (từ Giang Tân 300, Thành Đô 200, Tương Dương 300, Dương Châu 400; điểm đáp `1557,3112`), **world 37** 汴京府 (Giang Tân 400, Thành Đô 300, Tương Dương 200, Dương Châu 300; thuộc lát T2-4b riêng) và **world 101** 稻香村 (Thành Đô 500, Tương Dương 100, Dương Châu 100; điểm đáp `1621,3104`): world 101 đã có slot `World44=101`, trạng thái `Loaded` nhưng boot ghi `world 101  0 cells  0 npcs`, `no playable spawn` vì repo thiếu thư mục region server ⇒ `NewWorld` hoàn tiền.
+- Bến thuyền: bến 凤翔 và 汴京 chỉ nối với nhau (400); không bến nào của trạm đã nạp liệt kê chúng; 青螺岛/天王帮 giá `-1` mọi tuyến ⇒ không phát sinh đích.
+- **朱仙镇 (100) và 永乐镇 (99) không hiện trên menu nào của trạm đã nạp**: `StationFun` chỉ lấy 6 mục đầu theo id và hai trạm này luôn đứng sau 6 mục đó (ví dụ Thành Đô: 凤翔, 汴京, 襄阳, 扬州, 江津村, 稻香村). Ngoài phạm vi, không nạp.
+- **龙泉村 (Long Tuyền, trạm id 12) là lỗi dữ liệu gốc, không thiếu map**: dòng `Station.txt` là `12<TAB>龙泉村<TAB>0<TAB><TAB><TAB><TAB>` (`COUNT=0`, cả 4 cột `SECT` trống); `GetStationPos` không trả giá trị nên `NewWorld(nil,nil,nil)` thất bại và tiền ứng được hoàn. Menu Ba Lăng vẫn liệt kê “Long Tuyền Thôn[300lượng]” rồi hoàn tiền đúng như dữ liệu gốc. Không sửa `Station.txt`, hồ sơ đóng.
+- **Sửa câu sai của M4.2**: bảng M4.2 và đoạn M4.2b từng ghi 稻香村 (101) và 朱仙镇 (100) là “đi được / đã nạp”; thực tế world 100 và 101 chỉ có slot, 0 cells nên hoàn tiền. Đã sửa ba chỗ trong mục M4.2 và M4.2b (chỉ các câu đó). Sau T2-4a: 稻香村 đi được thật từ Tương Dương/Dương Châu/Thành Đô; 朱仙镇 vẫn không hiện trên menu nào của trạm đã nạp và world 100 vẫn 0 cells.
+
+### Duyệt quy mô
+
+- Kê khai ban đầu cả 3 map (1, 37, 101) ≈ 7.630 file/≈ 51 MB vượt ngưỡng ~6.000 file ⇒ dừng ở kê khai; orchestrator duyệt chia lát: T2-4a = world 101 + world 1 (≈ 3.826 file/≈ 29 MB theo kê khai), world 37 để T2-4b.
+- Thực tế thi công nhỏ hơn: client của 稻香村 **đã có đủ 943 `Region_C` được git theo dõi** từ đợt export đầu (`7183c4e89`), nên 101 chỉ thiếu phía server. Cả 943 file đó giữ nguyên, không ghi đè (693/943 khác bản “pak đầu tiên thắng” của `maps.pak`, ví dụ `v_084/089_Region_C.dat` 5.248 B ở repo so với 3.200 B ở pak; không đổi, vì repo là bản đã duyệt và client chạy tốt trên đó, ảnh dưới đây xác nhận).
+
+### Đường dẫn và rect (kiểm, không đoán)
+
+- `MapList.ini` cả server lẫn client: `1=西北南区\凤翔`, `101=中原南区\稻香村` khớp bản gốc ⇒ **không sửa MapList**. `.wor` có thật trong cả hai pak: `\maps\西北南区\凤翔.wor` (server 280 B, client 284 B) và `\maps\中原南区\稻香村.wor` (282/284 B).
+- Hai `.wor` của 凤翔 khác nhau: server `event=凤翔府`, `rect=73,84,121,114` (49×31 = 1519 ô); client `event=中原南区`, `rect=72,82,121,114` (50×33 = 1650 ô); mỗi phía dùng file của chính nó. 稻香村: server `rect=80,84,120,109` (41×26 = 1066 ô), `.wor` repo khác `.wor` pak đúng một dòng `event=` (`中原南区` ở repo, `稻香村` ở pak) ⇒ **giữ bản repo, không ghi đè** (diff đúng 1 dòng, đã kiểm). Cả hai không `IsInDoor` (ngoài trời). Lá thư mục `凤翔`/`稻香村` không trùng lá với map đã nạp khác.
+
+### Kê khai và trích (tool `ext3` ngoài repo, dựa trên `crates/jx-pak`, chỉ đọc hai pak; `scan <root> <package.ini> <base> S|C x0 y0 x1 y1 [out]` và `get`, đường dẫn GBK + `file_name_to_id`, pak đầu trong `package.ini` thắng như `KPakList`)
+
+| Map | Nhóm | Rect | File | Dung lượng |
+|---|---|---|---|---|
+| 101 稻香村 | Server Region_S (`data/server/maps/中原南区/稻香村/v_<y>/<x>_Region_S.dat`) | `80,84,120,109`, pak có 708/1066 ô | 708 | 1.502.869 B |
+| 101 | Client Region_C | repo đã có 943/943 | 0 (giữ nguyên) | 0 |
+| 101 | Client sprite | 245 tên ground, 244 có trong pak: 12 giống hệt, 232 khác (giữ bản repo), 0 mới | 0 | 0 |
+| 1 凤翔 | Server `.wor` + Region_S (`data/server/maps/西北南区/凤翔*`) | `73,84,121,114`, pak có 1031/1519 ô | 1 + 1031 | 280 + 2.251.315 B |
+| 1 | Client `.wor` + Region_C | `72,82,121,114`, pak có 1066/1650 ô | 1 + 1066 | 284 + 6.908.134 B |
+| 1 | Client sprite (`pak-export ground` trên Region_C đã trích) | 269 tên, 268 có trong pak (thiếu 1 như các lát trước): 20 giống hệt, 173 khác (giữ bản repo), **75 mới** (74 ở `游戏资源/...`, 1 ở `mapKT/block_130_id91496584.spr`, tên do đúng một Region_C tham chiếu) | 75 | 12.106.995 B |
+| 1 | Minimap | `data/client/maps/西北南区/凤翔24.jpg` đã có trong repo | 0 (giữ nguyên) | 0 |
+| **Tổng** | | | **2882 file** (+ `WorldSet.ini` sửa, 0 `MapList.ini`) | **22.769.877 B ≈ 22,8 MB** (server 1740 file/3.754.464 B, client 1142 file/19.015.413 B) |
+
+- Quét viền rộng (0,0..160,160): 凤翔 server 1032 và client 1067 tức mỗi phía **1 ô ngoài rect** (không trích); 稻香村 server dải rect khớp. Điểm đến 凤翔 `NewWorld(1, 1557, 3112)` → `(49824, 99584)`, 稻香村 `(1621, 3104)` → `(51872, 99328)`: ô đi được kiểm bằng `jx_data::is_blocked` trong test.
+- Hai `Region_S` 凤翔/稻香村 trước lát không tồn tại trong repo (thư mục `data/server/maps/西北南区` chưa có, `稻香村/` chưa có); `cp -n`/kiểm tồn tại bảo đảm không ghi đè.
+
+### WorldSet / boot
+
+- `data/server/maps/WorldSet.ini`: thêm `World58=1` (slot 58 ngay sau `World57=161`; CRLF và dòng trống cuối giữ nguyên), `Count` 58 → 59. **Không** thêm slot cho 101 (đã là `World44=101`). Slot hiện tại tự kiểm: cuối file đúng `World57=161` + dòng trống trước khi sửa.
+- Boot thật sau lát (DB tạm, cổng 0, đọc từ log): `worlds 59 listed, 55 loaded`; `ok  world   1  slot 58  1519 regions  indoor=false  西北南区\凤翔`; `world 101  708 cells  893 npcs`; `world   1  1031 cells  1409 npcs`; `loaded 54 maps, 18848 cells, 19721 npcs` (17109 + 708 + 1031 = 18848; 17419 + 893 + 1409 = 19721 khớp); `lua files 877`. Slot loaded +1 (world 1), map nạp thật +2 (world 101 và world 1). Số lấy từ log boot thật.
+
+### Test
+
+- `boots_the_gameserver_tree` (`bins/gameserver/src/main.rs`): 59 slot, 55 loaded, thêm khẳng định world 1 và 101 `Loaded`.
+- `lua_vm::tests::real_station_menus_reach_phuong_tuong_and_dao_huong_on_real_maps`: nạp map thật (`region::load_map`, `cells > 0`) cho world 1, 101, 11, 78, 80, 20; 5 ca chạy script xa phu thật: Thành Đô → “Phượng Tường Phủ[200lượng]”, Giang Tân → “Phượng Tường Phủ[300lượng]”, Tương Dương → “Đạo Hương Thôn[100lượng]”, Dương Châu → “Đạo Hương Thôn[100lượng]”, Thành Đô → “Đạo Hương Thôn[500lượng]”; mỗi ca `warped == (đích, x*32, y*32)`, vị trí đúng, tiền đúng giá (1000 − giá), ô đích đi được; ca đối chứng gỡ world đích khỏi tập nạp ⇒ không warp, tiền hoàn.
+- `tests/protocol_persistence.rs` (binary gameserver thật qua TCP, không `JX_DEV`, NPC xa phu thật nạp từ map): `chengdu_driver_takes_the_player_to_fengxiang_for_200_over_protocol` (`talk` xa phu Thành Đô thật → “Những thành thị đã đi qua” → “Phượng Tường Phủ[200lượng]” ⇒ đúng một dòng `warp 1 49824 99584`, tiền 1000 → 800) và `xiangyang_driver_takes_the_player_to_daoxiang_for_100_over_protocol` (xa phu Tương Dương thật → “Thành đã đi qua” → “Đạo Hương Thôn[100lượng]” ⇒ đúng một `warp 101 51872 99328`, tiền 1000 → 900). Cả hai sau `logout` đọc DB: world/x/y mới, tiền đúng, `faction` và `rev_world`/`rev_index` **giữ nguyên** như trước chuyến; `login` + `selectchar` lại vẫn ở điểm đến.
+- Fail-trước (rồi khôi phục): (a) gỡ `World58=1` (bản HEAD của `WorldSet.ini`) ⇒ unit test rớt `world 1 missing from WorldSet`, cả hai test giao thức rớt vì không có `warp` mà có `msg Bản đồ 1 chưa được tải…` (tiền không đổi); (b) di tạm thư mục `data/server/maps/中原南区/稻香村` ⇒ unit test rớt `world 101 has no Region_S`, test giao thức Tương Dương rớt `msg Bản đồ 101 chưa được tải…`. Khôi phục (`cmp` với bản lưu khớp, 708 file) thì xanh.
+- Minimap: `bins/client/src/minimap.rs` thêm lá thật `凤翔` → **`Phượng Tường`** (khoá theo lá, không trùng lá map đã nạp khác; chọn dạng ngắn như `扬州` → `Dương Châu`, bỏ “Phủ”; chính tả “Phượng” khớp `overlay.tsv` “Phượng Tường Phủ” — lệch với “Phụng Tường” viết trong yêu cầu giao việc, nên nhất quán với overlay đã có). `稻香村` → `Đạo Hương Thôn` đã có sẵn từ lát M2.5-client, giữ nguyên. `display_map_name_covers_loaded_tier1_maps` thêm ca `1` (`西北南区/凤翔`) và `101` (`中原南区/稻香村`), khẳng định không còn chữ Hán.
+
+### Warp qua giao thức thật + ảnh client
+
+- Qua giao thức thật (server `JX_DEV=1`, `JX_DB_PATH` file tạm, cổng 0, script Python ngoài repo): tài khoản + nhân vật `Hero`; DB tạm đặt cạnh xa phu Thành Đô (11, `102176,166144`)/Tương Dương (78, `50944,108064`), `level=10`, `cash=1000`; `talk` → `choose` → server trả `warp 1 49824 99584` (cash 800) và `warp 101 51872 99328` (cash 900).
+- Ảnh (local, `out/` gitignore, 800×600): `out/shots/m2-fengxiang.png` — nhân vật `Hero` ở điểm đến Phượng Tường cạnh xa phu `车夫` và `驿官`, đường lát đá, mái ngói, nhà gỗ treo đèn lồng đỏ; minimap nhãn **`Phượng Tường`**, toạ độ `498, 995`; terrain không vỡ. `out/shots/m2-daohuong.png` — Đạo Hương: đường sỏi, xa phu và ngựa, cây ăn quả, hàng rào; nhãn **`Đạo Hương Thôn`**, toạ độ `518, 993`. Log client 0 dòng `missing sprite`, 0 `panic`; minimap jpg nạp `1632x1056` (凤翔) và `1312x832` (稻香村), pathfind nạp 1035 và 743 lưới vật cản.
+- Cách chụp: màn hình máy khoá nên `JX_SHOT` mặc định ra ảnh đen; dùng hook offscreen tạm trong `bins/client/src/main.rs` (camera `RenderTarget::Image` + `IsDefaultUiCamera`, env `JX_OFFSCREEN`, chụp sau 6 s theo đồng hồ thực), rồi khôi phục `main.rs` bằng `git checkout` (`cmp` với bản lưu khớp) — hook không nằm trong commit.
+
+### Sửa tài liệu
+
+- `BAO_CAO.md`: ba câu sai ở M4.2/M4.2b (nêu trên) và mục này. `HANDOFF.md`: cấu trúc `data/server` 58/54/52 → **59/55/54** (theo boot thật), thêm `1 Phượng Tường` vào danh sách map đã nạp, ghi chú world 101 đã có region server, tên Việt minimap, và câu giới hạn về đích chưa nạp.
+
+### Phạm vi / lát sau
+
+- Không đụng DB thật, `accounts.txt`, binary server clone; không sửa script/engine/overlay/`Station.txt`/MapList; không nạp script NPC/trap trong 凤翔/稻香村. Phần còn lại: **world 37 汴京** (T2-4b, ≈ 3.804 file/≈ 22 MB theo kê khai), world 100 (朱仙镇) vẫn 0 cells và không hiện trên menu nào. Commit **local-only, chưa push**.
+
+### Gate (T2-4a)
+
+`~/harness/gates/verify.sh .` PASS (bước riêng, trước commit, exit 0); vì gate lấy mã thoát của `tail`, đã chạy thêm `cargo test -q --workspace` trực tiếp (exit 0): mọi nhóm `ok`, 0 failed (client 96, gameserver 151, giao thức 13, 7, 2, 1, 14, 10).

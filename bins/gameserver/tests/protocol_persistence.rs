@@ -1793,3 +1793,110 @@ fn chengdu_driver_without_100_cash_neither_charges_nor_warps() -> Result<(), Str
     assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())
 }
+
+const FENGXIANG_LANDING: (i32, i32) = (1557 * 32, 3112 * 32);
+const DAOXIANG_LANDING: (i32, i32) = (1621 * 32, 3104 * 32);
+const XIANGYANG_LANDING: (i32, i32) = (1592 * 32, 3377 * 32);
+
+struct StationTrip {
+    case: &'static str,
+    start: (i32, i32, i32),
+    driver_suffix: &'static str,
+    stations_label: &'static str,
+    destination_label: &'static str,
+    fare: i64,
+    arrival: (i32, i32, i32),
+}
+
+fn station_trip_over_protocol(trip: StationTrip) -> Result<(), String> {
+    let (db, root) = fixture(trip.case);
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register trip pw")?;
+    assert_eq!(a.command("login trip pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    let before: (String, i64, i64) = conn
+        .query_row("SELECT faction,rev_world,rev_index FROM characters", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    let (sw, sx, sy) = trip.start;
+    conn.execute(
+        &format!("UPDATE characters SET level=10,cash=1000,world={sw},x={sx},y={sy}"),
+        [],
+    )
+    .unwrap();
+    assert_eq!(a.command("selectchar Hero")?, [format!("ok Hero {sw} {sx} {sy}")]);
+
+    let npcs = a.command(&format!("npcs {sx} {sy} 600"))?;
+    let driver = npc_id_named(&npcs, trip.driver_suffix).ok_or_else(|| format!("driver missing: {npcs:?}"))?;
+    let talk = a.command(&format!("talk {driver}"))?;
+    let stations = dlg_opt_index(&talk, trip.stations_label).ok_or_else(|| format!("{talk:?}"))?;
+    let list = a.command(&format!("choose {stations}"))?;
+    assert!(!list.iter().any(|l| l.starts_with("warp ")), "{list:?}");
+    assert_eq!(cash_of(&a.command("stats")?), Some(1000));
+    let target = dlg_opt_index(&list, trip.destination_label).ok_or_else(|| format!("{list:?}"))?;
+
+    let go = a.command(&format!("choose {target}"))?;
+    assert_eq!(go.last().unwrap(), "ok choose", "{go:?}");
+    let (aw, ax, ay) = trip.arrival;
+    assert_eq!(go.iter().filter(|l| l.starts_with("warp ")).count(), 1, "{go:?}");
+    assert_eq!(warp_of(&go), Some((aw, ax, ay)), "{go:?}");
+    assert_eq!(cash_of(&a.command("stats")?), Some(1000 - trip.fare));
+
+    assert_eq!(a.command("logout")?, ["ok logout"]);
+    let row: (i64, i64, i64, i64, String, i64, i64) = conn
+        .query_row(
+            "SELECT world,x,y,cash,faction,rev_world,rev_index FROM characters",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            i64::from(aw),
+            i64::from(ax),
+            i64::from(ay),
+            1000 - trip.fare,
+            before.0,
+            before.1,
+            before.2
+        ),
+        "world/position/cash change, faction and revive point do not"
+    );
+    assert_eq!(a.command("login trip pw")?, ["ok"]);
+    assert_eq!(a.command("selectchar Hero")?, [format!("ok Hero {aw} {ax} {ay}")]);
+    let stats = a.command("stats")?;
+    assert_eq!(cash_of(&stats), Some(1000 - trip.fare));
+    assert!(!a.command(&format!("npcs {ax} {ay} 600"))?.is_empty());
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn chengdu_driver_takes_the_player_to_fengxiang_for_200_over_protocol() -> Result<(), String> {
+    station_trip_over_protocol(StationTrip {
+        case: "chengdu_fengxiang",
+        start: (11, CHENGDU_LANDING.0, CHENGDU_LANDING.1),
+        driver_suffix: " 车夫",
+        stations_label: "Những thành thị đã đi qua",
+        destination_label: "Phượng Tường Phủ[200lượng]",
+        fare: 200,
+        arrival: (1, FENGXIANG_LANDING.0, FENGXIANG_LANDING.1),
+    })
+}
+
+#[test]
+fn xiangyang_driver_takes_the_player_to_daoxiang_for_100_over_protocol() -> Result<(), String> {
+    station_trip_over_protocol(StationTrip {
+        case: "xiangyang_daoxiang",
+        start: (78, XIANGYANG_LANDING.0, XIANGYANG_LANDING.1),
+        driver_suffix: " 车夫",
+        stations_label: "Thành đã đi qua",
+        destination_label: "Đạo Hương Thôn[100lượng]",
+        fare: 100,
+        arrival: (101, DAOXIANG_LANDING.0, DAOXIANG_LANDING.1),
+    })
+}
