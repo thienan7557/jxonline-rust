@@ -843,8 +843,9 @@ lua_cb!(cb_get_station, |ctx, lib, l| {
     let nth = (lib.tointegerx)(l, 1, ptr::null_mut());
     let cur = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
     let travel = &ctx.tables.travel;
-    let found = usize::try_from(nth - 1)
-        .ok()
+    let found = nth
+        .checked_sub(1)
+        .and_then(|skip| usize::try_from(skip).ok())
         .and_then(|skip| {
             visited_stations(&ctx.player.stats.tasks)
                 .into_iter()
@@ -895,8 +896,9 @@ lua_cb!(cb_get_station_pos, |ctx, lib, l| {
 
 lua_cb!(cb_get_way_point, |ctx, lib, l| {
     let nth = (lib.tointegerx)(l, 1, ptr::null_mut());
-    let id = usize::try_from(nth - 1)
-        .ok()
+    let id = nth
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
         .and_then(|i| visited_waypoints(&ctx.player.stats.tasks).get(i).copied())
         .unwrap_or(0);
     (lib.pushinteger)(l, id as i64);
@@ -940,8 +942,9 @@ lua_cb!(cb_get_wharf_count, |ctx, lib, l| {
 lua_cb!(cb_get_wharf, |ctx, lib, l| {
     let cur = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     let nth = (lib.tointegerx)(l, 2, ptr::null_mut());
-    let id = usize::try_from(nth - 1)
-        .ok()
+    let id = nth
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
         .and_then(|i| ctx.tables.travel.wharf_destinations(cur).get(i).copied())
         .unwrap_or(0);
     (lib.pushinteger)(l, id as i64);
@@ -1814,6 +1817,22 @@ mod tests {
             ]
         );
         assert_eq!(pv.stats.tasks.get(&210), Some(&(11 | (2 << 16))));
+    }
+
+    #[test]
+    fn station_waypoint_and_wharf_indices_treat_mininteger_as_out_of_range() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let code = "function probe()\n\
+            AddStation(11) AddStation(2) AddTermini(125)\n\
+            local m = math.mininteger\n\
+            Msg2Player(\"m=\"..tostring(m)..\" s=\"..GetStation(m, 10)..\" w=\"..GetWayPoint(m)..\" h=\"..GetWharf(5, m))\n\
+            end\n";
+        let (troot, dir) = inline_root("index_overflow", code);
+        let mut pv = travel_view(&tables, 0);
+        let out = call(&troot, &tables, &travel_worlds(&[53]), r"\script\t.lua", "probe", None, &mut pv);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.messages, vec!["m=-9223372036854775808 s=0 w=0 h=0"]);
     }
 
     #[test]

@@ -491,6 +491,12 @@ Không cài (script repo không gọi): `GetPrice2WayPoint`, `GetAllStationCount
 - `Say(<id chuỗi>)` còn hiện số (chưa nối translate); `SetLogoutRV` chưa cài (chiến trường Tống–Kim).
 - `GetStationPos`/`GetWharfPos` chọn ngẫu nhiên giống gốc nên test chấp nhận tập điểm hợp lệ, không cố định.
 
+## M4.2-fix — đóng cảnh báo verifier_strong
+
+- Tràn chỉ số từ Lua trong callback trạm/bến/waypoint: `cb_get_station` (`lua_vm.rs:846-848`), `cb_get_way_point` (`:899-901`), `cb_get_wharf` (`:945-947`) đổi `nth - 1` sang `checked_sub(1)` rồi `usize::try_from(..).ok()`; `math.mininteger` rơi vào nhánh ngoài khoảng và trả `0` như trước, không panic. Test `station_waypoint_and_wharf_indices_treat_mininteger_as_out_of_range` (`lua_vm.rs:1823`): Lua truyền `math.mininteger` cho `GetStation`, `GetWayPoint`, `GetWharf`, khẳng định giá trị `-9223372036854775808` và cả ba trả `0`.
+- Nhân giá chưa kiểm tràn: `station_price` (`travel_tables.rs:491`) và `wharf_price` (`:500`) đổi `unit * fare` sang `saturating_mul`. Test `prices_saturate_instead_of_overflowing_on_huge_unit_and_fare` (`travel_tables.rs:883`): bảng giả unit 1e9 × fare 100 trả `i32::MAX`, unit -2e9 × fare 100 trả `i32::MIN`, không panic.
+- Relog trạm: thêm bước `logout` → `login trip pw` → `selectchar Trip` vào cuối test giao thức `baling_driver_trip_over_protocol_pays_once_records_stations_and_rolls_back_on_save_failure` (`listen.rs`), khẳng định trạm đích id 11 (南岳镇) vẫn có trong `visited_stations` cả trên role vừa nạp lại lẫn bản ghi DB sau khi đi công thành.
+
 ## M4.2b — xa phu Thành Đô (成都府 驿站车夫) đóng khứ hồi Đường Môn → Thành Đô → Giang Tân → Ba Lăng
 
 ### Cơ chế gán dialog (đã tra, không cần sửa `NpcS.txt`)

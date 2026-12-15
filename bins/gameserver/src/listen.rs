@@ -3729,6 +3729,20 @@ mod tests {
         let again = command("choose 0", &mut session, &world);
         assert_eq!(again, "dlg_close\nok choose\n", "{again}");
         with_role(&world, "trip", |r| assert_eq!(r.stats.cash, 400));
+
+        assert_eq!(command("logout", &mut session, &world), "ok logout\n");
+        let mut relog = Session::default();
+        assert_eq!(command("login trip pw", &mut relog, &world), "ok\n");
+        let sel = command("selectchar Trip", &mut relog, &world);
+        assert!(sel.starts_with("ok Trip 54 "), "{sel}");
+        with_role(&world, "trip", |r| {
+            assert!(
+                crate::travel_tables::visited_stations(&r.stats.tasks).contains(&11),
+                "destination station must survive relog"
+            );
+        });
+        let saved = flaky.load_character(1).expect("load").expect("row");
+        assert!(crate::travel_tables::visited_stations(&saved.tasks).contains(&11));
     }
 
     #[test]

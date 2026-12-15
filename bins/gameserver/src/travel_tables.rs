@@ -488,7 +488,7 @@ impl TravelTables {
             return 0;
         }
         let unit = self.station_prices.corner;
-        unit * self.station_fare(from_id, to_id).unwrap_or(-1)
+        unit.saturating_mul(self.station_fare(from_id, to_id).unwrap_or(-1))
     }
 
     /// `g_GetPriceToDock`, cùng quy ước với `station_price`.
@@ -497,7 +497,7 @@ impl TravelTables {
             return 0;
         }
         let unit = self.wharf_prices.corner;
-        unit * self.wharf_fare(from_id, to_id).unwrap_or(-1)
+        unit.saturating_mul(self.wharf_fare(from_id, to_id).unwrap_or(-1))
     }
 
     pub fn station_name(&self, id: i32) -> String {
@@ -877,6 +877,17 @@ mod tests {
         assert_eq!(tables.wharf_destinations(5), vec![2, 4, 6]);
         assert_eq!(tables.wharf_destinations(7), Vec::<i32>::new());
         assert_eq!(tables.wharf_destinations(0), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn prices_saturate_instead_of_overflowing_on_huge_unit_and_fare() {
+        let station = "ID\tDESC\tCOUNT\tSECT1\r\n1\tA\t1\t1, 10, 20\r\n2\tB\t1\t1, 10, 20\r\n";
+        let station_price = "1000000000\tA\tB\r\nA\t-1\t20\r\nB\t100\t-1\r\n";
+        let wharf = "ID\tDESC\tCOUNT\tSECT1\r\n1\tW1\t1\t1, 10, 20\r\n2\tW2\t1\t1, 10, 20\r\n";
+        let wharf_price = "-2000000000\tW1\tW2\r\nW1\t-1\t20\r\nW2\t100\t-1\r\n";
+        let tables = TravelTables::parse(station, station_price, "", "", wharf, wharf_price);
+        assert_eq!(tables.station_price(1, 2), i32::MAX);
+        assert_eq!(tables.wharf_price(1, 2), i32::MIN);
     }
 
     #[test]
