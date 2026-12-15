@@ -407,6 +407,7 @@ mod tests {
             "data/server/settings/Station.txt",
             "data/server/settings/Wharf.txt",
             "data/server/settings/WayPoint.txt",
+            "data/server/settings/obj/ObjData.txt",
         ] {
             let path = repo_root().join(rel);
             let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));

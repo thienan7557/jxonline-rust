@@ -71,6 +71,10 @@ mod tests {
             }
         );
         assert_eq!(parse_obj_line("obj 8 1 2 6 box a_b").expect("line").name, "a b");
+        assert_eq!(
+            parse_obj_line("obj 9 127376 167568 39 box Điểm_truyền_tống").expect("line").name,
+            "Điểm truyền tống"
+        );
         assert!(parse_obj_line("obj 8 1 2 6 other x").is_none(), "only Box/Prop are clickable");
         assert!(parse_obj_line("obj 8 1 2 6").is_none());
         assert!(parse_obj_line("obj x 1 2 6 box n").is_none());

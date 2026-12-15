@@ -2472,7 +2472,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         o.y,
                         o.template,
                         o.kind.protocol_name(),
-                        o.name.replace(' ', "_")
+                        world.player_tables.vi.translate(&o.name).replace(' ', "_")
                     ));
                 }
             }
@@ -6485,6 +6485,44 @@ end\n",
     }
 
     #[test]
+    fn obj_lines_translate_names_through_overlay_and_keep_unkeyed_names() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[25]);
+        let (portal_id, px, py) =
+            obj_by_script_in(&world, 25, r"\obj\西南北区-唐门-传送门1.lua");
+        let unkeyed_id = world.objs.iter().map(|o| o.id).max().expect("objs") + 1;
+        world.objs.push(ObjInstance {
+            id: unkeyed_id,
+            world: 25,
+            template: 39,
+            name: "未翻译名称".into(),
+            kind: crate::objects::ObjKind::Box,
+            x: px,
+            y: py,
+            script: r"\obj\西南北区-唐门-传送门1.lua".into(),
+            life_time: 0,
+            hidden_until: AtomicU64::new(0),
+            box_open_until: AtomicU64::new(0),
+        });
+        let mut s = enter_game(&world, "objvi", "Objvi");
+        with_role(&world, "objvi", |r| (r.world, r.x, r.y) = (25, px, py));
+        let lines = visible_obj_lines(&world, &mut s, px, py);
+        assert!(
+            lines.contains(&format!("obj {portal_id} {px} {py} 39 box Điểm_truyền_tống")),
+            "{lines:?}"
+        );
+        let portal_line = lines
+            .iter()
+            .find(|l| l.starts_with(&format!("obj {portal_id} ")))
+            .expect("portal line");
+        assert!(!portal_line.contains("传送点"), "{portal_line}");
+        assert!(
+            lines.contains(&format!("obj {unkeyed_id} {px} {py} 39 box 未翻译名称")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time() {
         let Some(mut world) = test_world() else { return };
         load_objs_from_real_maps(&mut world, &[53]);
@@ -6493,7 +6531,7 @@ end\n",
         let mut s = enter_game(&world, "jade", "Jade");
         with_role(&world, "jade", |r| (r.x, r.y) = (jx, jy + 900));
         let lines = visible_obj_lines(&world, &mut s, jx, jy);
-        assert!(lines.contains(&format!("obj {jade} {jx} {jy} 303 prop 紫烟玉佩")), "{lines:?}");
+        assert!(lines.contains(&format!("obj {jade} {jx} {jy} 303 prop Tử_Yên_Ngọc_Bội")), "{lines:?}");
         assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail too_far\n");
         with_role(&world, "jade", |r| assert!(r.stats.event_items.is_empty()));
         assert_eq!(visible_obj_lines(&world, &mut s, jx, jy), lines, "a failed click hides nothing");
@@ -6512,7 +6550,7 @@ end\n",
         world.frames.store(2399, Ordering::Relaxed);
         assert_eq!(command(&format!("obj {jade}"), &mut s, &world), "fail no_obj\n");
         world.frames.store(2400 + 1, Ordering::Relaxed);
-        assert!(visible_obj_lines(&world, &mut s, jx, jy).contains(&format!("obj {jade} {jx} {jy} 303 prop 紫烟玉佩")));
+        assert!(visible_obj_lines(&world, &mut s, jx, jy).contains(&format!("obj {jade} {jx} {jy} 303 prop Tử_Yên_Ngọc_Bội")));
         let out = command(&format!("obj {jade}"), &mut s, &world);
         assert!(out.ends_with("ok obj\n"), "{out}");
         with_role(&world, "jade", |r| assert_eq!(r.stats.event_items.get("紫烟玉佩"), Some(&2)));
