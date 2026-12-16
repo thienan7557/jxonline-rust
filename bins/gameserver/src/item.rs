@@ -1,5 +1,7 @@
 //! Equipment catalog, ground loot drops, and player equipment/bag items.
 
+use std::collections::HashMap;
+
 use jx_data::{DataRoot, TabFile};
 use serde::{Deserialize, Serialize};
 
@@ -237,6 +239,16 @@ pub struct TownPortalTemplate {
     pub obj_idx: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GoodsRow {
+    pub genre: i32,
+    pub detail: i32,
+    pub particular: i32,
+    #[allow(dead_code)]
+    pub series: i32,
+    pub level: i32,
+}
+
 #[derive(Clone, Default)]
 pub struct ItemCatalog {
     pub templates: Vec<ItemTemplate>,
@@ -244,6 +256,10 @@ pub struct ItemCatalog {
     pub town_portals: Vec<TownPortalTemplate>,
     pub magic_rows: Vec<MagicAttrRow>,
     pub buy_rows: Vec<Vec<i32>>,
+    pub goods_rows: Vec<GoodsRow>,
+    pub goods_lookup: HashMap<(i32, i32, i32, i32), usize>,
+    /// Number of templates loaded from the original 10 equipment files (the pre-existing drop pool).
+    pub legacy_equipment_len: usize,
 }
 
 fn splitmix(mut z: u64) -> u64 {
@@ -266,10 +282,16 @@ impl ItemCatalog {
             (r"\settings\item\helm.txt", 7),
             (r"\settings\item\cuff.txt", 8),
             (r"\settings\item\pendant.txt", 9),
+            (r"\settings\item\horse.txt", 10),
         ];
 
         let mut templates = Vec::new();
-        for &(vpath, default_detail) in FILES {
+        let mut goods_lookup: HashMap<(i32, i32, i32, i32), usize> = HashMap::new();
+        let mut legacy_equipment_len = 0;
+        for (file_idx, &(vpath, default_detail)) in FILES.iter().enumerate() {
+            if file_idx == 10 {
+                legacy_equipment_len = templates.len();
+            }
             let Ok(txt) = root.read_text(vpath) else { continue };
             let tab = TabFile::parse(&txt);
             for row in 2..=tab.height() {
@@ -277,7 +299,7 @@ impl ItemCatalog {
                 if name.is_empty() {
                     continue;
                 }
-                let detail = tab.get_int(row, "具体类别", default_detail as i32).clamp(0, 9) as u8;
+                let detail = tab.get_int(row, "具体类别", default_detail as i32).clamp(0, 255) as u8;
                 let particular = tab.get_int(row, "详细类别", 0).clamp(0, 255) as u8;
                 let level = tab.get_int(row, "等级", 1).clamp(1, 10);
                 let price = tab.get_int(row, "价格", 100).max(1);
@@ -322,6 +344,10 @@ impl ItemCatalog {
                 }
                 let req_level = req_level.unwrap_or_else(|| if level <= 1 { 1 } else { (level - 1) * 7 });
 
+                let idx = templates.len();
+                goods_lookup
+                    .entry((0, detail as i32, particular as i32, level))
+                    .or_insert(idx);
                 templates.push(ItemTemplate {
                     name,
                     detail,
@@ -335,6 +361,72 @@ impl ItemCatalog {
                     min_dmg,
                     max_dmg,
                     defense,
+                });
+            }
+        }
+
+        if let Ok(txt) = root.read_text(r"\settings\item\potion.txt") {
+            let tab = TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                let name = tab.get(row, "名称").unwrap_or("").trim().to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let detail = tab.get_int(row, "具体类别", 0).clamp(0, 255) as u8;
+                let particular = tab.get_int(row, "详细类别", 0).clamp(0, 255) as u8;
+                let level = tab.get_int(row, "等级", 1).max(1);
+                let price = tab.get_int(row, "价格", 100).max(1);
+                let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
+                let obj_idx = tab.get_int(row, "对应物件索引", 22).max(1);
+                let idx = templates.len();
+                goods_lookup
+                    .entry((1, detail as i32, particular as i32, level))
+                    .or_insert(idx);
+                templates.push(ItemTemplate {
+                    name,
+                    detail,
+                    particular,
+                    level,
+                    req_level: 1,
+                    req_sex: None,
+                    price,
+                    icon,
+                    obj_idx,
+                    min_dmg: 0,
+                    max_dmg: 0,
+                    defense: 0,
+                });
+            }
+        }
+
+        if let Ok(txt) = root.read_text(r"\settings\item\questkey.txt") {
+            let tab = TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                let name = tab.get(row, "名称").unwrap_or("").trim().to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let detail = tab.get_int(row, "具体类别", 0).clamp(0, 255) as u8;
+                let particular = tab.get_int(row, "详细类别", 0).clamp(0, 255) as u8;
+                let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
+                let obj_idx = tab.get_int(row, "对应物件索引", 22).max(1);
+                let idx = templates.len();
+                goods_lookup
+                    .entry((4, detail as i32, particular as i32, 1))
+                    .or_insert(idx);
+                templates.push(ItemTemplate {
+                    name,
+                    detail,
+                    particular,
+                    level: 1,
+                    req_level: 1,
+                    req_sex: None,
+                    price: 100,
+                    icon,
+                    obj_idx,
+                    min_dmg: 0,
+                    max_dmg: 0,
+                    defense: 0,
                 });
             }
         }
@@ -410,11 +502,47 @@ impl ItemCatalog {
                 if name.is_empty() || tab.get_int(row, "道具种类", -1) != GENRE_TOWN_PORTAL {
                     continue;
                 }
+                let price = tab.get_int(row, "价格", 1).max(1);
+                let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
+                let obj_idx = tab.get_int(row, "对应物件索引", 22).max(1);
+                let particular = u8::try_from(town_portals.len()).unwrap_or(255);
+                let idx = templates.len();
+                goods_lookup
+                    .entry((GENRE_TOWN_PORTAL, 0, 0, 1))
+                    .or_insert(idx);
+                templates.push(ItemTemplate {
+                    name: name.clone(),
+                    detail: TOWN_PORTAL_DETAIL,
+                    particular,
+                    level: 1,
+                    req_level: 1,
+                    req_sex: None,
+                    price,
+                    icon: icon.clone(),
+                    obj_idx,
+                    min_dmg: 0,
+                    max_dmg: 0,
+                    defense: 0,
+                });
                 town_portals.push(TownPortalTemplate {
                     name,
-                    price: tab.get_int(row, "价格", 1).max(1),
-                    icon: tab.get(row, "动画文件名").unwrap_or("").trim().to_string(),
-                    obj_idx: tab.get_int(row, "对应物件索引", 22).max(1),
+                    price,
+                    icon,
+                    obj_idx,
+                });
+            }
+        }
+
+        let mut goods_rows = Vec::new();
+        if let Ok(txt) = root.read_text(r"\settings\goods.txt") {
+            let tab = TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                goods_rows.push(GoodsRow {
+                    genre: tab.get_int(row, "道具种类", -1),
+                    detail: tab.get_int(row, "具体类别", -1),
+                    particular: tab.get_int(row, "详细类别", -1),
+                    series: tab.get_int(row, "五行属性", -1),
+                    level: tab.get_int(row, "等级", -1),
                 });
             }
         }
@@ -424,6 +552,9 @@ impl ItemCatalog {
             town_portals,
             magic_rows,
             buy_rows,
+            goods_rows,
+            goods_lookup,
+            legacy_equipment_len,
         }
     }
 
@@ -465,8 +596,11 @@ impl ItemCatalog {
         };
         row.iter()
             .filter_map(|&code| {
-                let idx = (code - 1).max(0) as usize;
-                (idx < self.templates.len()).then_some(idx)
+                let idx = usize::try_from(code.checked_sub(1)?).ok()?;
+                let goods = self.goods_rows.get(idx)?;
+                self.goods_lookup
+                    .get(&(goods.genre, goods.detail, goods.particular, goods.level))
+                    .copied()
             })
             .collect()
     }
@@ -526,7 +660,8 @@ impl ItemCatalog {
     }
 
     pub fn roll_equip_drop(&self, npc_level: i16, uid: u32, seed: u64) -> Option<ItemInstance> {
-        if self.templates.is_empty() {
+        let drop_templates = &self.templates[..self.legacy_equipment_len.min(self.templates.len())];
+        if drop_templates.is_empty() {
             return None;
         }
         let r0 = splitmix(seed ^ 0x4954_454D);
@@ -534,13 +669,12 @@ impl ItemCatalog {
             return None;
         }
         let max_lv = ((npc_level as i32 + 9) / 10).clamp(1, 5);
-        let pool: Vec<&ItemTemplate> = self
-            .templates
+        let pool: Vec<&ItemTemplate> = drop_templates
             .iter()
             .filter(|t| t.level <= max_lv)
             .collect();
         let cand = if pool.is_empty() {
-            self.templates.iter().collect()
+            drop_templates.iter().collect()
         } else {
             pool
         };
@@ -673,19 +807,87 @@ mod tests {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
         assert_eq!(cat.buy_rows.len(), 152);
-        assert_eq!(cat.shop_goods(37), [25, 35, 45, 55, 65, 75]);
+        assert_eq!(cat.goods_rows.len(), 539);
+        assert_eq!(cat.templates.len(), 827);
+        assert_eq!(cat.templates[0].name, "铁匕首");
+        assert_eq!(cat.templates[25].name, "杆棒");
+        assert_eq!(cat.templates[445].name, "赤血钗");
+        assert_eq!(cat.templates[446].name, "琉璃钗");
+        assert_eq!(cat.templates[499].name, "羊脂白玉");
+        assert_eq!(cat.templates[500].name, "劣黄马");
+        assert_eq!(cat.templates[560].name, "金创药（小）");
+        assert_eq!(cat.templates[584].name, "龙延化毒丹");
+        assert_eq!(cat.templates[826].name, "土地符");
+        assert_eq!(
+            (cat.goods_rows[0].genre, cat.goods_rows[0].detail, cat.goods_rows[0].particular, cat.goods_rows[0].level),
+            (1, 0, 0, 1)
+        );
+        assert_eq!(
+            (cat.goods_rows[25].genre, cat.goods_rows[25].detail, cat.goods_rows[25].particular, cat.goods_rows[25].series, cat.goods_rows[25].level),
+            (0, 0, 0, 4, 1)
+        );
+        assert_eq!(cat.shop_goods(37), [0, 10, 20, 30, 40, 50]);
+        let smith_names: Vec<&str> = cat
+            .shop_goods(37)
+            .into_iter()
+            .map(|i| cat.templates[i].name.as_str())
+            .collect();
+        assert_eq!(
+            smith_names,
+            ["铁匕首", "腰刀", "烧火棍", "铁枪", "蒜头锤", "峨嵋刺"]
+        );
         assert_eq!(
             cat.shop_goods(38),
-            [155, 156, 185, 186, 255, 256, 275, 276, 305, 306, 315, 316, 345, 355, 365, 375, 445]
+            [130, 131, 160, 161, 360, 361, 380, 381, 260, 261, 270, 271, 300, 310, 460, 470, 826]
         );
-        assert_eq!(cat.shop_goods(39), [0, 1, 5, 6, 15, 20, 21]);
+        assert_eq!(cat.templates[826].name, "土地符");
+        assert_eq!(cat.shop_goods(39), [560, 561, 565, 566, 575, 580, 581]);
+        let shop39_names: Vec<&str> = cat
+            .shop_goods(39)
+            .into_iter()
+            .map(|i| cat.templates[i].name.as_str())
+            .collect();
+        assert_eq!(
+            shop39_names,
+            ["金创药（小）", "金创药（中）", "凝神丹（小）", "凝神丹（中）", "三花散", "青牛解毒散", "藿香正气丸"]
+        );
         assert_eq!(cat.buy_rows[98].first(), Some(&656));
-        assert!(!cat.shop_goods(99).is_empty());
+        assert_eq!(
+            cat.shop_goods(99),
+            [560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 580, 581, 582, 583, 584]
+        );
+        let shop99_names: Vec<&str> = cat
+            .shop_goods(99)
+            .into_iter()
+            .map(|i| cat.templates[i].name.as_str())
+            .collect();
+        assert_eq!(shop99_names[0], "金创药（小）");
+        assert_eq!(shop99_names[3], "回天丹");
+        assert_eq!(shop99_names[19], "龙延化毒丹");
+        assert!(
+            cat.shop_goods(99).iter().all(|&i| (560..585).contains(&i)),
+            "Sale(99) must sell only potion templates, got {:?}",
+            cat.shop_goods(99)
+        );
         assert_eq!(cat.buy_rows[99], [683, 684, 685, 686]);
         assert!(cat.shop_goods(100).is_empty());
         for id in [i32::MIN, -1, 0, 153, i32::MAX] {
             assert!(cat.shop_goods(id).is_empty(), "Sale({id})");
         }
+    }
+
+    #[test]
+    fn shop_goods_skips_codes_without_goods_row_or_template() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        let sale99_codes = &cat.buy_rows[98];
+        assert_eq!(sale99_codes.len(), 22);
+        assert!(sale99_codes.contains(&656) && sale99_codes.contains(&2108));
+        assert_eq!(cat.shop_goods(99).len(), 20);
+        let mut missing = cat.clone();
+        let removed = missing.goods_lookup.remove(&(1, 0, 0, 1));
+        assert_eq!(removed, Some(560));
+        assert_eq!(missing.shop_goods(39), [561, 565, 566, 575, 580, 581]);
     }
 
     #[test]

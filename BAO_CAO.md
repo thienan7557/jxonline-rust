@@ -2969,6 +2969,8 @@ Catalog repo có 500 template trang bị, không có thiệp hay mặt nạ. Por
 
 Cần một lát engine riêng. (Lỗi lệch chỉ mục `id` / `id - 1` đã sửa ở T2-cities-fix2.)
 
+**Trạng thái hiện tại:** đã đóng ở mục M-shop-goods (cuối báo cáo); đoạn trên giữ làm ghi chú lịch sử.
+
 ### Bỏ 2 stub
 
 Xoá `script/Global/seasonnpc.lua` và `script/Global/路人_礼官.lua`: nội dung hai file do worker T2-cities tự viết, không có ở server1. Bản gốc là hệ quest daily và menu sự kiện, chờ lát riêng. **Giới hạn đã biết:** NPC Dã Tẩu và Lễ Quan ở world 1, 37, 101 lại lỗi lua khi nói chuyện như trước T2-cities.
@@ -3020,11 +3022,75 @@ Khác bản gốc đã biết: chuỗi số như `"351"` ở đây trả 0 theo 
 
 `shop_goods` map code buysell thẳng thành `templates[code - 1]`, không qua `goods.txt` (lỗi engine có từ trước M1), nên dược điếm bán dao kiếm. Test `Sale(99)` chỉ khẳng định không rỗng.
 
+**Trạng thái hiện tại:** đã đóng ở mục M-shop-goods (cuối báo cáo); đoạn trên giữ làm ghi chú lịch sử.
+
 ### Test
 
 - `item::tests::shop_goods_opens_the_same_buysell_row_as_the_original_sale` (mới): goods của 37/38/39, dòng 100 và 101, các id ngoài khoảng.
 - `baling_smith_sale_via_real_npc_talk_without_jx_dev`: khẳng định đúng 6 vũ khí, template 375 (của dòng lệch cũ) bị `no_goods`, mua template 25.
 - `city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol`: thêm `shop 7 20`.
 - `get_item_count_by_name_counts_the_questkey_id_as_well`: thêm tên ngoài bảng đang được giữ (0, `HaveItem` 1), `"351"` (0) và `351` (1).
+
+Commit local-only, chưa push.
+
+
+## M-shop-goods — shop_goods phân giải qua goods.txt như KBuySell::Init
+
+### Cơ chế gốc
+
+`KBuySell::Init` (`original-jxonline-minhphung/shared/Core/Src/KBuySell.cpp:61-153`) nạp `buysell.txt` và `goods.txt`. Mỗi dòng dữ liệu của `goods.txt` (bắt đầu dòng file 2, `k = 0..nHeight-1`) đọc 5 cột: 1 `道具种类` (genre), 2 `具体类别` (detail), 3 `详细类别` (particular), 4 `五行属性` (series req), 5 `等级` (level). Sau đó `switch (nGenre)`:
+
+- `item_equip` (0): `ItemGen.Gen_Equipment(detail, particular, series, level, ...)` (`KItemGenerator.CPP:193-292`). Bảng chọn theo `detail` (`melee` 0, `range` 1, `armor` 2, `ring` 3, `amulet` 4, `boot` 5, `belt` 6, `helm` 7, `cuff` 8, `pendant` 9, `horse` 10 — `KBasPropTbl.CPP`), bản ghi trong bảng có chỉ mục `particular * 10 + level - 1`.
+- `item_medicine` (1): `Gen_Medicine(detail, level, ...)` (`KItemGenerator.CPP:92-130`), bảng `potion.txt` (genre 1), chỉ mục `detail * 5 + level - 1` (bỏ qua `particular`; dữ liệu thật có particular 0).
+- `item_townportal` (5): `Gen_TownPortal` (`KItemGenerator.CPP:872-889`) luôn lấy `GetTownPortalRecord(0)` = dòng đầu `TownPortal.txt`.
+- `item_task` (4): không có case trong switch của `KBuySell::Init` (rơi vào `default: break`), nhưng goods repo có 3 dòng genre 4 (code 447/448/449) trỏ `questkey.txt`; theo yêu cầu lát này các dòng đó vẫn được nạp làm template theo `(genre 4, detail=具体类别, particular=详细类别, level=1)`.
+
+Mã trong `buysell.txt` là chỉ mục 1-based vào các dòng dữ liệu `goods.txt`: `m_SellItem[i][j] = raw - 1` (`KBuySell.cpp:123-141`), rồi `Buy` dùng `m_Item[nIdx]` (`KBuySell.cpp:168-173`). Không phải mã trực tiếp vào file item.
+
+### Cách nạp mới trong `ItemCatalog::load`
+
+Dùng `DataRoot`/`TabFile` đọc header thật của `settings/goods.txt` (`道具种类`, `具体类别`, `详细类别`, `五行属性`, `等级`, 539 dòng dữ liệu) và header thật các bảng item.
+
+Giữ nguyên 0..499 của `templates` như cũ (đúng thứ tự 10 file cũ: `meleeweapon`, `rangeweapon`, `armor`, `ring`, `amulet`, `boot`, `belt`, `helm`, `cuff`, `pendant`) nên chỉ số cũ trong túi đồ/DB không đổi. Các bảng item thật còn lại của `settings/item/` được **thêm vào cuối**:
+
+| Khoảng chỉ mục | File | Số template | Ghi chú |
+|---|---|---:|---|
+| 0..499 | 10 file trang bị cũ | 500 | giữ nguyên từng chỉ số |
+| 500..559 | `horse.txt` | 60 | genre 0 detail 10 (không còn clamp detail về 9) |
+| 560..584 | `potion.txt` | 25 | genre 1, `detail`=`具体类别`, `particular`=`详细类别`, `level`=`等级`, `req_level=1`, không parse cột 药品 (chưa dùng cho shop) |
+| 585..825 | `questkey.txt` | 241 | genre 4, `detail`=`具体类别`, `particular`=`详细类别`, `level=1`, `price=100` mặc định, stats 0 |
+| 826 | `TownPortal.txt` | 1 | genre 5, `detail=TOWN_PORTAL_DETAIL` (100), `particular=0`, `level=1`, giá 500, `obj_idx=38`; vẫn giữ `town_portals` riêng cho `make_town_portal`/`is_town_portal` |
+
+Tổng 827 template, không đổi 500 id cũ. Không nạp các bảng phụ trợ: `ArmorRes.txt`, `HelmRes.txt`, `HorseRes.txt`, `MeleeRes.txt`, `RangeRes.txt` (chỉ là bảng ánh xạ bộ phận, không có template vật phẩm) và `magicattrib.txt` (đã nạp riêng vào `magic_rows`).
+
+Khóa tra cứu là `(genre, detail, particular, level)` (đủ 4 trường; `level` bắt buộc vì thuốc và trang bị trùng `(genre,detail,particular)` qua nhiều cấp: ví dụ 5 mức 金创药 cùng `(1,0,0)`). Đã đối chiếu toàn bộ 827 dòng nạp được: 827 khóa phân biệt, **0 trùng khóa**; nếu có trùng khóa trong bảng thì `HashMap::entry(...).or_insert` giữ dòng nạp trước (thứ tự file cố định: 10 file cũ → `horse` → `potion` → `questkey` → `TownPortal`). Có lưu `series` (`五行属性`) trong `GoodsRow` nhưng không dùng để chọn template, giống C++ (`SetSeries` chỉ gắn series cho vật phẩm).
+
+`shop_goods(Sale(N))` vẫn lấy `buy_rows[N-1]` (ngữ nghĩa đã sửa ở T2-cities-fix2), với mỗi code: `goods_rows[code-1]` → khóa 4 trường → chỉ số template. Code âm/0/quá số dòng goods hoặc không có trong map bị bỏ qua an toàn (không panic). Shop list (`shop_lines`, `choose`/`Sale` outcome) và buy command (`listen.rs` kiểm `shop_goods(sale).contains(&tpl_idx)`) dùng chung `shop_goods`, nên cả hai đường nhất quán.
+
+Số code bị bỏ trên toàn bộ 152 dòng `buysell.txt`: 2244 code, 1169 bị bỏ (59 Sale), tất cả do code vượt quá 539 dòng `goods.txt` của repo (0 trường hợp có dòng goods hợp lệ mà thiếu template). Trong phạm vi shop mẫu: `Sale(99)` có 22 code, bỏ 2 code 656 và 2108, trả 20 thuốc; `Sale(97)` bỏ cả 7 code 648..654; `Sale(100)` bỏ cả 4 code 683..686; `Sale(101)` bỏ cả 12 code.
+
+`roll_equip_drop` giữ pool 500 template trang bị cũ (`legacy_equipment_len`) để không đổi hành vi drop trước đây.
+
+### Shop mẫu trước/sau
+
+| Shop | Trước (map thẳng `templates[code-1]`) | Sau (qua goods.txt) |
+|---|---|---|
+| `Sale(37)` thợ rèn Ba Lăng | `[25,35,45,55,65,75]` = 杆棒, 豹尾枪, 狼牙锤, 鸳鸯刀, 飞蝗镖, 桃花刀 (cấp 6) | `[0,10,20,30,40,50]` = 铁匕首, 腰刀, 烧火棍, 铁枪, 蒜头锤, 峨嵋刺 (cấp 1); goods code 26/36/46/56/66/76 = detail 0, particular 0..5, level 1 |
+| `Sale(38)` tạp hoá Ba Lăng | 17 món `[155,156,185,186,255,256,275,276,305,306,315,316,345,355,365,375,445]` | 17 món `[130,131,160,161,360,361,380,381,260,261,270,271,300,310,460,470,826]` (16 trang bị + 土地符 code 446) |
+| `Sale(39)` dược điếm Ba Lăng | 7 vũ khí `[0,1,5,6,15,20,21]` | 7 thuốc `[560,561,565,566,575,580,581]` = 金创药(小), 金创药(中), 凝神丹(小), 凝神丹(中), 三花散, 青牛解毒散, 藿香正气丸 |
+| `Sale(99)` dược điếm PT/BK | 20 vũ khí (templates 0..14,20..24; code 656/2108 bỏ) | 20 thuốc `[560..574,580..584]` = 20 thuốc trong `potion.txt` (金创药…龙延化毒丹); không còn vũ khí nào; vẫn bỏ code 656/2108 |
+| `Sale(41)` | code 446 → template 445 赤血钗 | code 446 → template 826 土地符 |
+| `Sale(50)` / `Sale(81)` / `Sale(82)` | code 447/448/449 → template trang bị sai | code 447/448/449 → template questkey 733 (莲子) / 704 (鸡腿) / 750 (玛瑙戒指) |
+| `Sale(7)` / `Sale(10)` / `Sale(90)` | 20 / 8 / 17 món, chỉ số lệch cấp | 20 / 8 / 17 món, chỉ số đúng goods (ví dụ `Sale(10)` cũ `[36..49]` nay `[11,12,13,14,21,22,23,24]`) |
+
+`Sale(37)` đổi template id so với T2-cities-fix2: bản cũ `[25..75]` là các vũ khí cấp 6 lấy theo map thẳng (sai so với goods: code 26 là detail 0/particular 0/level 1), còn C++ `Gen_Equipment` cho đúng dòng level 1 nên chỉ số đúng là `[0,10,20,30,40,50]`; số món vẫn 6 và vẫn là 6 vũ khí.
+
+### Test
+
+- `item::tests::shop_goods_opens_the_same_buysell_row_as_the_original_sale`: cập nhật kỳ vọng theo goods; kiểm 500 template cũ giữ chỉ số (铁匕首 0, 杆棒 25, 赤血钗 445, 羊脂白玉 499), template mới bắt đầu 500 (劣黄马), thuốc 560..584, 土地符 826; `Sale(37/38/39/99)` đúng chỉ số và tên; `Sale(99)` chỉ gồm thuốc; `Sale(100)` và id ngoài khoảng rỗng.
+- `item::tests::shop_goods_skips_codes_without_goods_row_or_template`: `Sale(99)` 22 code chỉ trả 20 (bỏ 656, 2108); xoá một khóa trong bản clone để giả lập goods có dòng nhưng thiếu template → code đó bị bỏ, các code còn lại vẫn trả.
+- `baling_smith_sale_via_real_npc_talk_without_jx_dev`: cập nhật goods `Sale(37)` thành `["0","10","20","30","40","50"]` và mua `buy 37 0`; template 375 vẫn `no_goods`.
+- `baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag` (mới, giao thức thật): đặt nhân vật tại (51150,102713) cạnh 吴神医 (script `巴陵县_药店老板对话.lua`), `talk` → `choose 0` mở `shop 39 7` với 7 thuốc thật (goods id `560,561,565,566,575,580,581`), `buy 39 561` tốn 100 lượng, túi có `金创药（中）` detail 0 particular 0 level 2 price 100.
+- `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` vẫn qua; `EMPTY_SHOPS` giữ `Sale(97)` vì goods vẫn ngoài 539 dòng.
 
 Commit local-only, chưa push.

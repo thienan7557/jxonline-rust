@@ -632,14 +632,14 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
         .iter()
         .filter_map(|l| l.strip_prefix("goods ")?.split_whitespace().next())
         .collect();
-    assert_eq!(goods, ["25", "35", "45", "55", "65", "75"], "{opened:?}");
+    assert_eq!(goods, ["0", "10", "20", "30", "40", "50"], "{opened:?}");
     assert_eq!(opened.last().unwrap(), "ok choose");
     assert_eq!(a.command("buy 37 375")?, ["fail no_goods"]);
 
     let cash_before = cash_of(&a.command("stats")?).ok_or("cash before")?;
     assert_eq!(cash_before, 100000);
-    let bought = a.command("buy 37 25")?;
-    assert_eq!(bought.last().unwrap(), "ok buy 25", "{bought:?}");
+    let bought = a.command("buy 37 0")?;
+    assert_eq!(bought.last().unwrap(), "ok buy 0", "{bought:?}");
     let cash_after = cash_of(&bought).ok_or("cash after buy")?;
     assert!(cash_after < cash_before, "{cash_before} -> {cash_after}");
     let uid = bought
@@ -672,6 +672,64 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
     }
     assert!(closed, "no non-shop NPC dialog reachable near the smith");
     assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
+#[test]
+fn baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag() -> Result<(), String> {
+    let (db, root) = fixture("pharmacysale");
+    let (mut server, port) = start_server_dev(&root, db.path(), false)?;
+    let mut a = Client::connect(port, &mut server)?;
+    a.command("register pharm pw")?;
+    assert_eq!(a.command("login pharm pw")?, ["ok"]);
+    a.command("createchar Hero")?;
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    conn.execute(
+        "UPDATE characters SET cash=100000,world=53,x=51150,y=102713",
+        [],
+    )
+    .unwrap();
+    assert_eq!(a.command("selectchar Hero")?, ["ok Hero 53 51150 102713"]);
+
+    let npcs = a.command("npcs 51150 102713 600")?;
+    let healer = npc_id_named(&npcs, " 吴神医").ok_or("Baling pharmacy healer not found")?;
+    let talk = a.command(&format!("talk {healer}"))?;
+    assert!(
+        talk.iter().any(|l| l.starts_with("dlg_opt 0 ")),
+        "{talk:?}"
+    );
+    let opened = a.command("choose 0")?;
+    assert!(opened.iter().any(|l| l == "shop 39 7"), "{opened:?}");
+    let goods: Vec<&str> = opened
+        .iter()
+        .filter_map(|l| l.strip_prefix("goods ")?.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        goods,
+        ["560", "561", "565", "566", "575", "580", "581"],
+        "{opened:?}"
+    );
+    assert!(
+        opened
+            .iter()
+            .any(|l| l.starts_with("goods 560 ") && l.contains("金创药（小）")),
+        "{opened:?}"
+    );
+    assert_eq!(opened.last().unwrap(), "ok choose");
+
+    let cash_before = cash_of(&a.command("stats")?).ok_or("cash before")?;
+    let bought = a.command("buy 39 561")?;
+    assert_eq!(bought.last().unwrap(), "ok buy 561", "{bought:?}");
+    let cash_after = cash_of(&bought).ok_or("cash after buy")?;
+    assert_eq!(cash_before - cash_after, 100);
+    let bag = bought
+        .iter()
+        .find(|l| l.starts_with("bag 0 "))
+        .ok_or_else(|| format!("no bag line: {bought:?}"))?;
+    let f: Vec<&str> = bag.split_whitespace().collect();
+    assert_eq!((f[3], f[4], f[6], f[14]), ("0", "0", "2", "100"), "{bag}");
+    assert!(f[17].contains("金创药（中）"), "{bag}");
     assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())
 }
