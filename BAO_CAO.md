@@ -3143,7 +3143,7 @@ Commit local-only, chưa push.
 
 ### Phạm vi và phương pháp
 
-Mọi NPC talker của Thành Đô (world 11) và Đường Môn (world 25) đã nạp, có script thật trong `Region_S` (`kind == 3`, script khác rỗng), phải chạy `main()` qua engine thật mà không fail vì thiếu file/Include/hàm. Mẫu như T2-cities: distinct script suy từ region data thật, chạy `run_script("main", ...)` với nhân vật mặc định `grant_view(&tables, 0, 0)` đặt đúng world; file thiếu port từ server1 (chỉ đọc) cùng đường dẫn, giải mã theo từng đoạn lexical (comment: GB18030 strict được thì giữ chữ Hán, không được thì TCVN3; literal thoại: TCVN3→Unicode theo `TCVN3_TABLE` đã duyệt, byte `0x85/0x93/0x94` theo cp1252 `…“”`; đường dẫn Include dạng `.lua`: GB18030), UTF-8 + BOM, CRLF, bỏ marker `<#>`. Không nạp map mới; không sửa `Region_S`/`NpcS`/settings/client; không sửa script ngoài world 11/25.
+Mọi NPC talker của Thành Đô (world 11) và Đường Môn (world 25) đã nạp, có script thật trong `Region_S` (`kind == 3`, script khác rỗng), phải chạy `main()` qua engine thật mà không fail vì thiếu file/Include/hàm (riêng nhánh nhiệm vụ Tôn Uyển còn gọi `Msg2Note` chưa cài — đã vá ở T2-hub-fix cuối file). Mẫu như T2-cities: distinct script suy từ region data thật, chạy `run_script("main", ...)` với nhân vật mặc định `grant_view(&tables, 0, 0)` đặt đúng world; file thiếu port từ server1 (chỉ đọc) cùng đường dẫn, giải mã theo từng đoạn lexical (comment: GB18030 strict được thì giữ chữ Hán, không được thì TCVN3; literal thoại: TCVN3→Unicode theo `TCVN3_TABLE` đã duyệt, byte `0x85/0x93/0x94` theo cp1252 `…“”`; đường dẫn Include dạng `.lua`: GB18030), UTF-8 + BOM, CRLF, bỏ marker `<#>`. Không nạp map mới; không sửa `Region_S`/`NpcS`/settings/client; không sửa script ngoài world 11/25.
 
 ### Kiểm kê trước / sau (engine thật, nhân vật mặc định)
 
@@ -3152,7 +3152,7 @@ Mọi NPC talker của Thành Đô (world 11) và Đường Môn (world 25) đã
 | 11 Thành Đô | 65 | 4 | 61 | 62 | 3 |
 | 25 Đường Môn | 8 | 0 | 8 | 8 | 0 |
 
-Cả hai world đều không có lỗi Include-con/hàm-chưa-cài/lỗi-logic-script ở lớp đầu: lỗi trước sửa toàn bộ là file thiếu (61/65 và 8/8); các script đã có ở world 11 (`算命先生`, `路人_武林盟传人`, `汴京_乞丐`, xa phu Thành Đô) chạy `main` ngay. Sau khi port thô, lớp lỗi thứ hai giống T2-cities nằm sau "file thiếu": hook `allbrother_0801_*` (6 script), nhánh nhiệm vụ phụ tuyến `branch_*`/`newtask_head` (3 script), Include `dragonfive` (1 script), Include `missions/autohang` + `aexp_gotothd` (1 script), tên phái pinyin `"tangmen"`/`"emei"` (8 script), và nhánh cần danh vọng gọi `GetRepute`/`GetGameTime`/`AddRepute` chưa có trong engine (guard tại chỗ). Không cần cài hàm engine mới nào trong lát này.
+Cả hai world đều không có lỗi Include-con/lỗi-logic-script ở lớp đầu và không có lỗi hàm-chưa-cài trên các nhánh `main` với nhân vật mặc định (một ngoại lệ nằm ở nhánh sâu theo task — `Msg2Note` của Tôn Uyển — đã vá ở T2-hub-fix cuối file): lỗi trước sửa toàn bộ là file thiếu (61/65 và 8/8); các script đã có ở world 11 (`算命先生`, `路人_武林盟传人`, `汴京_乞丐`, xa phu Thành Đô) chạy `main` ngay. Sau khi port thô, lớp lỗi thứ hai giống T2-cities nằm sau "file thiếu": hook `allbrother_0801_*` (6 script), nhánh nhiệm vụ phụ tuyến `branch_*`/`newtask_head` (3 script), Include `dragonfive` (1 script), Include `missions/autohang` + `aexp_gotothd` (1 script), tên phái pinyin `"tangmen"`/`"emei"` (8 script), và nhánh cần danh vọng gọi `GetRepute`/`GetGameTime`/`AddRepute` chưa có trong engine (guard tại chỗ). Không cần cài hàm engine mới nào trong lát này.
 
 ### File đã thêm (68 file, UTF-8+BOM, CRLF)
 
@@ -3192,3 +3192,27 @@ Không cài hàm engine mới: các hàm lát này cần (`GetByte`/`SetByte`, `
 - Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/phái/vật phẩm và callback sâu (gồm các nhánh nhiệm vụ phụ tuyến đã cắt) chưa được phủ hết. Nhánh danh vọng ở 肖婆婆/采药少女 không mở được cho tới khi engine có `GetRepute`/`AddRepute`/`GetGameTime` thật.
 
 `HANDOFF.md` không sửa: không có câu nào còn nói 17 world hay 11/25 chưa bao phủ. Các câu cũ ở mục T2-cities của file này đã sửa tại chỗ kèm chú thích sau T2-hub. Commit local-only, chưa push.
+
+## T2-hub-fix — vá nhánh nhiệm vụ Tôn Uyển (`Msg2Note`) và option chết `/skill_help`
+
+Verifier FAIL lát T2-hub vì hai điểm ngoài lớp `main` mặc định; lát này chỉ vá đúng hai điểm đó (script Tôn Uyển, script Đường Môn help, test, file này).
+
+### `Msg2Note`: căn cứ C++ gốc và cách đã sửa
+
+- Đối chiếu cây C++ gốc `original-jxonline-minhphung` (cả ba bản `shared/Kernel`, `shared/Core`, `server/LINUX`): **không có đăng ký hay thân hàm `Msg2Note`** (grep không phân biệt hoa thường toàn cây cho 0 kết quả); `data/parity/functions.csv` ghi `Msg2Note` là `engine_missing` (nhóm `chat_ui`), `scripts.csv` ghi script Tôn Uyển là server1-only. Không có thân hàm C++ nào để sao đúng kênh gốc.
+- Các hàm họ hàng có trong C++: `Msg2Player` → `LuaMsgToPlayer` (`ScriptFuns.cpp:1261`) → `KPlayerChat::SendSystemInfo(1, nPlayerIndex, MESSAGE_SYSTEM_ANNOUCE_HEAD, ...)` — thông điệp hệ thống gửi riêng cho người chơi đang nói chuyện; phía Rust đây là `cb_msg2player` đẩy vào `outcome.messages`. `AddNote` → `LuaAddNote` (`ScriptFuns.cpp:739`) → `PLAYER_SCRIPTACTION_SYNC` với `UI_NOTEINFO` → client `GDCNI_MISSION_RECORD` (bản ghi nhiệm vụ) — kênh khác hẳn `Msg2Player`; phía Rust `cb_add_note` hiện là no-op phía client.
+- Kết luận và lựa chọn: vì không có thân hàm C++ của `Msg2Note` để chốt kênh, và kênh note (`AddNote`) ở Rust chỉ là no-op nên map sang đó sẽ nuốt thông điệp, còn tự chế một callback alias là đoán ngữ nghĩa không có căn cứ C++ — chọn cách (b): bọc tại chỗ gọi duy nhất trong script thành `if Msg2Note then Msg2Note(...) else Msg2Player(...) end`, giữ nguyên văn bản thông điệp; thông điệp đi qua kênh `Msg2Player` sẵn có và quan sát được trong `outcome.messages`. Nếu engine sau này cài `Msg2Note` thật, script tự dùng lại hàm gốc mà không cần sửa.
+- Rà soát toàn bộ `data/server/script`: chỉ có đúng **1 chỗ gọi `Msg2Note`** (`西南北区-成都府-路人22孙婉对话.lua:11`, nhánh `GetTask(2) == 10*256+20` hoặc `+30`). Không còn chỗ gọi nào khác.
+
+### Option chết `/skill_help`
+
+- Bỏ option “Tìm hiểu võ nghệ bổn môn/skill_help” khỏi cả hai lời `Say` trong `唐门帮助npc.lua` (mục nhánh xuất sư `70*256` và mục nhánh giữa), giảm số đếm option 6 → 5 cho khớp. Lý do: `script/global/map_helper.lua` của repo đã lược hàm `skill_help` ở T2-cities (cần `GetLastFactionNumber` chưa cài); không port hàm đó trong lát này — đây là cắt tối thiểu có ghi nhận như các helper T2-cities đã làm.
+- Kiểm lại mọi lời `Say` còn lại trong file: các option còn lại (`org`/`member`/`config`/`task1`/`task3`/`map_help` và các submenu `o*`/`m*`/`c*`/`v*`) đều trỏ hàm có thật trong file hoặc `map_helper`; số đếm khớp danh sách option; không còn option nào trỏ hàm thiếu.
+
+### Test
+
+- `sun_wan_tangmen_entry_branch_sends_hint_and_advances_task` (mới): dựng nhân vật với task 2 = `10*256+20` và `10*256+30`, chạy `main` thật của Tôn Uyển qua engine → không còn fail Lua, ra `Talk` 5 trang, task tiến lên `10*256+40`, và đúng 1 thông điệp gợi ý nhẫn Mã Não/Ma Vũ Châm trong `outcome.messages` (kênh `Msg2Player` đã chọn); nhánh mặc định giữ nguyên kỳ vọng cũ (`Talk` 1 trang “Lạc Phách Tử Đệ…”, không message, task không đổi).
+- `tangmen_help_main_offers_no_dead_skill_help_option` (mới): task 2 = `70*256` và `20*256` → `main` của Đường Môn help ra đúng 5 option `[org, member, config, task3, map_help]`, không còn `skill_help`; chọn callback còn lại `org` trả Ok với `Say` 4 option.
+- Hồi quy: test bao phủ 376 distinct/373 chạy được và 2 test giao thức hub (thợ rèn Thành Đô qua script thật, đệ tử bán binh khí Đường Môn) xanh nguyên văn; `cargo test -q --workspace` xanh; gate `~/harness/gates/verify.sh .` chạy riêng trước commit.
+
+Commit local-only, chưa push.

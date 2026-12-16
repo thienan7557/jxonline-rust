@@ -19,11 +19,11 @@ if (UTask_tm < 10*256) then						--未接唐门入门任务，未入唐门
 end;
 	
 if (UTask_tm == 70*256) then					--唐门已经出师		
-	Say("Thì ra là đồng môn trước đây, có chuyện gì thế?", 6, "Tìm hiểu lại Đường Môn/org", "Tìm hiểu lại đồng môn trước kia/member", "Tìm hiểu lại bố cục nơi này/config", "Còn nhiệm vụ nào để làm nữa/task3","Tìm hiểu sở trường luyện công/map_help","Tìm hiểu võ nghệ bổn môn/skill_help")
+	Say("Thì ra là đồng môn trước đây, có chuyện gì thế?", 5, "Tìm hiểu lại Đường Môn/org", "Tìm hiểu lại đồng môn trước kia/member", "Tìm hiểu lại bố cục nơi này/config", "Còn nhiệm vụ nào để làm nữa/task3","Tìm hiểu sở trường luyện công/map_help") -- T2-hub-fix: cắt option skill_help (map_helper chưa có hàm này)
 	return
 end;	
 
-Say("Ta đã ở Đường môn mười mấy năm nay, không chuyện gì không biết! Ngươi muốn hỏi gì?", 6, "Tìm hiểu bổn môn/org", "Tìm hiểu đồng môn/member", "Tìm hiểu bố cục nơi này/config", "Tìm hiểu nhiệm vụ /task3","Tìm hiểu sở trường luyện công/map_help","Tìm hiểu võ nghệ bổn môn/skill_help")
+Say("Ta đã ở Đường môn mười mấy năm nay, không chuyện gì không biết! Ngươi muốn hỏi gì?", 5, "Tìm hiểu bổn môn/org", "Tìm hiểu đồng môn/member", "Tìm hiểu bố cục nơi này/config", "Tìm hiểu nhiệm vụ /task3","Tìm hiểu sở trường luyện công/map_help") -- T2-hub-fix: cắt option skill_help (map_helper chưa có hàm này)
 
 end;
 

@@ -6311,6 +6311,60 @@ mod tests {
     }
 
     #[test]
+    fn sun_wan_tangmen_entry_branch_sends_hint_and_advances_task() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let script = r"\script\西南北区\成都\成都\路人npc\西南北区-成都府-路人22孙婉对话.lua";
+        for task in [10 * 256 + 20, 10 * 256 + 30] {
+            let mut pv = grant_view(&tables, 0, 0);
+            pv.stats.tasks.insert(2, task);
+            let out = run_script(&root, &tables, &HashMap::new(), script, "main", &mut pv).unwrap();
+            assert_eq!(pv.stats.tasks.get(&2), Some(&(10 * 256 + 40)), "{task}");
+            assert_eq!(out.messages.len(), 1, "{task}: {:?}", out.messages);
+            assert!(out.messages[0].contains("Ma Vũ Châm"), "{task}: {}", out.messages[0]);
+            let Some(LuaDialog::Talk { pages, .. }) = &out.dialog else {
+                panic!("expected Talk dialog for task {task}, got {:?}", out.dialog);
+            };
+            assert_eq!(pages.len(), 5, "{task}");
+            assert!(pages[0].contains("Thật là tức chết"), "{task}: {}", pages[0]);
+        }
+        let mut pv = grant_view(&tables, 0, 0);
+        let out = run_script(&root, &tables, &HashMap::new(), script, "main", &mut pv).unwrap();
+        assert!(out.messages.is_empty(), "{:?}", out.messages);
+        let Some(LuaDialog::Talk { pages, .. }) = &out.dialog else {
+            panic!("expected default Talk dialog, got {:?}", out.dialog);
+        };
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].contains("Lạc Phách Tử Đệ"), "{}", pages[0]);
+        assert_eq!(pv.stats.tasks.get(&2).copied().unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn tangmen_help_main_offers_no_dead_skill_help_option() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let script = r"\script\西南北区\唐门\唐门\npc\唐门帮助npc.lua";
+        for task in [70 * 256, 20 * 256] {
+            let mut pv = grant_view(&tables, 0, 0);
+            pv.stats.tasks.insert(2, task);
+            let out = run_script(&root, &tables, &HashMap::new(), script, "main", &mut pv).unwrap();
+            let Some(LuaDialog::Select { options, .. }) = &out.dialog else {
+                panic!("expected Say dialog for task {task}, got {:?}", out.dialog);
+            };
+            let callbacks: Vec<&str> = options.iter().map(|(_, cb)| cb.as_str()).collect();
+            assert_eq!(callbacks, ["org", "member", "config", "task3", "map_help"], "{task}");
+            assert!(!callbacks.contains(&"skill_help"), "{task}");
+        }
+        let mut pv = grant_view(&tables, 0, 0);
+        pv.stats.tasks.insert(2, 20 * 256);
+        let out = run_script(&root, &tables, &HashMap::new(), script, "org", &mut pv).unwrap();
+        let Some(LuaDialog::Select { options, .. }) = &out.dialog else {
+            panic!("expected Say dialog from org, got {:?}", out.dialog);
+        };
+        assert_eq!(options.len(), 4);
+    }
+
+    #[test]
     fn relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root() {
         let Some(real) = server_data() else { return };
         let tables = PlayerTables::load(&real);
