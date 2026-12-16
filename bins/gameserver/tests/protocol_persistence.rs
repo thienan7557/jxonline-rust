@@ -163,11 +163,11 @@ fn find_stat<'a>(lines: &'a [String], needle: &str) -> Option<&'a str> {
 fn find_deer(lines: &[String], target: (i32, i32)) -> Option<(u32, i32, i32)> {
     let mut best: Option<(u32, i32, i32, i64)> = None;
     for line in lines {
-        if !line.starts_with("npc ") || !line.contains("梅花鹿") {
+        if !line.starts_with("npc ") {
             continue;
         }
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 4 {
+        if fields.len() < 12 || fields[11] != "Hươu_đốm" {
             continue;
         }
         let Ok(id) = fields[1].parse::<u32>() else {
@@ -357,6 +357,59 @@ fn protocol_persistence_survives_restart() {
     }
 }
 
+#[test]
+fn baling_npcs_reply_localizes_display_names_but_keeps_player_name() -> Result<(), String> {
+    let (db, root) = fixture("vinpcnames");
+    let (mut server, port) = start_server(&root, db.path())?;
+    let mut a = Client::connect(port, &mut server)?;
+    assert_eq!(a.command("register vinames pw")?, ["ok register"]);
+    assert_eq!(a.command("login vinames pw")?, ["ok"]);
+    let created = a.command("createchar 东北虎 1 0")?;
+    assert!(created.last().is_some_and(|l| l.starts_with("ok createchar")), "{created:?}");
+    assert_eq!(
+        a.command("selectchar 东北虎")?,
+        ["ok 东北虎 53 50432 100864"],
+        "player name must not be translated"
+    );
+
+    let hunting = a.command("npcs 52148 97217 600 1200")?;
+    let mut names = HashSet::new();
+    for line in &hunting {
+        if !line.starts_with("npc ") {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        assert!(fields.len() >= 12, "{line}");
+        names.insert(fields[11].to_string());
+        assert!(!contains_han(line), "npc name leaked Han: {line}");
+        assert!(!line.ends_with(" 东北虎"), "player name leaked into npc list: {line}");
+    }
+    assert!(names.contains("Hươu_đốm"), "deer missing from {hunting:?}");
+    assert!(names.contains("Heo_trắng"), "pig missing from {hunting:?}");
+
+    let guard = a.command("npcs 51623 101582 600")?;
+    assert!(
+        guard
+            .iter()
+            .any(|line| line.starts_with("npc ") && line.ends_with(" Đường_Môn_Thị_Vệ")),
+        "Tangmen guard talker name not localized: {guard:?}"
+    );
+    for line in &guard {
+        if line.starts_with("npc ") {
+            assert!(!contains_han(line), "talker name leaked Han: {line}");
+        }
+    }
+    let listed = a.command("listchars")?;
+    assert!(
+        listed
+            .iter()
+            .any(|line| line.starts_with("char ") && line.split_whitespace().nth(2) == Some("东北虎")),
+        "player name changed in listchars: {listed:?}"
+    );
+    assert_eq!(a.command("quit")?, ["bye"]);
+    Ok(())
+}
+
 fn fixture(case: &str) -> (TempDb, PathBuf) {
     let path = std::env::temp_dir().join(format!("jx-{case}-{}.sqlite", std::process::id()));
     remove_db_files(&path);
@@ -384,7 +437,7 @@ fn faction_survives_logout_and_restart() -> Result<(), String> {
         let npcs = client.command("npcs 51623 101582 600")?;
         let guard = npcs
             .iter()
-            .find(|line| line.ends_with(" 唐门侍卫"))
+            .find(|line| line.ends_with(" Đường_Môn_Thị_Vệ"))
             .expect("Tangmen guard");
         let id = guard.split_whitespace().nth(1).unwrap();
         client.command(&format!("talk {id}"))?;
@@ -619,7 +672,7 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
     assert_eq!(a.command("openshop 37")?, ["fail dev_disabled"]);
 
     let npcs = a.command("npcs 50756 100944 600")?;
-    let smith = npc_id_named(&npcs, " 铁匠").ok_or("Baling smith not found")?;
+    let smith = npc_id_named(&npcs, " Thợ_rèn").ok_or("Baling smith not found")?;
     let talk = a.command(&format!("talk {smith}"))?;
     assert!(
         talk.iter().any(|l| l.starts_with("dlg_opt 0 ")),
@@ -656,7 +709,7 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
 
     let others: Vec<String> = npcs
         .iter()
-        .filter(|l| l.starts_with("npc ") && !l.ends_with(" 铁匠"))
+        .filter(|l| l.starts_with("npc ") && !l.ends_with(" Thợ_rèn"))
         .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
         .collect();
     let mut closed = false;
@@ -693,7 +746,7 @@ fn baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag() -> Resul
     assert_eq!(a.command("selectchar Hero")?, ["ok Hero 53 51150 102713"]);
 
     let npcs = a.command("npcs 51150 102713 600")?;
-    let healer = npc_id_named(&npcs, " 吴神医").ok_or("Baling pharmacy healer not found")?;
+    let healer = npc_id_named(&npcs, " Ngô_Thần_Y").ok_or("Baling pharmacy healer not found")?;
     let talk = a.command(&format!("talk {healer}"))?;
     assert!(
         talk.iter().any(|l| l.starts_with("dlg_opt 0 ")),
@@ -741,11 +794,11 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
     let mut a = Client::connect(port, &mut server)?;
     a.command("register recruit pw")?;
     for (name, series, x, y, npc_name, faction, warp) in [
-        ("Shao", 0, 50936, 100144, " 少林罗汉", "faction=少林派", Some(("warp 103 59040 95456", (103, 59040, 95456, "少林派", 103, 51)))),
-        ("Wu", 1, 51891, 102620, " 五毒散人", "faction=五毒教", Some(("warp 183 55872 85536", (183, 55872, 85536, "五毒教", 183, 70)))),
-        ("Cui", 2, 50608, 102481, " 翠烟花使", "faction=翠烟门", Some(("warp 154 12896 43552", (154, 12896, 43552, "翠烟门", 154, 61)))),
-        ("Kun", 4, 50439, 100656, " 昆仑护法", "faction=昆仑派", Some(("warp 131 50624 101600", (131, 50624, 101600, "昆仑派", 131, 57)))),
-        ("Gai", 3, 51214, 99970, " 丐帮弟子", "faction=丐帮", Some(("warp 115 48032 117504", (115, 48032, 117504, "丐帮", 115, 53)))),
+        ("Shao", 0, 50936, 100144, " Thiếu_Lâm_La_Hán", "faction=少林派", Some(("warp 103 59040 95456", (103, 59040, 95456, "少林派", 103, 51)))),
+        ("Wu", 1, 51891, 102620, " Ngũ_Độc_Tán_nhân", "faction=五毒教", Some(("warp 183 55872 85536", (183, 55872, 85536, "五毒教", 183, 70)))),
+        ("Cui", 2, 50608, 102481, " Thúy_Yên_Hoa_Sứ", "faction=翠烟门", Some(("warp 154 12896 43552", (154, 12896, 43552, "翠烟门", 154, 61)))),
+        ("Kun", 4, 50439, 100656, " Côn_Lôn_Hộ_Pháp", "faction=昆仑派", Some(("warp 131 50624 101600", (131, 50624, 101600, "昆仑派", 131, 57)))),
+        ("Gai", 3, 51214, 99970, " Đệ_tử_Cái_Bang", "faction=丐帮", Some(("warp 115 48032 117504", (115, 48032, 117504, "丐帮", 115, 53)))),
     ] {
         assert_eq!(a.command("login recruit pw")?, ["ok"]);
         let created = a.command(&format!("createchar {name} {series} 0"))?;
@@ -1156,7 +1209,7 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 .into_iter()
                 .filter(|m| {
                     m.level <= 5
-                        && matches!(m.name.as_str(), "梅花鹿" | "白猪" | "金猫")
+                        && matches!(m.name.as_str(), "Hươu_đốm" | "Heo_trắng" | "Kim_Miêu")
                 })
                 .collect();
             monsters.sort_by_key(|m| {
@@ -1264,17 +1317,23 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 eprintln!(
                     "M3.2: first_kill monster={kill_name} level={kill_level} exp={eb}->{ea} gained={gained}"
                 );
-                assert!(
-                    matches!(kill_name.as_str(), "梅花鹿" | "白猪" | "金猫"),
-                    "unexpected first kill monster {kill_name:?}: no absolute EXP oracle"
-                );
+                let template_name = match kill_name.as_str() {
+                    "Hươu_đốm" => "梅花鹿",
+                    "Heo_trắng" => "白猪",
+                    "Kim_Miêu" => "金猫",
+                    _ => {
+                        return Err(format!(
+                            "unexpected first kill monster {kill_name:?}: no absolute EXP oracle"
+                        ))
+                    }
+                };
                 if kill_level > 10 {
                     return Err(format!("unexpected {kill_name} level {kill_level}"));
                 }
                 // NpcS.txt 梅花鹿/白猪/金猫 ExpParam (column "ExpParam") = 100;
                 // standard.lua GetExp(level<=10) = 5*level+40;
                 // npc exp = floor(ExpParam * base / 100), so level 1 => 45.
-                let exp_param = load_npc_exp_param(&root, &kill_name)?;
+                let exp_param = load_npc_exp_param(&root, template_name)?;
                 let expected_exp = exp_param * (5 * kill_level + 40) / 100;
                 if la != lb || ea != eb + expected_exp {
                     return Err(format!(
@@ -1708,7 +1767,7 @@ const JIANGJIN_FERRYMAN: (i32, i32) = (107537, 201049);
 
 fn chengdu_driver_id(client: &mut Client) -> Result<String, String> {
     let npcs = client.command(&format!("npcs {} {} 600", CHENGDU_LANDING.0, CHENGDU_LANDING.1))?;
-    npc_id_named(&npcs, " 车夫").ok_or_else(|| format!("Chengdu driver not found: {npcs:?}"))
+    npc_id_named(&npcs, " Xa_phu").ok_or_else(|| format!("Chengdu driver not found: {npcs:?}"))
 }
 
 #[test]
@@ -1770,7 +1829,7 @@ fn chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs(
         [format!("ok Hero 20 {} {}", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1)]
     );
     let npcs = a.command(&format!("npcs {} {} 600", JIANGJIN_FERRYMAN.0, JIANGJIN_FERRYMAN.1))?;
-    let ferryman = npc_id_named(&npcs, " 船夫").ok_or_else(|| format!("{npcs:?}"))?;
+    let ferryman = npc_id_named(&npcs, " Thuyền_Phu").ok_or_else(|| format!("{npcs:?}"))?;
     let talk = a.command(&format!("talk {ferryman}"))?;
     let greeting = "dlg_text Phu thuyền: Muốn đi thuyền đến đâu vậy?";
     assert!(talk.iter().any(|l| l == greeting), "{talk:?}");
@@ -1945,7 +2004,7 @@ fn chengdu_driver_takes_the_player_to_fengxiang_for_200_over_protocol() -> Resul
     station_trip_over_protocol(StationTrip {
         case: "chengdu_fengxiang",
         start: (11, CHENGDU_LANDING.0, CHENGDU_LANDING.1),
-        driver_suffix: " 车夫",
+        driver_suffix: " Xa_phu",
         stations_label: "Những thành thị đã đi qua",
         destination_label: "Phượng Tường Phủ[200lượng]",
         fare: 200,
@@ -1958,7 +2017,7 @@ fn xiangyang_driver_takes_the_player_to_daoxiang_for_100_over_protocol() -> Resu
     station_trip_over_protocol(StationTrip {
         case: "xiangyang_daoxiang",
         start: (78, XIANGYANG_LANDING.0, XIANGYANG_LANDING.1),
-        driver_suffix: " 车夫",
+        driver_suffix: " Xa_phu",
         stations_label: "Thành đã đi qua",
         destination_label: "Đạo Hương Thôn[100lượng]",
         fare: 100,
@@ -1971,7 +2030,7 @@ fn xiangyang_driver_takes_the_player_to_bien_kinh_for_200_over_protocol() -> Res
     station_trip_over_protocol(StationTrip {
         case: "xiangyang_bienkinh",
         start: (78, XIANGYANG_LANDING.0, XIANGYANG_LANDING.1),
-        driver_suffix: " 车夫",
+        driver_suffix: " Xa_phu",
         stations_label: "Thành đã đi qua",
         destination_label: "Biện Kinh Phủ[200lượng]",
         fare: 200,
@@ -1984,7 +2043,7 @@ fn jiangjin_driver_takes_the_player_to_bien_kinh_for_400_over_protocol() -> Resu
     station_trip_over_protocol(StationTrip {
         case: "jiangjin_bienkinh",
         start: (20, JIANGJIN_LANDING.0, JIANGJIN_LANDING.1),
-        driver_suffix: " 车夫",
+        driver_suffix: " Xa_phu",
         stations_label: "Thành đã đi qua",
         destination_label: "Biện Kinh Phủ[400lượng]",
         fare: 400,

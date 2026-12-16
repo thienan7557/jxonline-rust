@@ -399,7 +399,8 @@ def find_npc(client, pos, suffix, step, radius=600, ry=1200):
         parts = line.split()
         if len(parts) < 12:
             continue
-        if parts[11] != suffix.lstrip(" "):
+        name = " ".join(parts[11:]).replace("_", " ")
+        if name != suffix.lstrip(" "):
             continue
         npcs.append((int(parts[1]), int(parts[2]), int(parts[3])))
     if not npcs:
@@ -429,8 +430,8 @@ def find_monsters(client, pos, step):
         except ValueError:
             continue
         state = parts[10]
-        name = parts[11]
-        if kind == 0 and state != "dead" and level <= 5 and name in ("梅花鹿", "白猪", "金猫"):
+        name = " ".join(parts[11:]).replace("_", " ")
+        if kind == 0 and state != "dead" and level <= 5 and name in ("Hươu đốm", "Heo trắng", "Kim Miêu"):
             monsters.append((nid, x, y, name, level))
     monsters.sort(key=lambda m: (m[1] - pos[0]) ** 2 + (m[2] - pos[1]) ** 2)
     return monsters, reply
@@ -592,7 +593,7 @@ def run(host, port, root):
     results.append("c")
 
     world, pos, _ = travel(client, maps, scripts_by_id, 53, pos, "d", goal_xy=TANGMEN_GUARD)
-    guard_id, gx, gy, _ = find_npc(client, pos, "唐门侍卫", "d")
+    guard_id, gx, gy, _ = find_npc(client, pos, "Đường Môn Thị Vệ", "d")
     reply = client.command(f"talk {guard_id}")
     ok_tail(reply, "ok talk", "d", "talk Tangmen guard")
     last = reply
@@ -691,7 +692,7 @@ def run(host, port, root):
             world, pos = 11, (103168, 173856)
     if not moved:
         raise last_err
-    driver_id, dx, dy, _ = find_npc(client, pos, "车夫", "g")
+    driver_id, dx, dy, _ = find_npc(client, pos, "Xa phu", "g")
     reply = client.command(f"talk {driver_id}")
     ok_tail(reply, "ok talk", "g", "talk Chengdu driver")
     if contains_han(reply):
@@ -719,7 +720,7 @@ def run(host, port, root):
 
     world, pos, _ = travel(client, maps, scripts_by_id, 20, pos, "h",
                            goal_xy=JIANGJIN_FERRYMAN, goal_radius=300)
-    ferry_id, fx, fy, _ = find_npc(client, pos, "船夫", "h")
+    ferry_id, fx, fy, _ = find_npc(client, pos, "Thuyền Phu", "h")
     reply = client.command(f"talk {ferry_id}")
     ok_tail(reply, "ok talk", "h", "talk Giang Tân ferryman")
     if contains_han(reply):

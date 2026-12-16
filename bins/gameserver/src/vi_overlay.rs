@@ -257,6 +257,62 @@ impl StringIds {
     }
 }
 
+/// NPC display-name table built from `source_name<TAB>vietnamese_name` lines.
+/// Keys are matched exactly; unmatched names are returned unchanged so tests,
+/// dynamic NPCs and script-only names keep their original text.
+#[derive(Debug, Clone, Default)]
+pub struct NpcNames {
+    entries: HashMap<String, String>,
+}
+
+impl NpcNames {
+    pub fn load(root: &DataRoot) -> Self {
+        let env_path = env::var_os("JX_VI_NPC_NAMES");
+        let path = sibling_path(root, env_path.as_deref(), "npc_names.tsv");
+        Self::load_from_path(&path)
+    }
+
+    pub fn load_from_path(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut entries = HashMap::new();
+        for line in text.lines() {
+            let line = line.trim_end_matches('\r');
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, translation)) = line.split_once('\t') else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            entries.insert(key.to_string(), translation.trim().to_string());
+        }
+        Self { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries.get(name).map(String::as_str)
+    }
+
+    pub fn display(&self, name: &str) -> String {
+        self.get(name)
+            .map(str::to_string)
+            .unwrap_or_else(|| name.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,4 +865,61 @@ mod tests {
             failures.join("\n")
         );
     }
+    #[test]
+    fn npc_names_parse_skips_comments_and_display_falls_back() {
+        let names = NpcNames::parse("# c\n\n东北虎\tĐông Bắc hổ \nbad line\n\tempty key\n白猪\tHeo trắng\n");
+        assert_eq!(names.len(), 2);
+        assert_eq!(names.get("白猪"), Some("Heo trắng"));
+        assert_eq!(names.display("东北虎"), "Đông Bắc hổ");
+        assert_eq!(names.display("Nguyễn Văn A"), "Nguyễn Văn A");
+        let none = NpcNames::load_from_path(Path::new("/nonexistent/npc_names.tsv"));
+        assert_eq!(none.len(), 0);
+        assert_eq!(none.display("东北虎"), "东北虎");
+    }
+
+    #[test]
+    fn real_npc_names_cover_templates_and_map_names_without_han() {
+        let path = repo_root().join("data/vi/npc_names.tsv");
+        let raw = fs::read_to_string(&path).expect("npc_names.tsv");
+        let mut keys = std::collections::HashSet::new();
+        let mut entries = 0usize;
+        for line in raw.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let (key, value) = line.split_once('\t').expect("key<TAB>value");
+            assert!(keys.insert(key.to_string()), "duplicate npc name key {key}");
+            assert!(!value.trim().is_empty(), "empty translation for {key}");
+            assert!(
+                !value.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                "Han translation for {key}: {value}"
+            );
+            entries += 1;
+        }
+        let names = NpcNames::load_from_path(&path);
+        assert_eq!(names.len(), 838);
+        assert_eq!(entries, 838);
+        assert_eq!(names.get("东北虎"), Some("Đông Bắc hổ"));
+        assert_eq!(names.get("华南虎"), Some("Hoa Nam hổ"));
+        assert_eq!(names.get("梅花鹿"), Some("Hươu đốm"));
+        assert_eq!(names.get("白猪"), Some("Heo trắng"));
+        assert_eq!(names.get("唐门侍卫"), Some("Đường Môn Thị Vệ"));
+        assert_eq!(names.get("车夫"), Some("Xa phu"));
+        assert_eq!(names.get("船夫"), Some("Thuyền Phu"));
+        if let Some(root) = server_data() {
+            let txt = root.read_text(r"\settings\NpcS.txt").expect("NpcS.txt");
+            let tab = jx_data::TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                let name = tab.get(row, "Name").unwrap_or("").trim();
+                assert!(
+                    names.get(name).is_some(),
+                    "missing npc_names entry for template row {row}: {name}"
+                );
+            }
+            let default = sibling_path(&root, None, "npc_names.tsv");
+            assert!(default.ends_with("vi/npc_names.tsv"));
+            assert_eq!(NpcNames::load_from_path(&default).len(), 838);
+        }
+    }
+
 }

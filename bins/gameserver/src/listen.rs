@@ -801,8 +801,9 @@ fn settle_poison_kills(
             role.pending_events.push(lines.trim_end_matches('\n').to_string());
         }
         if gained > 0 {
+            let kill_display_name = world.player_tables.npc_names.display(&kill.npc_name);
             role.pending_msgs
-                .push(format!("Đánh bại {}, nhận được {gained} điểm kinh nghiệm!", kill.npc_name));
+                .push(format!("Đánh bại {kill_display_name}, nhận được {gained} điểm kinh nghiệm!"));
         }
         if levels > 0 {
             role.pending_msgs.push(format!("Chúc mừng bạn đã lên cấp {}!", role.stats.level));
@@ -3039,8 +3040,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     }
                     out.push_str(&format!("kill {npc_id} {gained} {levels}\n"));
                     if gained > 0 {
+                        let display_name = world.player_tables.npc_names.display(&npc_name);
                         out.push_str(&format!(
-                            "msg Đánh bại {npc_name}, nhận được {gained} điểm kinh nghiệm!\n"
+                            "msg Đánh bại {display_name}, nhận được {gained} điểm kinh nghiệm!\n"
                         ));
                     }
                     if levels > 0 {
@@ -3117,7 +3119,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                             npc.hp,
                             npc.hp_max,
                             npc.state.protocol_name(),
-                            npc.name.replace(' ', "_")
+                            world.player_tables.npc_names.display(&npc.name).replace(' ', "_")
                         ));
                         n += 1;
                     }

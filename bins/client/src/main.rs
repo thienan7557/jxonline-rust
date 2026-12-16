@@ -337,6 +337,27 @@ pub fn parse_char_line(msg: &str) -> Option<CharEntry> {
     })
 }
 
+fn parse_npc_line(msg: &str) -> Option<NetNpc> {
+    let parts: Vec<&str> = msg.split_whitespace().collect();
+    if parts.first() != Some(&"npc") || parts.len() < 11 {
+        return None;
+    }
+    let n = |i: usize| parts[i].parse::<i32>().unwrap_or(0);
+    Some(NetNpc {
+        id: n(1) as u32,
+        x: n(2),
+        y: n(3),
+        template: n(4) as usize,
+        cur_frame: n(5) as i16,
+        kind: n(6) as i16,
+        level: n(7) as i16,
+        hp: n(8),
+        hp_max: n(9).max(1),
+        action: NpcAction::parse(parts[10]),
+        name: parts[11..].join(" ").replace('_', " "),
+    })
+}
+
 pub fn auth_error_text(msg: &str) -> Option<String> {
     let rest = msg.trim().strip_prefix("fail ")?;
     if rest == "character_unavailable" {
@@ -1662,21 +1683,8 @@ fn network(
         {
             info!("server: {msg}");
         }
-        if parts.first() == Some(&"npc") && parts.len() >= 11 {
-            let n = |i: usize| parts[i].parse::<i32>().unwrap_or(0);
-            sync.incoming.push(NetNpc {
-                id: n(1) as u32,
-                x: n(2),
-                y: n(3),
-                template: n(4) as usize,
-                cur_frame: n(5) as i16,
-                kind: n(6) as i16,
-                level: n(7) as i16,
-                hp: n(8),
-                hp_max: n(9).max(1),
-                action: NpcAction::parse(parts[10]),
-                name: parts[11..].join(" ").replace('_', " "),
-            });
+        if let Some(npc) = parse_npc_line(&msg) {
+            sync.incoming.push(npc);
         } else if parts.len() == 3 && parts[..2] == ["ok", "npcs"] {
             sync.fresh = Some(std::mem::take(&mut sync.incoming));
         } else if parts.len() == 2 && parts[..2] == ["ok", "skills"] {
@@ -4660,4 +4668,21 @@ mod tests {
             assert!(!ime_should_enable(phase, true, true));
         }
     }
+    #[test]
+    fn parse_npc_line_keeps_vietnamese_name_and_fields() {
+        let npc = parse_npc_line("npc 42 52148 97217 44 0 0 1 45 45 stand Hươu_đốm")
+            .expect("npc line");
+        assert_eq!((npc.id, npc.x, npc.y, npc.template), (42, 52148, 97217, 44));
+        assert_eq!((npc.cur_frame, npc.kind, npc.level), (0, 0, 1));
+        assert_eq!((npc.hp, npc.hp_max), (45, 45));
+        assert_eq!(npc.action, NpcAction::Stand);
+        assert_eq!(npc.name, "Hươu đốm");
+
+        let talker = parse_npc_line("npc 3 51623 101582 420 0 3 1 100 100 stand Đường_Môn_Thị_Vệ")
+            .expect("talker line");
+        assert_eq!(talker.name, "Đường Môn Thị Vệ");
+        assert_eq!(talker.kind, 3);
+        assert!(parse_npc_line("obj 8 1 2 6 box a_b").is_none());
+    }
+
 }

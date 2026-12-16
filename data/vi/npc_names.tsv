@@ -1,0 +1,839 @@
+# Tên hiển thị NPC/quái: tên gốc (NpcS.txt / Region_S.dat) <TAB> tên tiếng Việt (nguồn server1 đã giải TCVN3: settings/npcs.txt cho 455 template, lang/vn/replacename_npc.txt cho NPC map; 4 tên thiếu server1 tự dịch sát nghĩa)
+“折梅仙子”叶冰痕	Triết Mai Tiên Tử Diệp Băng Ngân
+“拂云仙子”秦倚风	Phất Vân Tiên Tử Tần Kỳ Phong
+“映雪仙子”穆云慈	Ảnh Tuyết Tiên Tử Mục Vân Từ
+“横波仙子”何怜飘	Hoành Ba Tiên Tử Hà Linh Phiêu
+“海棠使者”郦秋水	Hải Đường sứ giả Lệ Thu Thuỷ
+“移光仙子”谢云萝	Di Quang Tiên Tử Tạ Vân La
+一苇法师	Nhất Vĩ pháp sư
+丐帮帮主	Cái Bang bang chủ
+丐帮弟子	Đệ tử Cái Bang
+丐帮赵舵主	Cái Bang Triệu Đà chủ
+丘英	Khâu Anh
+东北山贼1	Đông Bắc sơn tặc 1
+东北山贼2	Đông Bắc sơn tặc 2
+东北山贼首领	Đông Bắc sơn tặc đầu lĩnh
+东北虎	Đông Bắc hổ
+中原山贼1	Trung Nguyên sơn tặc 1
+中原山贼2	Trung Nguyên sơn tặc 2
+中原山贼首领	Trung Nguyên sơn tặc đầu lĩnh
+中年女子1	Nữ trung niên 1
+中年女子2	Nữ trung niên 2
+中年女子3	Nữ trung niên 3
+中年女子4	Nữ trung niên 4
+中年女子5	Nữ trung niên 5
+中年女子6	Nữ trung niên 6
+中年男子1	Nam trung niên 1
+中年男子10	Nam trung niên 10
+中年男子11	Nam trung niên 11
+中年男子12	Nam trung niên 12
+中年男子13	Nam trung niên 13
+中年男子14	Nam trung niên 14
+中年男子15	Nam trung niên 15
+中年男子16	Nam trung niên 16
+中年男子2	Nam trung niên 2
+中年男子3	Nam trung niên 3
+中年男子4	Nam trung niên 4
+中年男子5	Nam trung niên 5
+中年男子6	Nam trung niên 6
+中年男子7	Nam trung niên 7
+中年男子8	Nam trung niên 8
+中年男子9	Nam trung niên 9
+丰竹	Phong Trúc
+乌鸦	Quạ
+乐清秋	Lạc Thanh Thu
+九斤老爹	Cửu cân lão gia
+乞丐	Ăn mày
+书生1	Thư sinh 1
+书生3	Thư sinh 3
+书画摊一	Bán tranh 1
+书画摊三	Bán tranh 3
+书画摊二	Bán tranh 2
+五毒教主	Ngũ Độc giáo chủ
+五毒教弟子	Đệ tử Ngũ Độc
+五毒散人	Ngũ Độc Tán nhân
+五袋弟子	Đệ tử 5 túi
+亚洲象	Voi Châu á
+任天涯	Nhiệm Thiên Nhai
+传功长老	Truyền công trưởng lão
+估价先生	Cổ giá tiên sinh
+何人我	Hà Nhân Ngã
+何老板	Ông chủ Hà
+佘三丈	Từ Tam Trượng
+余嫂	Dư Tẩu
+余武	Dư Vũ
+俞九州	Du Cửu Châu
+傅南冰	Phó Nam Băng
+傲梅	Ngạo Mai
+兔子	Thỏ
+公平子	Công Bình Tử
+公鸡	Gà trống
+冉翁	Nhiễm Ông
+军师	Quân Sư
+冬梅	Đông Mai
+冯胖子	Cậu béo Phùng
+冼晓真	Tiển Hiểu Chân
+刀兵	Đao binh
+刀客	Đao Khách
+刘员外	Lưu Viên Ngoại
+刺猬	Nhím
+前使	Tiền Sứ
+前使王佐	Tiền Sứ Vương Tá
+包子摊一	Bán bánh bao 1
+包子摊三	Bán bánh bao 3
+包子摊二	Bán bánh bao 2
+华北山贼1	Hoa Bắc sơn tặc 1
+华北山贼2	Hoa Bắc sơn tặc 2
+华北山贼首领	Hoa Bắc sơn tặc đầu lĩnh
+华南山贼1	Hoa Nam sơn tặc 1
+华南山贼2	Hoa Nam sơn tặc 2
+华南虎	Hoa Nam hổ
+华衡	Hoa Hành
+单思南	Đơn Tư Nam
+卖兵器的人	Người bán binh khí
+卖冰糖葫芦	Kẹo hồ lô
+卖花女	Cô bán hoa
+卖药翁	Ông bán thuốc
+卖菜妇	Người bán rau
+南宋刀兵	Nam Tống Đao binh
+南宋刀兵1	Tống đao binh 1
+南宋副将	Nam Tống phó tướng
+南宋副将1	Tống Phó tướng 1
+南宋副将2	Tống Phó tướng 2
+南宋官员1	Tống Quan viên 1
+南宋官员2	Tống Quan viên 2
+南宋将军	Nam Tống tướng Quân
+南宋差役1	Tống Sai dịch 1
+南宋弓兵	Nam Tống Cung binh
+南宋弓兵2	Tống Cung binh 2
+南宋弓箭手	Nam Tống Cung Tiễn thủ
+南宋枪兵	Nam Tống Thương binh
+南宋枪兵2	Tống thương quân 2
+南宋武将1	Tống Võ tướng 1
+南宋统领	Nam Tống Thống Lĩnh
+南部山贼首领	Nam bộ sơn tặc đầu lĩnh
+古老太	Cổ Lão Thái
+叫花子	Ăn mày
+史铁嘴	Sử Thiết Chủy
+右使	Hữu Sứ
+右使杨湖	Hữu Sứ Dương Hồ
+右护法	Hữu Hộ pháp
+右护法耶律辟离	Hữu Hộ Pháp Gia Luật Tị Ly
+叶继美	Diệp Tiếp Mĩ
+叹息老人	Thán Tức Lão Nhân
+吕老汉	Lữ Lão Hán
+吴神医	Ngô Thần Y
+吴红梅	Ngô Hồng Mai
+吴老太	Ngô Lão Thái
+吴老爹	Ngô Lão gia
+吸血蝙蝠	Dơi hút máu
+员外乙	Viên ngoại ất
+员外甲	Viên ngoại Giáp
+周云泉	Chu Vân Tuyền
+周舜武	Chu Thuấn Vũ
+唐一尘	Đường Nhất Trần
+唐不染	Đường Bất Nhiễm
+唐元	Đường Nguyên
+唐元舅舅	Cậu của Đường Nguyên
+唐叔	Đường thúc
+唐毒	Đường Độc
+唐缺	Đường Khuyết
+唐老爹	Đường Lão gia
+唐轻	Đường Khinh
+唐门侍卫	Đường Môn Thị Vệ
+唐门庄丁	Đường Môn Tráng Đinh
+唐门弟子	Đệ Đường Môn
+唐门掌门	Đường Môn Chưởng môn
+喜鹊	ác là
+囡囡	Bé gái
+土匪头目	Thổ Phỉ Đầu Mục
+地护法	Địa Hộ pháp
+地护法夏诚	Địa Hộ Pháp Hạ Thành
+城门卫兵	Vệ binh thành môn
+塔里罕	Tháp Lý Hãn
+墨蛛香主	Mặc Thù Hương Chủ
+大头菜摊一	Bắp cải 1
+大头菜摊三	Bắp cải 3
+大头菜摊二	Bắp cải 2
+大浣熊	Đại Hoàn Hùng
+大渡禅师	Đại Độ Thiền Sư
+大野猴	Đại Dã Hầu
+大马猴	Đại Mã Hầu
+大黑叶猴	Đại Hắc Diệp Hầu
+天天	Thiên Thiên
+天天娘	Thiên Thiên Nương
+天忍教主	Thiên Nhẫn giáo chủ
+天忍教主完颜宏烈	Thiên Nhẫn giáo chủ Hoàn Nhan Hùng Liệt
+天忍教弟子1	Đệ tử Thiên Nhẫn 1
+天忍教弟子2	Đệ tử Thiên Nhẫn 2
+天忍死士	Thiên Nhẫn Tử sĩ
+天护法	Thiên Hộ pháp
+天护法路云远	Thiên Hộ Pháp Lộ Vân Viễn
+天王将领	Thiên Vương Tướng Lĩnh
+天王帮主	Thiên Vương bang chủ
+天王帮主杨瑛	Thiên Vương Bang Chủ Dương Anh
+天王帮众	Đệ tử Thiên Vương
+天王帮弟子1	Đệ tử Thiên Vương 1
+天王帮弟子2	Đệ tử Thiên Vương 2
+天王帮弟子3	Đệ tử Thiên Vương 3
+太监乙	Thái giám ất
+太监甲	Thái giám Giáp
+太监甲一	Thái giám Giáp 1
+夺命镰	Đoạt mệnh Liêm
+女刺客	Nữ Thích Khách
+如玉	Như Ngọc
+妓女	Kỹ nữ
+妓女丙	Kỹ nữ Bính
+妓女乙	Kỹ nữ ất
+妓女甲	Kỹ nữ Giáp
+妓院老鸨	Tú bà
+妙尘	Diệu Trần
+妙心	Diệu Tâm
+妙洁	Diệu Khiết
+妙灵	Diệu Linh
+妙隐	Diệu ẩn
+妙隐相公	Diệu ẩn Tướng Công
+姚嘉	Đào Gia
+姚姚	Đào Đào
+姚石门	Đào Thạch Môn
+姬老板	Ông chủ Cơ
+嫖客	Khách làng chơi
+孔全	Khổng Toàn
+孙员外	Tôn Viên ngoại
+孙婉	Tôn Uyển
+孙秀才	Tôn Tú Tài
+孙道领	Tôn Đạo Lĩnh
+孟旭	Mạnh Húc
+孟苍浪	Mạnh Thương Lương
+孟远才	Mạnh Viễn Tài
+宁心师太	Ninh Tâm sư thái
+宋举人	Tống cử Nhân
+宋兵甲	Tống binh Giáp
+宋军军医	Tống Quân Quân y
+宋军后方军医	Tống Quân hậu Phương Quân y
+宋婆婆	Tống Bà bà
+宋思文	Tống Tư Văn
+宠物店老板	Chủ tiệm đồ cổ
+宠物店老板娘	Bà chủ tiệm vật nuôi
+宠物老板	Chủ tiệm vật nuôi
+宠物老板娘一	Bà chủ vật nuôi 1
+宠物老板娘三	Bà chủ vật nuôi 3
+宠物老板娘二	Bà chủ vật nuôi 2
+宠物老板娘四	Bà chủ vật nuôi 4
+客栈小二	Tiểu nhị lữ quán
+客栈小二甲	Khách cơ tiểu nhị Giáp
+客栈老板	Chủ khách cơ
+宫女乙	Cung nữ ất
+寺僧	Tự Tăng
+小兰	Tiểu Lan
+小叶	Tiểu Diệp
+小女孩1	Bé gái 1
+小女孩3	Bé gái 3
+小女孩4	Bé gái 4
+小寒	Tiểu Hàn
+小杂货摊一	Tạp hóa nhỏ 1
+小杂货摊三	Tạp hóa nhỏ 3
+小杂货摊二	Tạp hóa nhỏ 2
+小杂货摊五	Tạp hóa nhỏ 5
+小杂货摊六	Tạp hóa nhỏ 6
+小杂货摊四	Tạp hóa nhỏ 4
+小海	Tiểu Hải
+小混混	Tiểu Hỗn Hỗn
+小渔	Tiểu Ngư
+小男孩1	Bé trai 1
+小男孩2	Bé trai 2
+小邓子	Tiểu Đặng tử
+小龙	Tiểu Long
+少林弟子	Đệ tử Thiếu lâm
+少林方丈	Thiếu Lâm Phương trượng
+少林空寂	Thiếu Lâm Không Tịch
+少林空灭	Thiếu Lâm Không Diệt
+少林罗汉	Thiếu Lâm La Hán
+尘心	Trần Tâm
+尘念	Trần Niệm
+尘缘	Trần Duyên
+尹含烟	Doãn Hàm Yên
+尹神算	Doãn Thần Toán
+尼姑清和	Ni Cô Thanh Hòa
+屠人	Đồ tể
+山贼01	sơn tặc 01
+山贼02	sơn tặc 02
+山贼03	sơn tặc 03
+山贼04	sơn tặc 04
+山贼05	sơn tặc 05
+山贼06	sơn tặc 06
+山贼07	sơn tặc 07
+山贼首领1	sơn tặc đầu lĩnh1
+山贼首领2	sơn tặc đầu lĩnh2
+岑雄	Sầm Hùng
+峨嵋尼姑妙如	Nga Mi Ni Cô Diệu Như
+峨嵋尼姑妙隐	Nga Mi Ni Cô Diệu ẩn
+峨嵋弟子	Đệ tử Nga Mi
+峨嵋掌门	Nga Mi Chưởng môn
+峨嵋锦衣尼	Nga My Cẩm Y Ni
+州州	Châu Châu
+左使	Tả Sứ
+左使古柏	Tả Sứ Cổ bách
+左护法	Tả Hộ pháp
+左护法端木睿	Tả Hộ Pháp Đoan Mộc Duệ
+帐房先生	Người thu tiền
+幽兰仙子	U Lan Tiên Tử
+应采儿	ứng Thái Nhi
+弓兵	Cung binh
+张四嫂	Trương Tứ Tẩu
+张子善	Trương Tử Thiện
+张寡妇	Trương Quả phụ
+张散	Trương Tán
+张琳心	Trương Lâm Tâm
+张铁嘴	Trương Thiết Chủy
+当铺伙计	Thư ký
+当铺老板	Chủ tiệm cầm đồ
+彭大爷	Bành Đại Gia
+彭小弟	Bành Tiểu đệ
+影棍	ảnh Côn
+徐嫂	Từ Tẩu
+徐岱岳	Từ Đại Nhạc
+怪人	Quái nhân
+慈云法师	Từ Vân Pháp Sư
+慈雨法师	Từ Vũ pháp sư
+慧尼	Huệ Ni
+戒律院首座	Giới Luật Viện đầu tọa
+战场宋刀兵	Tống đao binh
+战场宋弓兵	Tống cung binh
+战场宋枪兵	Tống thương quân
+战场金刀兵	Kim đao binh
+战场金弓兵	Kim cung binh
+战场金枪兵	Kim thương quân
+战场障碍	chướng ngại chiến trường
+战斗和尚	Hòa thượng chiến đấu
+战斗尼姑	Ni cô chiến đấu
+执法长老	Chấp pháp trưởng lão
+扬子鳄	Cá sấu
+折梅仙子	Chiết Mai Tiên Tử
+拂云仙子	Phất Vân Tiên Tử
+拜月仙子	Bái Nguyệt Tiên Tử
+掌棒长老	Chưởng Bổng trưởng lão
+掌砵长老	Chưởng Bát trưởng lão
+攻城战接头人	Công thành quan
+方丈玄因	Phương Trượng Từ Nhân
+方可为	Phương Khả Vị
+方老太	Phương Lão Thái
+方适	Phương Quát
+日、月坛坛主	"Nhật, Nguyệt Đàn chủ "
+昆仑护法	Côn Lôn Hộ Pháp
+昆仑护法叹息老人	Côn Lôn Hộ pháp Thán Tức Lão Nhân
+昆仑护法朱缺	Côn Lôn Hộ pháp Chu Khuyết
+昆仑护法玉衡子	Côn Lôn Hộ pháp Ngọc Hoành Tử
+昆仑护法童夕颜	Côn Lôn Hộ pháp Đồng Tịch Nhan
+昆仑护法青莲子	Côn Lôn Hộ pháp Thanh Liên Tử
+昆仑掌门	Côn Lôn Chưởng môn
+星坛坛主	Tinh Đàn chủ
+映雪仙子	ánh Tuyết Tiên Tử
+春姑	Xuân Cô
+春花	Xuân Hoa
+春香婆婆	Xuân Hương bà bà
+曲铁匠	Khúc Thiết Tượng
+曾云英	Tăng Vân Anh
+木人	Mộc nhân
+木桩	Cọc gỗ
+朱屠夫	Chu Đồ Phu
+朱缺	Chu Khuyết
+杂货店老板	Chủ tiệm tạp hóa
+杂货店老板娘	Tạp Hóa
+杂货老板	Ông chủ tạp hóa
+杂货老板丙	Chủ tạp hóa Bính
+杂货老板乙	Chủ tạp hóa ất
+杂货铺老板	Chủ tiệm tạp hóa
+李伺	Lý Tư
+李祖德	Lý Tổ Đức
+李秀才	Lý Tú Tài
+杜老板	Ông chủ Đỗ
+杨书生	Dương Thư sinh
+杨婆婆	Dương Bà Bà
+枪兵	Thương binh
+柳大爷	Liễu đại gia
+桑珠	Tang Chu
+梅娘	Mai Nương
+梅花鹿	Hươu đốm
+梨花使者	Lê Hoa Sứ Giả
+棕熊	Gấu nâu
+横波仙子	Hoành Ba Tiên Tử
+武师	Võ Sư
+武当侍童明月	Võ Đang Thị Đồng Minh Nguyệt
+武当侍童清风	Võ Đang Thị Đồng Thanh Phong
+武当弟子	Đệ tử Võ Đang
+武当护法单思南	Võ Đang Hộ pháp Đơn Tư Nam
+武当护法叶继美	Võ Đang Hộ pháp Diệp Tiếp Mỹ
+武当护法周云泉	Võ Đang Hộ pháp Chu Vân Tuyền
+武当护法姚石门	Võ Đang Hộ pháp Đào Thạch Môn
+武当护法徐岱岳	Võ Đang Hộ pháp Từ Đại Nhạc
+武当护法李天目	Võ Đang Hộ pháp Lý Thiên Mục
+武当掌门	Võ Đang Chưởng môn
+武当掌门道一真人	Võ Đang chưởng môn Đạo Nhất Chân nhân
+武当派润娘	Võ Đang_ Nhuận Nương
+武当道人	Võ Đang Đạo Nhân
+武林盟传人	Võ Lâm truyền nhân
+段秀才	Đoàn Tú Tài
+母猪	Heo mẹ
+母鸡	Gà mái
+毒仙子	Độc Tiên Tử
+毒刺	Độc Thích
+毒心	Độc Tâm
+毒牙	Độc Nha
+毛驴	Lừa
+水仙使者	Thủy Tiên Sứ Giả
+水怪	Thuỷ Quái
+水牛	Trâu
+水生	Thuỷ Sinh
+江一萧	Giang Nhất Tiêu
+江南山贼1	Giang Nam sơn tặc 1
+江南山贼2	Giang Nam sơn tặc 2
+江南山贼首领	Giang Nam sơn tặc đầu lĩnh
+江婆婆	Giang Bà Bà
+江湖人物1	Lãng nhân 1
+江湖人物3	Lãng nhân 3
+江湖人物4	Lãng nhân 4
+江湖人物6	Lãng nhân 6
+汤包子	Thang Bao Tử
+沈九	Thẩm Cửu
+沙袋	Bao cát
+法门寺住持	Trụ trì Pháp Môn tự
+浣熊	Hoán hùng
+浣熊精	Gấu ngựa
+海棠使者	Hải Đường Sứ Giả
+润娘	Nhuận Nương
+渔妇荷嫂	Ngư Phụ Hà Tẩu
+渔民	Ngư dân
+游人	Du Nhân
+游客	Du Khách
+湖岛醉仙	Hồ đảo Túy Tiên
+溶洞蝙蝠	Dơi Dong
+澄微	Trừng Vi
+澄心	Trừng Tâm
+澄末	Trừng Mạc
+澄节	Trừng Tiết
+火云虎	Hỏa Vân Hổ
+火堂堂主	Hỏa Đường Đường chủ
+火堂堂主兀敖	Hỏa Đường Đường chủ Ngột Ngạo
+火炎虎	Hỏa Viêm Hổ
+火狐	Hỏa Hồ
+火狼	Sói đỏ
+火蜥蜴	Thằn lằn đỏ
+火鳄	Sấu đỏ
+灰叶猴	Khôi Diệp hầu
+灰狼	Sói xám
+灰猴	Khỉ xám
+灵猫	Linh Miêu
+烟儿	Yên Nhi
+焦髯叟	Tiêu Nhiêm Tẩu
+牡丹	Mẫu Đơn
+狐狸	Hồ ly
+独孤剑	Độc Cô Kiếm
+独孤雯	Độc Cô Văn
+狼棒	Lang bổng
+猎人	Thợ săn
+猎户	Thợ săn
+猕猴	Di hầu
+猞猁	Xá Lị
+猞猁精	Xá Lị tinh
+猪仔	Heo con
+猪肉摊一	Bán thịt heo 1
+猪肉摊三	Bán thịt heo 3
+猪肉摊二	Bán thịt heo 2
+猪肉摊四	Bán thịt heo 4
+玄虚	Huyền Hư
+玄觉	Huyền Giác
+玉树	Ngọc Thụ
+王二嫂	Vương Nhị Tẩu
+王夫人	Vương Phu Nhân
+王守义	Vương Thủ Nghĩa
+王梧	Vương Ngô
+王虎	Vương Hổ
+王铁匠	Vương Thiết Tượng
+瓜贩	Qua Phán
+瓷器摊一	Gốm sứ 1
+瓷器摊三	Gốm sứ 3
+瓷器摊二	Gốm sứ 2
+瓷器摊五	Gốm sứ 5
+瓷器摊六	Gốm sứ 6
+瓷器摊四	Gốm sứ 4
+田太婆	Điền Thái Bà
+瘸子李	Đậu Tử Lý
+白公子	Bạch Công Tử
+白猪	Heo trắng
+白玉虎	Bạch Ngọc Hổ
+白虎	Bạch Hổ
+白袍叟	Bạch Bào Tẩu
+白马	Bạch Mã
+眼镜王蟒蛇	Nhãn Kính Vương mãng Xà
+眼镜蛇	Nhãn Kính Xà
+眼镜蟒蛇	Nhãn Kính Mãng xà
+知客僧	Tri Khách Tăng
+石喆	Thạch Triết
+碧华	Bích Hoa
+礼官	Lễ Quan
+祁佑	Khởi Hữu
+祁翁	Khởi Ông
+禹狄	Vũ Địch
+秃鹫	Kền Kền
+秦二哥	Tần Nhị ca
+移光仙子	Di Quang Tiên Tử
+程大爷	Trình Đại Gia
+稻香村客栈老板	Chủ lữ quán Đạo Hương Thôn
+稻香村当铺老板	Chủ quán Đạo Hương Thôn
+稻香村药店老板	Chủ dược điếm Đạo Hương Thôn
+穿山豹	Xuyên sơn báo
+童夕颜	Đồng Tịch Nhan
+笑菊	Tiếu Cúc
+算命先生一	Thầy bói 1
+算命先生三	Thầy bói 3
+算命先生二	Thầy bói 2
+算命先生四	Thầy bói 4
+管家	Quản Gia
+红狐	Hồng Hồ
+红霸王蝙蝠	Dơi chúa đỏ
+红马	Hồng Mã
+练功木人	Mộc nhân
+练功木桩	Cọc gỗ
+练功沙袋	Bao cát
+绝春叟	Tuyệt Xuân Tẩu
+绿色蟒蛇	Rắn xanh
+罗匡生	La Khuông Sinh
+罗家婶子	La gia Thẩm Tử
+罗汉堂首座	La Hán đường đầu tọa
+羽衣尼	Vũ Y Ni
+翠烟掌门	Thúy Yên Chưởng môn
+翠烟花使	Thúy Yên Hoa Sứ
+翠烟门弟子	Đệ tử Thúy Yên môn
+翠烟门春香婆婆	Thúy Yên môn Xuân Hương bà bà
+翠烟门禁地老者	Thúy Yên môn Cấm địa lão nhân
+翠玉	Thuý Ngọc
+翠翠	Thúy Thúy
+老太太乙	Bà già ất
+老太太甲	Bà già Giáp
+老头乙	Ông già ất
+老头甲	Ông già Giáp
+老年女子1	Bà già 1
+老年女子2	Bà già 2
+老年男子1	Ông già 1
+老年男子2	Ông già 2
+老年男子3	Ông già 3
+老年男子4	Ông già 4
+老年男子5	Ông già 5
+老鼠	Chuột
+耿子奇	Cảnh Tử Kỳ
+耿老头	Cảnh Lão đầu
+肖婆婆	Tiêu Bà Bà
+胡员外	Hồ Viên Ngoại
+腊驴肉摊一	Thịt lừa 1
+腊驴肉摊三	Thịt lừa 3
+腊驴肉摊二	Thịt lừa 2
+般若堂首座	Bàn Nhược đường đầu tọa
+船夫	Thuyền Phu
+船夫丙	Thuyền phu Bính
+船夫丙一	Thuyền phu Bính 1
+船夫乙	Thuyền phu ất
+船夫乙一	Thuyền phu ất 1
+船夫甲	Thuyền phu Giáp
+船夫甲一	Thuyền phu Giáp 1
+花农一	Nông phẩm 1
+花农三	Nông phẩm 3
+花农二	Nông phẩm 2
+花灯摊一	Đèn lồng 1
+花灯摊三	Đèn lồng 3
+花灯摊二	Đèn lồng 2
+花灯郎	Hoa Đăng Lang
+花花	Hoa Hoa
+花豹子	Báo đốm
+苍狼	Thương Hân
+苍鹰	Thương ưng
+苏大妈	Tô đại ma
+苏忠	Tô Trung
+若兰	Nhược Lan
+英子	Anh Tử
+范二春	Phạm Nhị Xuân
+范大强	Phạm Đại Cường
+范爹爹	Phạm Đa Đa
+茶博士	Trà bác sĩ
+茶客	Trà Khách
+茶店老板	Chủ tiệm trà
+茶摊一	Trà 1
+茶摊三	Trà 3
+茶摊二	Trà 2
+茶馆老板	Chủ tiệm trà
+草蟒	Trăn cỏ
+药店老板	Ông chủ dược điếm
+药店老板一	Chủ dược điếm 1
+药摊一	Dược 1
+药摊三	Dược 3
+药摊二	Dược 2
+莫秀才	Mạc Tú Tài
+萤火虫	Đom đóm
+落魄子弟	Lạc Hồn Tử đệ
+蒋丰	Tưởng Phong
+蓝巾	Lam Cân
+蔡大叔	Thái Đại thúc
+蔡婶婶	Thái Thẩm Thẩm
+蔬菜摊一	rau cải 1
+蔬菜摊三	rau cải 3
+蔬菜摊二	rau cải 2
+蔷薇使者	Tường Vi Sứ Giả
+薛小妹	Tiết Tiểu Muội
+藏域猴	Tàng Vực hầu
+藏经阁首座	Tàng Kinh các đầu tọa
+虎子	Hổ Tử
+虎子娘	Hổ Tử Nương
+虎子爹	Phụ Thân Hổ Tử
+蛊惑	Co Hoặc
+蛤蟆	Cóc
+蛤蟆精	Cóc tinh
+蜀锦绣摊一	Vải lụa 1
+蜀锦绣摊三	Vải lụa 3
+蜀锦绣摊二	Vải lụa 2
+蜈蚣	Rết
+蜘蛛	Nhện
+蜥蜴王	Thằn lằn chúa
+蜥蜴精	Thằn lằn tinh
+蜻蜓1	Chuồn chuồn 1
+蜻蜓2	Chuồn chuồn 2
+蜻蜓3	Chuồn chuồn 3
+蝎子	Bò cạp
+蝙蝠	Dơi
+蝴蝶1	Bướm 1
+蝴蝶2	Bướm 2
+蝴蝶3	Bướm 3
+血蝠	Dơi đỏ
+行者	Hành giả
+行脚商人	Hành Cước thương nhân
+衙役	Nha Dịch
+衙门卫兵	Nha Môn Vệ binh
+衙门差役	Nha Môn sai dịch
+衡山弟子	Đệ tử Hoành Sơn
+襄阳守将	Tương Dương Thủ tướng
+西北山贼1	Tây Bắc sơn tặc 1
+西北山贼2	Tây Bắc sơn tặc 2
+西北山贼首领	Tây Bắc sơn tặc đầu lĩnh
+西南山贼1	Tây Nam sơn tặc 1
+西南山贼2	Tây Nam sơn tặc 2
+西南山贼首领	Tây Nam sơn tặc đầu lĩnh
+西瓜摊一	Dưa hấu 1
+西瓜摊三	Dưa hấu 3
+西瓜摊二	Dưa hấu 2
+证道院首座	Chứng Đạo viện đầu tọa
+说书先生	Người kể chuyện
+谷之兰	Cốc Chi Lan
+豆汁摊一	Sữa đậu 1
+豆汁摊三	Sữa đậu 3
+豆汁摊二	Sữa đậu 2
+豆豆	Đậu Đậu
+豆豆娘	Mẹ của Đậu Đậu
+豹子头	Báo Tử đầu
+豺	Sài
+豺狗	Chó hoang
+贺兰芝	Hạ Lan Chi
+贾神算	Giả Thần Toán
+赌场打手	Bảo kê
+赌场打手乙	Bảo kê ất
+赌场打手甲	Bảo kê Giáp
+赌场老板	Chủ sòng bạc
+赌徒	Con bạc
+赤焰鳄	Xích Diệm Ngạc
+赤练蛇	Xích Luyện Xà
+赤练蟒蛇	Xích Luyện mãng xà
+赤蝎香主	Xích Yết Hương Chủ
+赵百年	Triệu Bách Niên
+赵银娣	Triệu Ngân Đễ
+车夫	Xa phu
+车夫丁	Xa phu Đinh
+车夫丙	Xa phu Bính
+车夫乙一	Xa phu ất 1
+车夫乙三	Xa phu ất 3
+车夫乙二	Xa phu ất 2
+车夫乙四	Xa phu ất 4
+辛二婶	Tân Nhị Thẩm
+辛员外	Tân Viên Ngoại
+辛大姑	Tân Đại Cô
+辛弃疾	Tân Khởi Tật
+达摩院首座	Đạt Ma viện đầu tọa
+追魂叟	Truy Hồn Tẩu
+邓家嫂子	Đặng Gia tẩu tử
+邵玉飞	Thiệu Ngọc Phi
+邹长久	Trâu Trường Cửu
+郭勇	Quách Dũng
+郭员外	Quách Viên ngoại
+酒保	Tửu Bảo
+酒保甲	Tửu bảo Giáp
+酒店老板	Ông chủ tửu điếm
+酒店老板乙	Chủ tửu điếm ất
+酒店老板娘	Bà chủ tửu điếm
+酒店老板甲	Chủ tửu điếm Giáp
+酒楼老板	Ông chủ tửu lầu
+采药少女	Cô gái hái thuốc
+野叟	Dã Tẩu
+野牛	Trâu rừng
+野猪	Heo rừng
+野猴	Khỉ hoang
+野豹	Báo hoang
+金丝猴	Kim Tơ Hầu
+金兵甲	Kim binh Giáp
+金国军医	Kim quốc Quân y
+金国刀兵	Kim quốc Đao binh
+金国刀兵1	Kim đao binh 1
+金国副将	Kim quốc phó tướng
+金国副将1	Kim Phó tướng 1
+金国副将2	Kim Phó tướng 2
+金国后方军医	Kim quốc hậu Phương Quân y
+金国大将	Kim quốc Đại tướng
+金国官员1	Kim Quan viên 1
+金国官员2	Kim Quan viên 2
+金国弓兵	Kim quốc Cung binh
+金国弓兵2	Kim Cung binh 2
+金国弓箭手	Kim quốc Cung Tiễn thủ
+金国捕快2	Kim Bộ khoái 2
+金国枪兵	Kim quốc Thương binh
+金国枪兵2	Kim thương quân 2
+金国武士	Kim quốc Võ sĩ
+金猫	Kim Miêu
+金猫王	Kim Miêu vương
+金环蛇	Kim Hoàn Xà
+金环蟒蛇	Kim Hoàn Mãng Xà
+金蛇香主	Kim Xà Hương Chủ
+金钱豹	Kim Tiền báo
+金雕	Kim Điêu
+钓鱼翁	Ngư ông
+钝斧汉	Độn Phủ Hán
+钱庄老板	Chủ Tiền trang
+钱庄老板一	Chủ tiền trang 1
+钱庄老板三	Chủ tiền trang 3
+钱庄老板二	Chủ tiền trang 2
+钱庄老板四	Chủ tiền trang 4
+铁匠	Thợ rèn
+铁匠学徒	Học trò thợ rèn
+铁匠学徒乙一	Học trò thợ rèn ất 1
+铁匠学徒乙三	Học trò thợ rèn ất 3
+铁匠学徒乙二	Học trò thợ rèn ất 2
+铁匠学徒乙四	Học trò thợ rèn ất 4
+铁匠老板一	Thợ rèn 1
+铁匠老板三	Thợ rèn 3
+铁匠老板二	Thợ rèn 2
+铁匠老板四	Thợ rèn 4
+铁爪	Thiết Trảo
+铜人	Đồng Nhân
+铜锤	Đồng Chùy
+银蟾香主	Ngân Thiềm Hương Chủ
+镖头	Tiêu đầu
+镖局老板	Ông chủ Tiêu cục
+闵四婶	Mẫn Tứ Thẩm
+闻慧	Văn Huệ
+防御工事	Công sự phòng ngự
+阿娇	A Kiều
+阿牛	A Ngưu
+阿福	A Phúc
+阿芳	A Phương
+陈三宝	Trần Tam Bảo
+陈大力	Trần Đại Lực
+陈嫂	Trần Tẩu
+陌缨	Mạch Anh
+陶侃	Đào Khản
+陶然	Đào Nhiên
+雪怪	Tuyết Quái
+雪狼	Sói tuyết
+雪豹	Tuyết Báo
+零贩	Hàng rong
+雷堂堂主	Lôi Đường Đường chủ
+霸王蝙蝠	Dơi chúa
+青年女子1	Nữ thanh niên 1
+青年女子10	Nữ thanh niên 10
+青年女子12	Nữ thanh niên 12
+青年女子13	Nữ thanh niên 13
+青年女子14	Nữ thanh niên 14
+青年女子15	Nữ thanh niên 15
+青年女子16	Nữ thanh niên 16
+青年女子17	Nữ thanh niên 17
+青年女子18	Nữ thanh niên 18
+青年女子19	Nữ thanh niên 19
+青年女子2	Nữ thanh niên 2
+青年女子20	Nữ thanh niên 20
+青年女子21	Nữ thanh niên 21
+青年女子22	Nữ thanh niên 22
+青年女子3	Nữ thanh niên 3
+青年女子4	Nữ thanh niên 4
+青年女子5	Nữ thanh niên 5
+青年女子6	Nữ thanh niên 6
+青年女子7	Nữ thanh niên 7
+青年女子8	Nữ thanh niên 8
+青年女子9	Nữ thanh niên 9
+青年男子10	Nam thanh niên 10
+青年男子11	Nam thanh niên 11
+青年男子13	Nam thanh niên 13
+青年男子14	Nam thanh niên 14
+青年男子15	Nam thanh niên 15
+青年男子16	Nam thanh niên 16
+青年男子17	Nam thanh niên 17
+青年男子18	Nam thanh niên 18
+青年男子3	Nam thanh niên 3
+青年男子4	Nam thanh niên 4
+青年男子5	Nam thanh niên 5
+青年男子6	Nam thanh niên 6
+青年男子7	Nam thanh niên 7
+青年男子8	Nam thanh niên 8
+青年男子9	Nam thanh niên 9
+青樵叟	Thanh Tiều Tẩu
+青狼	Thanh Lang
+青蛙	ếch
+青蜈香主	Thanh Ngô Hương Chủ
+青鱼	Thanh ngư
+顺水	Thuận Thuỷ
+风堂堂主	Phong Đường Đường chủ
+风堂堂主完颜雪衣	Phong Đường Đường chủ Hoàn Nhan Tuyết Y
+飞镰	Phi Liêm
+香客	Hương Khách
+马猴	Khỉ ngựa
+马贩子	Bán ngựa
+马贩子乙一	Bán ngựa ất 1
+马贩子乙三	Bán ngựa ất 3
+马贩子乙二	Bán ngựa ất 2
+马贩子甲一	Bán ngựa Giáp 1
+马贩子甲三	Bán ngựa Giáp 3
+马贩子甲二	Bán ngựa Giáp 2
+马贩子甲四	Bán ngựa Giáp 4
+马贩跟班	Người chăm sóc ngựa
+驿官	Dịch quan
+驿站驿官	Dịch trạm dịch quan
+骆英	Lạc Anh
+高人	Cao nhân
+高老板	Ông chủ Cao
+魏了翁	Ngụy Liễu Ông
+魏大爷	Ngụy Đại Gia
+魏小明	Ngụy Tiểu Minh
+鱼素真	Ngư Tố Chân
+鱼虾摊一	Bán tôm cá 1
+鱼虾摊三	Bán tôm cá 3
+鱼虾摊二	Bán tôm cá 2
+鱼虾摊四	Bán tôm cá 4
+鲜果摊一	Rau quả tươi 1
+鲜果摊三	Rau quả tươi 3
+鲜果摊二	Rau quả tươi 2
+鲜果摊五	Rau quả tươi 5
+鲜果摊六	Rau quả tươi 6
+鲜果摊四	Rau quả tươi 4
+鲤鱼	Cá chép
+鳄鱼	Cá Sấu
+鳄鱼精	Cá sấu tinh
+鸡仔	Gà con
+麋鹿	Nai
+麻雀	Chim sẻ
+黄大少	Hoàng Đại Thiếu
+黄河象	Voi Hoàng hà
+黄炎虎	Hoàng Viêm Hổ
+黄牛	Bò
+黄狗1	Hoàng cẩu 1
+黄狗2	Hoàng cẩu 2
+黑叶猴	Hắc Diệp Hầu
+黑巾	Hắc Cân
+黑熊	Gấu đen
+黑狗1	Hắc cẩu 1
+黑狗2	Hắc cẩu 2
+黑马	Hắc Mã
+龚老太	Cung lão Thái
+龚阿牛	Cung A Ngưu

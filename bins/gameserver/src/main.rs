@@ -162,5 +162,6 @@ mod tests {
         assert_eq!(report.travel.stations.len(), 15);
         assert!(report.vi_overlay.len() > 0);
         assert_eq!(report.string_ids.len(), 8);
+        assert_eq!(report.npc_names.len(), 838);
     }
 }
