@@ -3991,7 +3991,7 @@ Commit local-only, chưa push.
 ### 1. Phạm vi & quyết định
 
 - Chỉ sửa client: `bins/client/src/inv_ui.rs`, `bins/client/src/main.rs`; **không sửa server** (M-chest1 đã phát đủ `box <storage_cash>` → `boxitem <idx> <16 fields>` → `box_end` khi `OpenBox`, và phát lại đủ `box*` + `inv_lines`/`stat_line` sau `boxput`/`boxget`/`boxcashput`/`boxcashget` — xem `bins/gameserver/src/listen.rs:3098-3237` và test `chest_open_box_put_get_items_and_cash_over_protocol`; client không cần cập nhật lạc quan, chỉ sync theo line server). Không đổi schema v7/script/settings/map/Region, không đổi mission/scheduler/death/AddItem/potion/M-mgr3.
-- Giữ nguyên định dạng protocol và lệnh M-chest1: `box <i64>`, `boxitem <idx> <16 protocol fields giống bag>`, `box_end`, `boxput <uid>`, `boxget <uid>`, `boxcashput <amount>`, `boxcashget <amount>`; không thêm lệnh/dòng mới.
+- Giữ nguyên định dạng protocol và lệnh M-chest1: `box <i32>` (server phát `storage_cash` i32; client parse i64 tương thích), `boxitem <idx> <16 protocol fields giống bag>`, `box_end`, `boxput <uid>`, `boxget <uid>`, `boxcashput <amount>`, `boxcashget <amount>`; không thêm lệnh/dòng mới.
 - Chọn **2 nút all-in** thay vì ô nhập số: codebase chưa có widget text input dùng chung cho panel (chat editor/dialog riêng) nên tránh phát minh input; nút “Cất hết tiền” gửi `boxcashput <cash nhân vật>`, nút “Lấy hết tiền” gửi `boxcashget <box_cash>`. Không gửi khi số ≤ 0 hoặc vượt `i32::MAX` (tránh `bad_amount`/`amount_overflow`). Panel vẫn hiển thị cả tiền rương lẫn ngân lượng nhân vật.
 
 ### 2. Hiện thực client
