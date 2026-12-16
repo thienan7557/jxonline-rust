@@ -2775,7 +2775,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return "fail enter first\n".to_string();
             };
             let before = role.clone();
-            match role.stats.equip_from_bag(uid, &world.player_tables) {
+            match role.stats.equip_from_bag(uid, &world.player_tables, &world.item_catalog) {
                 Ok(iname) => {
                     if !commit_change(world, role, before) {
                         return SAVE_FAILED.into();
@@ -5775,6 +5775,41 @@ mod tests {
         let mut stranger = enter_game(&world, "tpy", "Tpy");
         assert_eq!(command("use 520", &mut stranger, &world), "fail no_item\n");
         assert_eq!(snap(&world), base);
+    }
+
+    #[test]
+    fn equip_rejects_real_potions_and_still_wears_genre_zero_gear_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = enter_game(&world, "potion", "Potion");
+        let cat = &world.item_catalog;
+        let potions: Vec<usize> = (0..cat.templates.len())
+            .filter(|&i| cat.templates[i].genre == 1)
+            .collect();
+        assert_eq!(potions.len(), 25);
+        for (n, &idx) in potions.iter().enumerate() {
+            let uid = 7000 + n as u32;
+            let item = cat.make_shop_item(idx, uid, 0).expect("potion template");
+            assert!(item.detail <= 4);
+            let before = with_role(&world, "potion", |r| {
+                r.stats.bag = vec![item];
+                (r.stats.bag.clone(), r.stats.equipped.clone())
+            });
+            assert_eq!(command(&format!("equip {uid}"), &mut session, &world), "fail invalid_slot\n");
+            with_role(&world, "potion", |r| {
+                assert_eq!((r.stats.bag.clone(), r.stats.equipped.clone()), before);
+            });
+        }
+
+        let mut weapon = cat.make_shop_item(0, 7100, 0).expect("equip template");
+        weapon.req_level = 1;
+        weapon.req_sex = None;
+        with_role(&world, "potion", |r| r.stats.bag = vec![weapon]);
+        let out = command("equip 7100", &mut session, &world);
+        assert!(out.ends_with("ok equip 7100\n"), "{out}");
+        with_role(&world, "potion", |r| {
+            assert!(r.stats.bag.iter().all(|i| i.uid != 7100));
+            assert_eq!(r.stats.equipped[2].as_ref().map(|i| i.uid), Some(7100));
+        });
     }
 
     fn is_han(c: char) -> bool {

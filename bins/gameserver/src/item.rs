@@ -82,6 +82,7 @@ pub fn equip_slots_for_detail(detail: u8) -> &'static [usize] {
 
 #[derive(Clone, Debug)]
 pub struct ItemTemplate {
+    pub genre: i32,
     pub name: String,
     pub detail: u8,
     pub particular: u8,
@@ -349,6 +350,7 @@ impl ItemCatalog {
                     .entry((0, detail as i32, particular as i32, level))
                     .or_insert(idx);
                 templates.push(ItemTemplate {
+                    genre: 0,
                     name,
                     detail,
                     particular,
@@ -383,6 +385,7 @@ impl ItemCatalog {
                     .entry((1, detail as i32, particular as i32, level))
                     .or_insert(idx);
                 templates.push(ItemTemplate {
+                    genre: 1,
                     name,
                     detail,
                     particular,
@@ -415,6 +418,7 @@ impl ItemCatalog {
                     .entry((4, detail as i32, particular as i32, 1))
                     .or_insert(idx);
                 templates.push(ItemTemplate {
+                    genre: 4,
                     name,
                     detail,
                     particular,
@@ -511,6 +515,7 @@ impl ItemCatalog {
                     .entry((GENRE_TOWN_PORTAL, 0, 0, 1))
                     .or_insert(idx);
                 templates.push(ItemTemplate {
+                    genre: GENRE_TOWN_PORTAL,
                     name: name.clone(),
                     detail: TOWN_PORTAL_DETAIL,
                     particular,
@@ -598,11 +603,27 @@ impl ItemCatalog {
             .filter_map(|&code| {
                 let idx = usize::try_from(code.checked_sub(1)?).ok()?;
                 let goods = self.goods_rows.get(idx)?;
+                if !matches!(goods.genre, 0 | 1 | GENRE_TOWN_PORTAL) {
+                    return None;
+                }
                 self.goods_lookup
                     .get(&(goods.genre, goods.detail, goods.particular, goods.level))
                     .copied()
             })
             .collect()
+    }
+
+    pub fn item_genre(&self, item: &ItemInstance) -> i32 {
+        self.templates
+            .iter()
+            .find(|t| {
+                t.name == item.name
+                    && t.detail == item.detail
+                    && t.particular == item.particular
+                    && t.level == item.level
+                    && t.icon == item.icon
+            })
+            .map_or(0, |t| t.genre)
     }
 
     pub fn find_template(&self, detail: u8, particular: u8, level: i32) -> Option<usize> {
@@ -888,6 +909,45 @@ mod tests {
         let removed = missing.goods_lookup.remove(&(1, 0, 0, 1));
         assert_eq!(removed, Some(560));
         assert_eq!(missing.shop_goods(39), [561, 565, 566, 575, 580, 581]);
+    }
+
+    #[test]
+    fn shop_goods_resolves_only_genres_handled_by_kbuysell_init() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        for sale in [50, 81, 82] {
+            let codes = &cat.buy_rows[sale as usize - 1];
+            assert!(!codes.is_empty());
+            assert!(
+                codes.iter().all(|&c| cat.goods_rows.get(c as usize - 1).is_none_or(|g| g.genre == 4)),
+                "Sale({sale}) codes {codes:?}"
+            );
+            assert!(
+                codes.iter().any(|&c| cat.goods_rows.get(c as usize - 1).is_some_and(|g| {
+                    cat.goods_lookup.contains_key(&(g.genre, g.detail, g.particular, g.level))
+                })),
+                "Sale({sale}) must hit a questkey key so the genre gate is what empties it"
+            );
+            assert!(cat.shop_goods(sale).is_empty(), "Sale({sale})");
+            assert_eq!(cat.shop_lines(sale), format!("shop {sale} 0\nshop_end\n"));
+        }
+        for sale in 1..=cat.buy_rows.len() as i32 {
+            for idx in cat.shop_goods(sale) {
+                assert!(matches!(cat.templates[idx].genre, 0 | 1 | 5), "Sale({sale}) template {idx}");
+            }
+        }
+        assert_eq!(cat.shop_goods(99).len(), 20);
+        assert_eq!(cat.shop_goods(37), [0, 10, 20, 30, 40, 50]);
+    }
+
+    #[test]
+    fn item_genre_is_recovered_for_every_loaded_template() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        for (idx, t) in cat.templates.iter().enumerate() {
+            let item = cat.make_shop_item(idx, 1, 0).expect("item");
+            assert_eq!(cat.item_genre(&item), t.genre, "template {idx} {}", t.name);
+        }
     }
 
     #[test]

@@ -3043,7 +3043,7 @@ Commit local-only, chưa push.
 - `item_equip` (0): `ItemGen.Gen_Equipment(detail, particular, series, level, ...)` (`KItemGenerator.CPP:193-292`). Bảng chọn theo `detail` (`melee` 0, `range` 1, `armor` 2, `ring` 3, `amulet` 4, `boot` 5, `belt` 6, `helm` 7, `cuff` 8, `pendant` 9, `horse` 10 — `KBasPropTbl.CPP`), bản ghi trong bảng có chỉ mục `particular * 10 + level - 1`.
 - `item_medicine` (1): `Gen_Medicine(detail, level, ...)` (`KItemGenerator.CPP:92-130`), bảng `potion.txt` (genre 1), chỉ mục `detail * 5 + level - 1` (bỏ qua `particular`; dữ liệu thật có particular 0).
 - `item_townportal` (5): `Gen_TownPortal` (`KItemGenerator.CPP:872-889`) luôn lấy `GetTownPortalRecord(0)` = dòng đầu `TownPortal.txt`.
-- `item_task` (4): không có case trong switch của `KBuySell::Init` (rơi vào `default: break`), nhưng goods repo có 3 dòng genre 4 (code 447/448/449) trỏ `questkey.txt`; theo yêu cầu lát này các dòng đó vẫn được nạp làm template theo `(genre 4, detail=具体类别, particular=详细类别, level=1)`.
+- `item_task` (4): không có case trong switch của `KBuySell::Init` (rơi vào `default: break`), nhưng goods repo có 3 dòng genre 4 (code 447/448/449) trỏ `questkey.txt`. `questkey.txt` vẫn được nạp làm template theo `(genre 4, detail=具体类别, particular=详细类别, level=1)` nhưng `shop_goods` không tra genre 4 (xem M-shop-goods-fix).
 
 Mã trong `buysell.txt` là chỉ mục 1-based vào các dòng dữ liệu `goods.txt`: `m_SellItem[i][j] = raw - 1` (`KBuySell.cpp:123-141`), rồi `Buy` dùng `m_Item[nIdx]` (`KBuySell.cpp:168-173`). Không phải mã trực tiếp vào file item.
 
@@ -3063,7 +3063,7 @@ Giữ nguyên 0..499 của `templates` như cũ (đúng thứ tự 10 file cũ: 
 
 Tổng 827 template, không đổi 500 id cũ. Không nạp các bảng phụ trợ: `ArmorRes.txt`, `HelmRes.txt`, `HorseRes.txt`, `MeleeRes.txt`, `RangeRes.txt` (chỉ là bảng ánh xạ bộ phận, không có template vật phẩm) và `magicattrib.txt` (đã nạp riêng vào `magic_rows`).
 
-Khóa tra cứu là `(genre, detail, particular, level)` (đủ 4 trường; `level` bắt buộc vì thuốc và trang bị trùng `(genre,detail,particular)` qua nhiều cấp: ví dụ 5 mức 金创药 cùng `(1,0,0)`). Đã đối chiếu toàn bộ 827 dòng nạp được: 827 khóa phân biệt, **0 trùng khóa**; nếu có trùng khóa trong bảng thì `HashMap::entry(...).or_insert` giữ dòng nạp trước (thứ tự file cố định: 10 file cũ → `horse` → `potion` → `questkey` → `TownPortal`). Có lưu `series` (`五行属性`) trong `GoodsRow` nhưng không dùng để chọn template, giống C++ (`SetSeries` chỉ gắn series cho vật phẩm).
+Khóa tra cứu là `(genre, detail, particular, level)` (đủ 4 trường; `level` bắt buộc vì thuốc và trang bị trùng `(genre,detail,particular)` qua nhiều cấp: ví dụ 5 mức 金创药 cùng `(1,0,0)`). Đã đối chiếu toàn bộ 827 dòng nạp được: 827 khóa phân biệt, **0 trùng khóa** (đây là số khóa nạp vào catalog; shop chỉ tra các khóa genre 0/1/5); nếu có trùng khóa trong bảng thì `HashMap::entry(...).or_insert` giữ dòng nạp trước (thứ tự file cố định: 10 file cũ → `horse` → `potion` → `questkey` → `TownPortal`). Có lưu `series` (`五行属性`) trong `GoodsRow` nhưng không dùng để chọn template, giống C++ (`SetSeries` chỉ gắn series cho vật phẩm).
 
 `shop_goods(Sale(N))` vẫn lấy `buy_rows[N-1]` (ngữ nghĩa đã sửa ở T2-cities-fix2), với mỗi code: `goods_rows[code-1]` → khóa 4 trường → chỉ số template. Code âm/0/quá số dòng goods hoặc không có trong map bị bỏ qua an toàn (không panic). Shop list (`shop_lines`, `choose`/`Sale` outcome) và buy command (`listen.rs` kiểm `shop_goods(sale).contains(&tpl_idx)`) dùng chung `shop_goods`, nên cả hai đường nhất quán.
 
@@ -3080,7 +3080,7 @@ Số code bị bỏ trên toàn bộ 152 dòng `buysell.txt`: 2244 code, 1169 b�
 | `Sale(39)` dược điếm Ba Lăng | 7 vũ khí `[0,1,5,6,15,20,21]` | 7 thuốc `[560,561,565,566,575,580,581]` = 金创药(小), 金创药(中), 凝神丹(小), 凝神丹(中), 三花散, 青牛解毒散, 藿香正气丸 |
 | `Sale(99)` dược điếm PT/BK | 20 vũ khí (templates 0..14,20..24; code 656/2108 bỏ) | 20 thuốc `[560..574,580..584]` = 20 thuốc trong `potion.txt` (金创药…龙延化毒丹); không còn vũ khí nào; vẫn bỏ code 656/2108 |
 | `Sale(41)` | code 446 → template 445 赤血钗 | code 446 → template 826 土地符 |
-| `Sale(50)` / `Sale(81)` / `Sale(82)` | code 447/448/449 → template trang bị sai | code 447/448/449 → template questkey 733 (莲子) / 704 (鸡腿) / 750 (玛瑙戒指) |
+| `Sale(50)` / `Sale(81)` / `Sale(82)` | code 447/448/449 → template trang bị sai | code 447/448/449 là genre 4 → bỏ qua, shop rỗng (sửa ở M-shop-goods-fix) |
 | `Sale(7)` / `Sale(10)` / `Sale(90)` | 20 / 8 / 17 món, chỉ số lệch cấp | 20 / 8 / 17 món, chỉ số đúng goods (ví dụ `Sale(10)` cũ `[36..49]` nay `[11,12,13,14,21,22,23,24]`) |
 
 `Sale(37)` đổi template id so với T2-cities-fix2: bản cũ `[25..75]` là các vũ khí cấp 6 lấy theo map thẳng (sai so với goods: code 26 là detail 0/particular 0/level 1), còn C++ `Gen_Equipment` cho đúng dòng level 1 nên chỉ số đúng là `[0,10,20,30,40,50]`; số món vẫn 6 và vẫn là 6 vũ khí.
@@ -3092,5 +3092,49 @@ Số code bị bỏ trên toàn bộ 152 dòng `buysell.txt`: 2244 code, 1169 b�
 - `baling_smith_sale_via_real_npc_talk_without_jx_dev`: cập nhật goods `Sale(37)` thành `["0","10","20","30","40","50"]` và mua `buy 37 0`; template 375 vẫn `no_goods`.
 - `baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag` (mới, giao thức thật): đặt nhân vật tại (51150,102713) cạnh 吴神医 (script `巴陵县_药店老板对话.lua`), `talk` → `choose 0` mở `shop 39 7` với 7 thuốc thật (goods id `560,561,565,566,575,580,581`), `buy 39 561` tốn 100 lượng, túi có `金创药（中）` detail 0 particular 0 level 2 price 100.
 - `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` vẫn qua; `EMPTY_SHOPS` giữ `Sale(97)` vì goods vẫn ngoài 539 dòng.
+
+Commit local-only, chưa push.
+
+
+## M-shop-goods-fix — đóng hai BLOCK của verifier trên 7dc6f5c6d
+
+### BLOCK 1: shop chỉ phân giải genre {0, 1, 5}
+
+`KBuySell::Init` (`original-jxonline-minhphung/shared/Core/Src/KBuySell.cpp:94-117`):
+
+```cpp
+switch(ItemGenerator.nGenre)
+{
+case item_equip:      ItemGen.Gen_Equipment(...);  break;
+case item_medicine:   ItemGen.Gen_Medicine(...);   break;
+case item_townportal: ItemGen.Gen_TownPortal(...); break;
+default:
+    break;
+}
+```
+
+`ITEMGENRE` (`KItem.h:44-53`): `item_equip` 0, `item_medicine` 1, `item_mine` 2, `item_materials` 3, `item_task` 4, `item_townportal` 5. `ItemCatalog::shop_goods` nay bỏ qua goods row có genre ngoài {0, 1, 5}. Khóa genre 4 vẫn giữ trong `goods_lookup` và template questkey giữ nguyên chỉ số (585..825, 土地符 vẫn 826); chỉ chặn ở bước tra goods của shop. `Sale(50)`, `Sale(81)`, `Sale(82)` trả rỗng; lệnh `buy` dùng chung `shop_goods` nên cũng không mua được.
+
+### BLOCK 2: chỉ genre 0 được mặc
+
+- `ItemTemplate.genre` gán theo file nạp: 10 file trang bị + `horse.txt` = 0, `potion.txt` = 1, `questkey.txt` = 4, `TownPortal.txt` = 5.
+- `ItemInstance` không lưu template id, nên `ItemCatalog::item_genre` suy genre lúc runtime bằng cách khớp `(name, detail, particular, level, icon)` với catalog; không khớp template nào thì coi là genre 0 (hành vi cũ). Không đổi schema DB.
+- `PlayerStats::equip_from_bag` nhận thêm catalog và trả `invalid_slot` (reason sẵn có) khi genre != 0, trước khi chạm túi/trang bị.
+- Client: `inv_ui::bag_click_equips` gửi `use` cho item có icon dưới `\spr\item\medecine\` (24/25 dòng `potion.txt`; không icon trang bị nào nằm trong thư mục này).
+
+### Giới hạn đã biết
+
+- `Sale(44)`, `Sale(45)`, `Sale(46)`, `Sale(49)` bán ngựa (genre 0 detail 10, đúng catalog gốc). Mua được nhưng chưa dùng được: chưa có slot/cưỡi ngựa, `equip_slots_for_detail(10)` rỗng và client gửi `use` → `fail not_usable`. Chờ lát hệ thống cưỡi ngựa.
+- 月饼 (`potion.txt`, detail 3 level 3) dùng icon `\spr\item\special\月饼.spr`, ngoài nhóm icon medicine: client giữ hành vi cũ (gửi `equip`), server từ chối `invalid_slot`. Questkey có detail 0..9 cũng vậy.
+- Lệnh `use` chưa cài uống thuốc: thuốc đi đường `use` hiện nhận `fail not_usable`.
+- Thuốc đã lỡ mặc trước bản sửa này không bị tự tháo; chưa có migration.
+
+### Test
+
+- `item::tests::shop_goods_resolves_only_genres_handled_by_kbuysell_init`: `Sale(50/81/82)` rỗng dù khóa questkey vẫn có trong map; mọi shop chỉ trả template genre 0/1/5; `Sale(99)` 20 thuốc; `Sale(37)` `[0,10,20,30,40,50]`.
+- `item::tests::item_genre_is_recovered_for_every_loaded_template`: suy đúng genre cho cả 827 template.
+- `listen::tests::equip_rejects_real_potions_and_still_wears_genre_zero_gear_over_protocol`: cả 25 thuốc thật → `fail invalid_slot`, túi và trang bị không đổi; vũ khí genre 0 mặc được.
+- `inv_ui::tests::bag_click_uses_medicine_and_equips_gear`: thuốc → `use`, vũ khí/áo → `equip`, 月饼 giữ hành vi cũ, 土地符 → `use`.
+- Không test cũ nào phải đổi kỳ vọng (chưa test nào kỳ vọng shop bán genre 4); các test `player.rs` chỉ truyền thêm `ItemCatalog::default()`.
 
 Commit local-only, chưa push.

@@ -116,6 +116,11 @@ pub fn is_equippable_detail(detail: u8) -> bool {
     detail <= 9
 }
 
+pub fn bag_click_equips(item: &ClientItem) -> bool {
+    is_equippable_detail(item.detail)
+        && !item.icon.to_ascii_lowercase().starts_with(r"\spr\item\medecine\")
+}
+
 pub fn equip_slot_for_detail(detail: u8) -> usize {
     match detail {
         0 | 1 => 2,
@@ -770,7 +775,7 @@ pub fn update_inventory_ui(
             Some(InvSlotRef::Bag(idx)) => {
                 if let Some(item) = inv.bag.get(idx) {
                     let uid = item.uid;
-                    let equippable = is_equippable_detail(item.detail);
+                    let equippable = bag_click_equips(item);
                     inv.selected_bag_uid = Some(uid);
                     if equippable {
                         inv.pending_equip = Some(uid);
@@ -1133,6 +1138,20 @@ mod tests {
         let item = ClientItem::parse_fields(&fields).expect("parse gear detail 9");
         assert_eq!(item.detail, 9);
         assert!(is_equippable_detail(item.detail));
+    }
+
+    #[test]
+    fn bag_click_uses_medicine_and_equips_gear() {
+        let click = |line: &str| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            bag_click_equips(&ClientItem::parse_fields(&fields).expect("parse item"))
+        };
+        assert!(!click(r"7 0 0 0 1 1 -1 0 0 0 0 0 100 none \spr\item\medecine\obj-potion01.spr 金创药（小）"));
+        assert!(!click(r"8 4 0 0 5 1 -1 0 0 0 0 0 100 none \spr\item\medecine\obj-potion27.spr 龙延化毒丹"));
+        assert!(click(r"9 0 0 0 1 1 -1 0 0 0 0 0 100 none \spr\item\equip\closeweapon\obj-sword01.spr Kiếm"));
+        assert!(click(r"10 2 3 0 1 1 0 0 0 0 0 36 100 none \spr\item\equip\armor\obj-ma-cloth01-1.spr 锁子甲"));
+        assert!(click(r"11 3 0 0 3 1 -1 0 0 0 0 0 100 none \spr\item\special\月饼.spr 月饼"));
+        assert!(!click(r"12 100 0 0 1 1 -1 0 0 0 0 0 500 none \spr\item\special\Obj_TownPortal.spr 土地符"));
     }
 
     #[test]

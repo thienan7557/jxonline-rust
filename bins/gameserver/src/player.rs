@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use jx_data::{DataRoot, IniFile, TabFile};
 
-use crate::item::{accrues, equip_slots_for_detail, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
+use crate::item::{accrues, equip_slots_for_detail, ItemCatalog, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
 use crate::travel_tables::TravelTables;
 use crate::vi_overlay::{StringIds, ViOverlay};
 
@@ -788,13 +788,21 @@ impl CharacterStats {
         self.equip_speed_bonus = new_rs;
     }
 
-    pub fn equip_from_bag(&mut self, uid: u32, tables: &PlayerTables) -> Result<String, &'static str> {
+    pub fn equip_from_bag(
+        &mut self,
+        uid: u32,
+        tables: &PlayerTables,
+        catalog: &ItemCatalog,
+    ) -> Result<String, &'static str> {
         let idx = self
             .bag
             .iter()
             .position(|i| i.uid == uid)
             .ok_or("no_item")?;
         let item = &self.bag[idx];
+        if catalog.item_genre(item) != 0 {
+            return Err("invalid_slot");
+        }
         if self.level < item.req_level {
             return Err("req_level");
         }
@@ -1249,14 +1257,14 @@ mod tests {
             magic: vec![MagicLine { attr_id: 111, val: 15 }], // +15% walk/run speed -> +1..+2
         });
 
-        stats.equip_from_bag(101, &tables).expect("equip weapon");
+        stats.equip_from_bag(101, &tables, &ItemCatalog::default()).expect("equip weapon");
         assert_eq!(stats.bag.len(), 1);
         assert_eq!(stats.damage_min(), base_dmg - 1 + 4);
         assert_eq!(stats.damage_max(), base_dmg - 1 + 7);
         assert_eq!(stats.life_max, base_hp + 15);
         assert_eq!(stats.defense(), base_def);
 
-        stats.equip_from_bag(102, &tables).expect("equip boots");
+        stats.equip_from_bag(102, &tables, &ItemCatalog::default()).expect("equip boots");
         assert!(stats.bag.is_empty());
         assert_eq!(stats.defense(), base_def + 12);
         assert_eq!(stats.run_speed, base_spd + 1);
@@ -1299,7 +1307,7 @@ mod tests {
         let dagger = make("铁匕首", 1);
         assert_eq!((dagger.detail, dagger.min_dmg, dagger.max_dmg), (0, 4, 7));
         stats.bag.push(dagger);
-        stats.equip_from_bag(1, &tables).expect("equip dagger");
+        stats.equip_from_bag(1, &tables, &ItemCatalog::default()).expect("equip dagger");
         assert_eq!((stats.damage_min(), stats.damage_max()), (8, 11));
         stats.unequip_slot(2, &tables).expect("unequip dagger");
 
@@ -1307,7 +1315,7 @@ mod tests {
         let dart = make("金钱镖", 2);
         assert_eq!((dart.detail, dart.min_dmg, dart.max_dmg), (1, 4, 9));
         stats.bag.push(dart);
-        stats.equip_from_bag(2, &tables).expect("equip dart");
+        stats.equip_from_bag(2, &tables, &ItemCatalog::default()).expect("equip dart");
         assert_eq!((stats.damage_min(), stats.damage_max()), (11, 16));
 
         stats.strength = 100;
@@ -1316,7 +1324,7 @@ mod tests {
         stats.unequip_slot(2, &tables).expect("unequip dart");
         assert_eq!((stats.damage_min(), stats.damage_max()), (21, 21), "bare hands use str only");
         stats.bag.push(make("铁匕首", 3));
-        stats.equip_from_bag(3, &tables).expect("equip dagger again");
+        stats.equip_from_bag(3, &tables, &ItemCatalog::default()).expect("equip dagger again");
         assert_eq!((stats.damage_min(), stats.damage_max()), (4 + 20, 7 + 20), "melee ignores dex");
     }
 
@@ -1412,19 +1420,19 @@ mod tests {
             magic: vec![],
         });
 
-        stats.equip_from_bag(201, &tables).unwrap();
+        stats.equip_from_bag(201, &tables, &ItemCatalog::default()).unwrap();
         assert_eq!(stats.equip_active_count(3), 0);
         assert_eq!(stats.life_max, base_hp + 20); // visible active
         assert_eq!(stats.resistances(&tables).4, base_poison); // hidden 1 inactive
         assert_eq!(stats.resistances(&tables).3, base_fire);   // hidden 2 inactive
 
-        stats.equip_from_bag(202, &tables).unwrap(); // equips Belt (slot 4, Earth)
+        stats.equip_from_bag(202, &tables, &ItemCatalog::default()).unwrap(); // equips Belt (slot 4, Earth)
         assert_eq!(stats.equip_active_count(3), 1);
         assert_eq!(stats.resistances(&tables).4, base_poison + 15); // hidden 1 unlocked!
         assert_eq!(stats.resistances(&tables).3, base_fire);        // hidden 2 still locked
 
-        stats.equip_from_bag(203, &tables).unwrap(); // Nhẫn 1
-        stats.equip_from_bag(204, &tables).unwrap(); // Nhẫn 2 (Earth)
+        stats.equip_from_bag(203, &tables, &ItemCatalog::default()).unwrap(); // Nhẫn 1
+        stats.equip_from_bag(204, &tables, &ItemCatalog::default()).unwrap(); // Nhẫn 2 (Earth)
         assert_eq!(stats.equip_active_count(3), 2);
         assert_eq!(stats.resistances(&tables).4, base_poison + 15);
         assert_eq!(stats.resistances(&tables).3, base_fire + 18); // hidden 2 unlocked!
@@ -1484,14 +1492,14 @@ mod tests {
         ]);
         belt.req_level = 1;
         stats.bag.push(belt);
-        stats.equip_from_bag(1, &tables).expect("equip belt");
+        stats.equip_from_bag(1, &tables, &ItemCatalog::default()).expect("equip belt");
         assert_eq!(stats.equip_active_count(4), 1);
         assert_eq!(stats.resistances(&tables), (3, 0, 5, 0, 0));
 
         let mut amulet = make(4, 2, 0, vec![MagicLine { attr_id: 114, val: all.max_val }]);
         amulet.req_level = 1;
         stats.bag.push(amulet);
-        stats.equip_from_bag(2, &tables).expect("equip amulet");
+        stats.equip_from_bag(2, &tables, &ItemCatalog::default()).expect("equip amulet");
         assert_eq!(stats.resistances(&tables), (5, 2, 7, 2, 2));
 
         stats.equipped[1].as_mut().unwrap().magic[0].val = 200;
@@ -1548,11 +1556,11 @@ mod tests {
             magic: vec![],
         });
 
-        assert_eq!(stats.equip_from_bag(301, &tables), Err("req_sex"));
+        assert_eq!(stats.equip_from_bag(301, &tables, &ItemCatalog::default()), Err("req_sex"));
         assert!(stats.equipped[1].is_none());
         assert!(stats.bag.iter().any(|i| i.uid == 301));
 
-        assert_eq!(stats.equip_from_bag(302, &tables), Ok("沙弥服".to_string()));
+        assert_eq!(stats.equip_from_bag(302, &tables, &ItemCatalog::default()), Ok("沙弥服".to_string()));
         assert!(stats.equipped[3].is_some());
     }
 
