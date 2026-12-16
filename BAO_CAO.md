@@ -3231,7 +3231,7 @@ Commit local-only, chưa push.
 ### Đã cài (phía server, `use` trong `listen.rs`)
 
 - `item.rs`: `ItemTemplate` thêm `medicine: [(attr, value, time); 2]` nạp từ 3 cột của cặp 1–2 trong `potion.txt` (các template khác mặc định `(0,0,0)`); `ItemCatalog::medicine_attribs(item)` suy template bằng khớp 5 trường như `item_genre` và chỉ trả về khi genre == 1 — item giả mạo/không khớp template (kể cả thuốc giả tên) vẫn `fail not_usable`. Không đổi schema DB (thuốc trong túi đã lưu đủ trường từ M-shop-goods; `ItemTemplate` không nằm trong DB).
-- `player.rs`: `PotionOverTime { rate, remaining }` mô phỏng `m_LifeState`/`m_ManaState` gồm `apply` (pha trộn đúng công thức `LifePotionV`) và `take_chunk` (mỗi nhịp 10 frame); hai trường `life_potion`/`mana_potion` trên `CharacterStats` chạy trong `tick_update` sẵn có (gọi mỗi 10 frame ở vòng lặp server), cap ở max, chết thì xoá. Trạng thái này không lưu DB — đúng như gốc (không có dòng lưu `m_LifeState` nào trong đường save; relog khi liều chưa hồi xong thì phần chờ mất, HP đã hồi và túi đã trừ vẫn giữ qua `commit_change`).
+- `player.rs`: `PotionOverTime { rate, remaining }` mô phỏng `m_LifeState`/`m_ManaState` gồm `apply` (pha trộn đúng công thức `LifePotionV`) và `take_chunk` (mỗi nhịp 10 frame); hai trường `life_potion`/`mana_potion` trên `CharacterStats` chạy mỗi 10 frame ở vòng lặp server, cap ở max, chết thì xoá (từ M-tick-order tách thành `tick_potion_over_time` chạy **sau** nhịp độc trong cùng frame — xem mục M-tick-order cuối file). Trạng thái này không lưu DB — đúng như gốc (không có dòng lưu `m_LifeState` nào trong đường save; relog khi liều chưa hồi xong thì phần chờ mất, HP đã hồi và túi đã trừ vẫn giữ qua `commit_change`).
 - `listen.rs` lệnh `use`: sau nhánh 土地符 cũ (giữ nguyên từng dòng), thêm nhánh medicine trước `fail not_usable`: áp từng thuộc tính (153/154 → pha vào state hồi; 95 → stamina cộng thẳng có cap; 109 → trừ `damage` độc của `Role.poison`, ≤ 0 thì xoá độc — trạng thái độc runtime có sẵn trong `combat.rs`), trừ đúng 1 mục khỏi túi (thuốc mua từng chai một mục một uid nên “stack n chai dùng 1 lần còn n−1” thể hiện bằng số mục trong túi), đang ngồi thì đứng dậy, `commit_change` như đường cũ (lưu lỗi → hoàn nguyên cả túi, độc, stamina và state hồi, trả `fail save_failed`), trả `msg` + `stat` + `inv` + `ok use <uid>`. Dùng khi đầy HP/MP **không bị từ chối** — đúng gốc: liều vẫn trừ khỏi túi, các nhịp hồi cap ở max và phần vượt bị phí.
 - `combat.rs`: `revive_role` xoá state hồi đang chờ (ứng với `ClearNormalState` ở gốc).
 - Client (`bins/client/src/inv_ui.rs`): 月饼 là thuốc thật trong `potion.txt` (genre 1, detail 3, level 3; thuộc tính 153:100/100 và 154:100/100) nên sửa tối thiểu `bag_click_equips` để icon `\spr\item\special\月饼.spr` đi đường `use` thay vì `equip` (trước đây server chặn `invalid_slot`); test cũ cập nhật kỳ vọng tương ứng.
@@ -3251,5 +3251,38 @@ Commit local-only, chưa push.
 - `listen::tests::use_medicine_rolls_back_when_save_fails`: lưu lỗi → `fail save_failed`, túi/HP/state hồi hoàn nguyên; lưu ổn → uống thành công.
 - `listen::tests::use_medicine_on_dead_character_is_consumed_but_never_heals`: chết (HP 0) uống vẫn trừ chai như gốc không từ chối, nhưng không nhịp hồi nào cộng máu và state bị xoá.
 - Hồi quy: toàn bộ test `use` 土地符 cũ (`use_town_portal_*`, `use_rejects_unusable_missing_and_peaceful_cases_*`) và `equip_rejects_real_potions_*` xanh nguyên văn; `cargo test -q --workspace`; gate `~/harness/gates/verify.sh .` chạy riêng trước commit.
+
+Commit local-only, chưa push.
+
+## M-tick-order — độc xử lý trước chunk hồi thuốc trong cùng nhịp (đóng CHECK của verifier M-item-use)
+
+### Thứ tự gốc đã đối chiếu (`KNpc::ProcessState`, `original-jxonline-minhphung/shared/Core/Src/KNpc.cpp:612`, khối `m_LoopFrames % GAME_UPDATE_TIME == 0`)
+
+Trong cùng một khối nhịp 10 frame, thứ tự gốc là:
+
+1. `do_sit` hồi HP/MP 0.3% (`:623-641`), rồi `m_CurrentLifeReplenish`/`m_CurrentManaReplenish` cộng thẳng có cap (`:643-649`), rồi stamina (`:651-656`) — **trước** độc.
+2. Aura broadcast, giảm timer giáp (`:726-780`).
+3. `m_PoisonState`: trừ thời gian, khi `nTime % nValue[1] == 0` thì `CalcDamage(... damage_poison ...)` (`:783-794`); sau đó Freeze/Burn (cũng gây sát thương), Confuse, Stun (`:796-831`).
+4. `m_LifeState` (thuốc hồi HP): trừ thời gian, mỗi `GAME_UPDATE_TIME` cộng `nValue[0]` có cap (`:834-845`); `m_ManaState` tương tự (`:847-858`); rồi Drunk (`:860-863`).
+
+Tức là: hồi tự nhiên/ngồi/stamina **trước** độc, nhưng chunk thuốc hồi theo thời gian (LifeState/ManaState) **sau** độc. Độc đủ chí tử trong nhịp đó giết trước khi chunk thuốc cộng.
+
+### Rust trước khi sửa
+
+Vòng lặp server (`listen.rs`): `now % 10 == 0` gọi `tick_update` (chunk thuốc `life_potion`/`mana_potion` **trước**, rồi stamina, rồi hồi do ngồi) → `now % 20 == 0` gọi `tick_regen` (hồi tự nhiên) → `tick_world_npcs` → `combat::tick_npcs` tick độc người chơi trước mọi việc NPC (`tick_role_poison`, `combat.rs:1128`). Khi nhịp hồi thuốc (10) trùng nhịp độc đúng hẹn, Rust hồi trước rồi trừ độc — lệch gốc ở hai biên: độc chí tử bị chunk cứu sống, và HP gần cap thì chunk bị cap phí rồi mới bị trừ độc (kết quả thấp hơn gốc).
+
+### Đã sửa (tối thiểu, không đổi công thức/nhịp)
+
+- `player.rs`: tách phần chunk thuốc khỏi `tick_update` thành `tick_potion_over_time` (`player.rs:945`) — giữ nguyên y hệt logic (chết thì xoá cả hai state, cộng chunk có cap ở max). `tick_update` (`player.rs:913`) chỉ còn stamina + hồi do ngồi, vẫn gọi ở `listen.rs:412` mỗi 10 frame **trước** độc như gốc (ngồi/stamina trước độc theo `:623-656`).
+- `listen.rs`: `tick_world_npcs` (`listen.rs:454`) sau khi `tick_npcs` chạy xong (trong đó độc người chơi tick đầu tiên) thì, nếu `now % 10 == 0`, gọi `tick_potion_over_time` cho mọi role và đặt `stat_dirty` — đúng vị trí LifeState/ManaState sau PoisonState, cùng nhịp 10 frame cũ. Việc NPC khác (`tick_npcs`) giữ nguyên thứ tự và không bị hoán đổi; `tick_regen` (20 frame) giữ nguyên vị trí trước độc như `Replenish` gốc.
+- Không hoán cả khối `tick_update` xuống sau `tick_world_npcs` vì sẽ kéo hồi do ngồi và stamina xuống sau độc — trái thứ tự gốc `:623-656`. Tách riêng chunk thuốc là điểm chạm sạch duy nhất.
+
+### Test
+
+- `listen::tests::poison_resolves_before_potion_chunk_on_coinciding_tick`: ba role cùng có `PotionOverTime{rate:25, remaining:100}` và độc `damage 20, interval 10` đúng hẹn ở frame 1000 (`now % 10 == 0`), gọi đúng đường `tick_world_npcs`:
+  - chí tử: HP 10 → độc trừ 20 trước → chết/hồi sinh (`pending_warp` có, HP = max, độc và state thuốc bị xoá) — chunk 25 không cứu; đã kiểm fail-before: đảo tạm chunk lên trước độc thì test fail đúng assertion này.
+  - đối chứng không chạm cap/chết: HP 500 → 500 − 20 + 25 = 505, `remaining` 90.
+  - chạm cap: HP 990/1000 → 990 − 20 + 25 = 995 (thứ tự cũ cho 980 vì chunk bị cap phí trước).
+- Hồi quy xanh nguyên văn: `potion_over_time_blends_like_life_potion_v`, `use_life_medicine_heals_over_time_caps_and_survives_relog`, `use_dual_stamina_and_antidote_medicines_apply_their_attribs`, `use_medicine_*` (3 test), `stamina_drains_on_run_and_forces_walk_at_zero`, nhóm `poison` (8 test cũ + test mới), `equip_rejects_real_potions_*`. Helper test `tick_potions` gọi thêm `tick_potion_over_time` để mô phỏng nhịp server mới (không đổi kỳ vọng nào).
 
 Commit local-only, chưa push.

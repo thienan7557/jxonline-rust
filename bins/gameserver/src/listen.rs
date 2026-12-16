@@ -453,7 +453,7 @@ pub fn serve(
 
 fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: u64) -> Vec<PoisonKill> {
     let mut npcs = world.npcs.lock().expect("npcs");
-    tick_npcs(
+    let kills = tick_npcs(
         now,
         accounts,
         &mut npcs,
@@ -461,7 +461,16 @@ fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: 
         &world.loaded_worlds,
         &world.safe_zones,
         &world.player_tables,
-    )
+    );
+    if now % 10 == 0 {
+        for acc in accounts.values_mut() {
+            if let Some(role) = acc.role.as_mut() {
+                role.stats.tick_potion_over_time();
+                role.stat_dirty = true;
+            }
+        }
+    }
+    kills
 }
 
 fn kill_temps(stats: &CharacterStats) -> [i32; 3] {
@@ -5833,6 +5842,7 @@ mod tests {
         with_role(world, acct, |r| {
             for _ in 0..n {
                 r.stats.tick_update();
+                r.stats.tick_potion_over_time();
             }
         });
     }
@@ -6025,6 +6035,48 @@ mod tests {
             assert!(r.stats.bag.is_empty());
             assert_eq!(r.stats.life_potion.remaining, 0);
         });
+    }
+
+    #[test]
+    fn poison_resolves_before_potion_chunk_on_coinciding_tick() {
+        let Some(world) = test_world() else { return };
+        for (acct, name) in [("pkdie", "Pkdie"), ("pkctrl", "Pkctrl"), ("pkcap", "Pkcap")] {
+            enter_game(&world, acct, name);
+            with_role(&world, acct, |r| {
+                r.stats.life_max = 1000;
+                r.stats.mana_max = 500;
+                r.stats.mana = 500;
+                r.stats.life_potion = crate::player::PotionOverTime { rate: 25, remaining: 100 };
+                r.poison = Some(crate::combat::PlayerPoison {
+                    state: crate::combat::PoisonState {
+                        damage: 20,
+                        interval: 10,
+                        applied_at: 0,
+                        expires_at: 1100,
+                        account: acct.into(),
+                        character_id: r.character_id,
+                    },
+                    npc_id: 42,
+                });
+            });
+        }
+        with_role(&world, "pkdie", |r| r.stats.life = 10);
+        with_role(&world, "pkctrl", |r| r.stats.life = 500);
+        with_role(&world, "pkcap", |r| r.stats.life = 990);
+        let kills = {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_world_npcs(&world, &mut accounts, 1000)
+        };
+        assert!(kills.is_empty());
+        with_role(&world, "pkdie", |r| {
+            assert!(r.pending_warp.is_some(), "lethal poison must kill before the heal chunk lands");
+            assert_eq!(r.stats.life, r.stats.life_max);
+            assert!(r.poison.is_none());
+            assert_eq!(r.stats.life_potion.remaining, 0);
+        });
+        with_role(&world, "pkctrl", |r| assert_eq!(r.stats.life, 500 - 20 + 25));
+        with_role(&world, "pkcap", |r| assert_eq!(r.stats.life, 990 - 20 + 25));
+        with_role(&world, "pkctrl", |r| assert_eq!(r.stats.life_potion.remaining, 90));
     }
 
     #[test]

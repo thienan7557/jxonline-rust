@@ -911,19 +911,6 @@ impl CharacterStats {
     /// Walking recovers +1, standing/sitting recover +2.
     /// When sitting (`do_sit` in `KNpc::ProcessState`), recovers 0.3% max HP & MP (min 1) per tick.
     pub fn tick_update(&mut self) {
-        if self.life <= 0 {
-            self.life_potion = PotionOverTime::default();
-            self.mana_potion = PotionOverTime::default();
-        } else {
-            let life_chunk = self.life_potion.take_chunk();
-            if life_chunk > 0 {
-                self.life = (self.life + life_chunk).min(self.life_max);
-            }
-            let mana_chunk = self.mana_potion.take_chunk();
-            if mana_chunk > 0 {
-                self.mana = (self.mana + mana_chunk).min(self.mana_max);
-            }
-        }
         match self.move_state {
             MoveState::Run => {
                 if self.fight_state == 0 {
@@ -951,6 +938,22 @@ impl CharacterStats {
                     let add = (self.mana_max * 3 / 1000).max(1);
                     self.mana = (self.mana + add).min(self.mana_max);
                 }
+            }
+        }
+    }
+
+    pub fn tick_potion_over_time(&mut self) {
+        if self.life <= 0 {
+            self.life_potion = PotionOverTime::default();
+            self.mana_potion = PotionOverTime::default();
+        } else {
+            let life_chunk = self.life_potion.take_chunk();
+            if life_chunk > 0 {
+                self.life = (self.life + life_chunk).min(self.life_max);
+            }
+            let mana_chunk = self.mana_potion.take_chunk();
+            if mana_chunk > 0 {
+                self.mana = (self.mana + mana_chunk).min(self.mana_max);
             }
         }
     }
