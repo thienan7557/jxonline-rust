@@ -8,7 +8,7 @@ use argon2::password_hash::{PasswordHash, SaltString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::item::{ItemInstance, BAG_CAPACITY, EQUIP_SLOT_COUNT};
+use crate::item::{ItemInstance, BAG_CAPACITY, EQUIP_SLOT_COUNT, STORAGE_CAPACITY};
 use crate::player::PlayerSkill;
 
 pub trait Store: Send + Sync {
@@ -73,6 +73,8 @@ pub struct PersistedCharacter {
     pub lead_level: i32,
     pub repute: i32,
     pub event_items: HashMap<String, i32>,
+    pub storage: Vec<ItemInstance>,
+    pub storage_cash: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +211,18 @@ fn validate_snap(snap: &PersistedCharacter) -> Result<(), StoreError> {
             snap.bag.len()
         )));
     }
+    if snap.storage.len() > STORAGE_CAPACITY {
+        return Err(StoreError::Db(format!(
+            "storage len {} exceeds capacity {STORAGE_CAPACITY}",
+            snap.storage.len()
+        )));
+    }
+    if snap.storage_cash < 0 {
+        return Err(StoreError::Db(format!(
+            "storage_cash {} must be >= 0",
+            snap.storage_cash
+        )));
+    }
     if snap.equipped.len() != EQUIP_SLOT_COUNT {
         return Err(StoreError::Db(format!(
             "equipped len {} != {EQUIP_SLOT_COUNT}",
@@ -224,7 +238,11 @@ fn validate_snap(snap: &PersistedCharacter) -> Result<(), StoreError> {
         }
     }
     let mut seen_uids = HashSet::new();
-    let all_items = snap.bag.iter().chain(snap.equipped.iter().flatten());
+    let all_items = snap
+        .bag
+        .iter()
+        .chain(snap.equipped.iter().flatten())
+        .chain(snap.storage.iter());
     for item in all_items {
         if !seen_uids.insert(item.uid) {
             return Err(StoreError::Db(format!("duplicate item uid {}", item.uid)));
@@ -327,6 +345,8 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
         equipped: json_column(row, "equipped")?,
         tasks: json_column(row, "tasks")?,
         event_items: json_column(row, "event_items")?,
+        storage: json_column(row, "storage")?,
+        storage_cash: row.get("storage_cash")?,
     };
     validate_snap(&character).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -355,6 +375,11 @@ const V6_COLUMNS: [(&str, &str); 3] = [
     ("lead_exp", "INTEGER NOT NULL DEFAULT 0"),
     ("lead_level", "INTEGER NOT NULL DEFAULT 1"),
     ("repute", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+const V7_COLUMNS: [(&str, &str); 2] = [
+    ("storage", "TEXT NOT NULL DEFAULT '[]'"),
+    ("storage_cash", "INTEGER NOT NULL DEFAULT 0 CHECK (storage_cash >= 0)"),
 ];
 
 fn add_missing_columns(
@@ -414,7 +439,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                 .map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
             add_missing_columns(&tx, &V6_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 6;")
+            add_missing_columns(&tx, &V7_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 7;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -425,7 +451,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
                 .map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
             add_missing_columns(&tx, &V6_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 6;")
+            add_missing_columns(&tx, &V7_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 7;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -434,7 +461,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
             let tx = conn.transaction().map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
             add_missing_columns(&tx, &V6_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 6;")
+            add_missing_columns(&tx, &V7_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 7;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -442,12 +470,21 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
         5 => {
             let tx = conn.transaction().map_err(db_err)?;
             add_missing_columns(&tx, &V6_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 6;")
+            add_missing_columns(&tx, &V7_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 7;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        6 => Ok(()),
+        6 => {
+            let tx = conn.transaction().map_err(db_err)?;
+            add_missing_columns(&tx, &V7_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 7;")
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            Ok(())
+        }
+        7 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -584,14 +621,15 @@ impl Store for SqliteStore {
         let equipped_json = to_json(&snap.equipped)?;
         let tasks_json = to_json(&snap.tasks)?;
         let event_items_json = to_json(&snap.event_items)?;
+        let storage_json = to_json(&snap.storage)?;
         conn.execute(
             "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
              mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
              attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
              skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
-             return_world, return_x, return_y, lead_exp, lead_level, repute) \
+             return_world, return_x, return_y, lead_exp, lead_level, repute, storage, storage_cash) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)",
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)",
             params![
                 account_id,
                 snap.name,
@@ -623,7 +661,8 @@ impl Store for SqliteStore {
                 event_items_json,
                 snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
                 snap.return_world, snap.return_x, snap.return_y,
-                snap.lead_exp, snap.lead_level, snap.repute
+                snap.lead_exp, snap.lead_level, snap.repute,
+                storage_json, snap.storage_cash
             ],
         )
         .map_err(|e| {
@@ -642,7 +681,7 @@ impl Store for SqliteStore {
 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
 skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
-return_world, return_x, return_y, lead_exp, lead_level, repute \
+return_world, return_x, return_y, lead_exp, lead_level, repute, storage, storage_cash \
 FROM characters WHERE id = ?1";
         conn.query_row(&sql, params![character_id], row_to_character)
             .optional()
@@ -721,6 +760,7 @@ FROM characters WHERE id = ?1";
         let equipped_json = to_json(&snap.equipped)?;
         let tasks_json = to_json(&snap.tasks)?;
         let event_items_json = to_json(&snap.event_items)?;
+        let storage_json = to_json(&snap.storage)?;
         let affected = conn
             .execute(
                 "UPDATE characters SET account_id = ?1, name = ?2, series = ?3, level = ?4, \
@@ -731,7 +771,8 @@ FROM characters WHERE id = ?1";
                  skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27, \
                  faction = ?29, camp = ?30, cur_camp = ?31, rank = ?32, sex = ?33, rev_world = ?34, rev_index = ?35, \
                  return_world = ?36, return_x = ?37, return_y = ?38, \
-                 lead_exp = ?39, lead_level = ?40, repute = ?41 WHERE id = ?28",
+                 lead_exp = ?39, lead_level = ?40, repute = ?41, \
+                 storage = ?42, storage_cash = ?43 WHERE id = ?28",
                 params![
                     snap.account_id,
                     snap.name,
@@ -763,7 +804,8 @@ FROM characters WHERE id = ?1";
                     snap.id,
                     snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
                     snap.return_world, snap.return_x, snap.return_y,
-                    snap.lead_exp, snap.lead_level, snap.repute
+                    snap.lead_exp, snap.lead_level, snap.repute,
+                    storage_json, snap.storage_cash
                 ],
             )
             .map_err(|e| {
@@ -1016,6 +1058,8 @@ mod tests {
             lead_level: 1,
             repute: 0,
             event_items: HashMap::new(),
+            storage: Vec::new(),
+            storage_cash: 0,
         }
     }
 
@@ -1175,6 +1219,18 @@ mod tests {
                 val: 20,
             }],
         ));
+        mutated.storage = vec![
+            sample_item(
+                11,
+                "箱中剑",
+                vec![crate::item::MagicLine {
+                    attr_id: 126,
+                    val: 8,
+                }],
+            ),
+            sample_item(12, "箱中铁匕首", Vec::new()),
+        ];
+        mutated.storage_cash = 789;
         mutated.tasks = HashMap::from([(33, 4)]);
         mutated.event_items = HashMap::from([("evt".to_string(), 2)]);
         s.save_core(&mutated).expect("save core");
@@ -1191,6 +1247,8 @@ mod tests {
         assert!(reloaded.updated_at >= loaded.updated_at);
         assert_eq!(reloaded.skills, mutated.skills);
         assert_eq!(reloaded.bag, mutated.bag);
+        assert_eq!(reloaded.storage, mutated.storage);
+        assert_eq!(reloaded.storage_cash, mutated.storage_cash);
         assert_eq!(reloaded.equipped, mutated.equipped);
         assert_eq!(reloaded.tasks, mutated.tasks);
         assert_eq!(reloaded.event_items, mutated.event_items);
@@ -1228,6 +1286,23 @@ mod tests {
             sample_item(7, "铁匕首", Vec::new()),
         ];
         assert!(matches!(s.save_core(&dup_uid), Err(StoreError::Db(_))));
+        let mut dup_across_bag_storage = reloaded.clone();
+        dup_across_bag_storage.storage.push(sample_item(7, "铁匕首", Vec::new()));
+        assert!(matches!(
+            s.save_core(&dup_across_bag_storage),
+            Err(StoreError::Db(_))
+        ));
+        let mut bad_storage = reloaded.clone();
+        bad_storage.storage = (0..61)
+            .map(|i| sample_item(3000 + i, "箱中物", Vec::new()))
+            .collect();
+        assert!(matches!(s.save_core(&bad_storage), Err(StoreError::Db(_))));
+        let mut bad_storage_cash = reloaded.clone();
+        bad_storage_cash.storage_cash = -1;
+        assert!(matches!(
+            s.save_core(&bad_storage_cash),
+            Err(StoreError::Db(_))
+        ));
 
         let mut ghost = sample_character(account_id, "Ghost");
         ghost.id = 999_999;
@@ -1363,7 +1438,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         drop(store);
 
         let store = SqliteStore::open(&path).expect("second open is idempotent");
@@ -1528,7 +1603,7 @@ mod tests {
                 conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                     .expect("read user_version")
             };
-            assert_eq!(version, 6);
+            assert_eq!(version, 7);
             let (notes_table, notes_rows): (i64, i64) = {
                 let conn = store.conn.lock().expect("lock conn");
                 let table = conn
@@ -1579,7 +1654,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         drop(store);
         cleanup(&path);
     }
@@ -1723,7 +1798,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         assert_eq!(
             store.authenticate("v4tester", "pw").expect("auth"),
             Some(account_id)
@@ -1906,7 +1981,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         let loaded = store
             .load_character(character_id)
             .expect("load migrated")
@@ -1983,6 +2058,234 @@ mod tests {
         );
         assert_eq!(loaded.bag, vec![item]);
         assert_eq!(loaded.name, "V6Fields");
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn sqlite_file_reopen_persists_storage_items_and_money() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-storage-reopen-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "BoxKeeper");
+        expected.storage = vec![
+            sample_item(
+                501,
+                "箱中甲",
+                vec![crate::item::MagicLine {
+                    attr_id: 104,
+                    val: 7,
+                }],
+            ),
+            sample_item(502, "箱中匕", Vec::new()),
+        ];
+        expected.storage_cash = 12345;
+
+        let character_id = {
+            let store = SqliteStore::open(&path).expect("open file store");
+            let account_id = store.create_account("boxfile", "pw").expect("account");
+            expected.account_id = account_id;
+            let character_id = store
+                .create_character(account_id, &expected)
+                .expect("create character");
+            expected.id = character_id;
+            store
+                .save_core(&expected)
+                .expect("save storage fields");
+            let loaded = store
+                .load_character(character_id)
+                .expect("load saved")
+                .expect("row exists");
+            assert_eq!(loaded.storage, expected.storage);
+            assert_eq!(loaded.storage_cash, 12345);
+            character_id
+        };
+
+        let store = SqliteStore::open(&path).expect("reopen file store");
+        let loaded = store
+            .load_character(character_id)
+            .expect("load after reopen")
+            .expect("row exists");
+        assert_eq!(loaded.storage, expected.storage);
+        assert_eq!(loaded.storage_cash, 12345);
+        assert_eq!(loaded.bag, expected.bag);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn sqlite_migration_v6_to_v7_adds_storage_with_empty_defaults() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-migrate-v6-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "V6Hero");
+        expected.level = 12;
+        expected.exp = 777;
+        expected.cash = 4321;
+        expected.world = 37;
+        expected.x = 12345;
+        expected.y = 67890;
+        expected.bag = vec![sample_item(601, "V6 Bag", Vec::new())];
+        expected.tasks = HashMap::from([(11, 1)]);
+        expected.lead_exp = 99;
+        expected.lead_level = 3;
+        expected.repute = 12;
+        expected.storage = Vec::new();
+        expected.storage_cash = 0;
+
+        let (account_id, character_id) = {
+            let conn = Connection::open(&path).expect("open raw connection");
+            conn.execute_batch(SCHEMA_V2).expect("create v2 base schema");
+            for (name, def) in [
+                ("faction", "TEXT NOT NULL DEFAULT ''"),
+                ("camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("cur_camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("rank", "INTEGER NOT NULL DEFAULT 0"),
+                ("sex", "INTEGER NOT NULL DEFAULT 0"),
+                ("rev_world", "INTEGER NOT NULL DEFAULT 53"),
+                ("rev_index", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_world", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_x", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_y", "INTEGER NOT NULL DEFAULT 0"),
+                ("lead_exp", "INTEGER NOT NULL DEFAULT 0"),
+                ("lead_level", "INTEGER NOT NULL DEFAULT 1"),
+                ("repute", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                conn.execute(
+                    &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                    [],
+                )
+                .expect("add v6 column");
+            }
+            conn.execute_batch(SCHEMA_V4_NOTES).expect("create notes table");
+            conn.execute_batch("PRAGMA user_version = 6;")
+                .expect("set user_version 6");
+            let hash = hash_password("pw").expect("hash password");
+            conn.execute(
+                "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+                params!["v6tester", hash, 1_700_000_000i64],
+            )
+            .expect("insert account");
+            let account_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
+                 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
+                 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+                 skills, bag, equipped, tasks, event_items, \
+                 faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
+                 return_world, return_x, return_y, lead_exp, lead_level, repute) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
+                 ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)",
+                params![
+                    account_id,
+                    expected.name,
+                    expected.series,
+                    expected.level,
+                    expected.exp,
+                    expected.life,
+                    expected.life_max,
+                    expected.mana,
+                    expected.mana_max,
+                    expected.stamina,
+                    expected.stamina_max,
+                    expected.strength,
+                    expected.dexterity,
+                    expected.vitality,
+                    expected.energy,
+                    expected.attr_points,
+                    expected.skill_points,
+                    expected.cash,
+                    expected.world,
+                    expected.x,
+                    expected.y,
+                    expected.created_at,
+                    expected.updated_at,
+                    to_json(&expected.skills).expect("skills json"),
+                    to_json(&expected.bag).expect("bag json"),
+                    to_json(&expected.equipped).expect("equipped json"),
+                    to_json(&expected.tasks).expect("tasks json"),
+                    to_json(&expected.event_items).expect("event_items json"),
+                    expected.faction,
+                    expected.camp,
+                    expected.cur_camp,
+                    expected.rank,
+                    expected.sex,
+                    expected.rev_world,
+                    expected.rev_index,
+                    expected.return_world,
+                    expected.return_x,
+                    expected.return_y,
+                    expected.lead_exp,
+                    expected.lead_level,
+                    expected.repute,
+                ],
+            )
+            .expect("insert character");
+            for missing in ["storage", "storage_cash"] {
+                let count: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('characters') WHERE name = ?1",
+                        params![missing],
+                        |row| row.get(0),
+                    )
+                    .expect("probe v7 column");
+                assert_eq!(count, 0, "{missing} must not exist before migration");
+            }
+            let id: i64 = conn
+                .query_row("SELECT id FROM characters", [], |row| row.get(0))
+                .expect("character id");
+            (account_id, id)
+        };
+        expected.id = character_id;
+        expected.account_id = account_id;
+
+        let store = SqliteStore::open(&path).expect("open migrates v6 to v7");
+        let version: i64 = {
+            let conn = store.conn.lock().expect("lock conn");
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version")
+        };
+        assert_eq!(version, 7);
+        let loaded = store
+            .load_character(character_id)
+            .expect("load migrated")
+            .expect("character exists");
+        assert_eq!(loaded, expected);
+        assert!(loaded.storage.is_empty());
+        assert_eq!(loaded.storage_cash, 0);
+
+        let mut saved = loaded.clone();
+        saved.storage = vec![sample_item(602, "V6 Box Item", Vec::new())];
+        saved.storage_cash = 888;
+        store.save_core(&saved).expect("save migrated storage");
+        drop(store);
+
+        let store = SqliteStore::open(&path).expect("second open is idempotent");
+        let reloaded = store
+            .load_character(character_id)
+            .expect("reload")
+            .expect("row exists");
+        assert_eq!((reloaded.storage_cash, reloaded.lead_exp, reloaded.lead_level, reloaded.repute), (888, 99, 3, 12));
+        assert_eq!(reloaded.storage.len(), 1);
+        assert_eq!(reloaded.storage[0].uid, 602);
+        assert_eq!(reloaded.bag.len(), 1);
         drop(store);
         cleanup(&path);
     }

@@ -12,7 +12,7 @@ use crate::combat::{
     apply_resist, build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, revive_role, scene_dist, skill_formula_damage, tick_npcs, tick_npcs_with_deaths, PoisonKill, PlayerDeath,
     NpcInstance, NpcState, NpcTemplateTable,
 };
-use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
+use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY, STORAGE_CAPACITY};
 use crate::lua_vm::{
     run_script_with_env, ItemGrantEnv, LuaDialog, MissionState, ScriptOutcome, ScriptPlayerView, ScriptWorldEnv,
     TargetOp, TargetView,
@@ -51,6 +51,7 @@ pub(crate) struct Role {
     pub last_trap_id: u32,
     pub dialog: Option<ActiveDialog>,
     pub active_sale: Option<i32>,
+    pub active_box: bool,
     pub pending_events: Vec<String>,
     pub pending_msgs: Vec<String>,
     pub pending_warp: Option<(i32, i32, i32)>,
@@ -849,6 +850,8 @@ fn snapshot(role: &Role, now: u64) -> PersistedCharacter {
         updated_at: 0,
         skills: role.stats.skills.clone(),
         bag: role.stats.bag.clone(),
+        storage: role.stats.storage.clone(),
+        storage_cash: role.stats.storage_cash,
         equipped: role.stats.equipped.iter().cloned().collect(),
         tasks: role.stats.tasks_with_timer(now),
         faction: role.stats.faction.clone(),
@@ -940,6 +943,8 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
         stats.skills = row.skills.clone();
     }
     stats.bag = row.bag.clone();
+    stats.storage = row.storage.clone();
+    stats.storage_cash = row.storage_cash;
     let mut equipped: [Option<crate::item::ItemInstance>; crate::item::EQUIP_SLOT_COUNT] =
         std::array::from_fn(|_| None);
     for (slot, item) in row
@@ -955,7 +960,12 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     stats.restore_timer(world.frames.load(Ordering::Relaxed));
     stats.event_items = row.event_items.clone();
     stats.recalc_equip_bonuses(&world.player_tables);
-    for item in stats.bag.iter().chain(stats.equipped.iter().flatten()) {
+    for item in stats
+        .bag
+        .iter()
+        .chain(stats.equipped.iter().flatten())
+        .chain(stats.storage.iter())
+    {
         world
             .next_uid
             .fetch_max(item.uid.saturating_add(1), Ordering::Relaxed);
@@ -972,6 +982,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
         last_trap_id: 0,
         dialog: None,
         active_sale: None,
+        active_box: false,
         pending_events: Vec::new(),
         pending_msgs: Vec::new(),
         pending_warp: None,
@@ -1136,6 +1147,7 @@ fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
     }
     if let Some((w, x, y)) = role.pending_warp.take() {
         role.active_sale = None;
+        role.active_box = false;
         out.push_str(&format!("warp {w} {x} {y}\n"));
     }
     if role.stat_dirty {
@@ -1169,6 +1181,7 @@ fn emit_script_outcome(
     }
     if outcome.dialog.is_some() {
         role.active_sale = None;
+        role.active_box = false;
     }
     match outcome.dialog {
         Some(LuaDialog::Talk { pages, callback }) => {
@@ -1216,6 +1229,10 @@ fn emit_script_outcome(
     if let Some(sale_id) = outcome.sale {
         role.active_sale = Some(sale_id);
         out.push_str(&catalog.shop_lines(sale_id));
+    }
+    if outcome.open_box {
+        role.active_box = true;
+        out.push_str(&role.stats.box_lines());
     }
 }
 
@@ -1435,6 +1452,7 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
                 (role.world, role.x, role.y) = pos;
                 role.pending_warp = Some(pos);
                 role.active_sale = None;
+                role.active_box = false;
                 role.last_trap_id = 0;
                 to_sync.insert(write.account.clone());
                 to_save.insert(write.account);
@@ -1681,6 +1699,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
         }
         if let Some(pos) = outcome.warped {
             role.active_sale = None;
+            role.active_box = false;
             role.pending_warp = Some(pos);
         }
         role.stat_dirty = true;
@@ -2083,6 +2102,8 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 updated_at: 0,
                 skills: stats.skills.clone(),
                 bag: stats.bag.clone(),
+                storage: stats.storage.clone(),
+                storage_cash: stats.storage_cash,
                 equipped: stats.equipped.iter().cloned().collect(),
                 tasks: stats.tasks.clone(),
                 faction: stats.faction.clone(),
@@ -2276,6 +2297,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let keep_move = role.stats.move_state;
                 if snap.world != role.world || outcome.warped.is_some() {
                     role.active_sale = None;
+                    role.active_box = false;
                 }
                 apply_role_snapshot(role, snap, &outcome);
                 role.stats.move_state = keep_move;
@@ -2511,6 +2533,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
+                role.active_box = false;
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2567,6 +2590,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
+                role.active_box = false;
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2685,6 +2709,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
+                role.active_box = false;
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -3070,6 +3095,146 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             };
             format!("{}ok inv\n", role.stats.inv_lines())
         }
+        "boxput" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                return "fail boxput <uid>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if !role.active_box {
+                return "fail no_box\n".to_string();
+            }
+            let Some(idx) = role.stats.bag.iter().position(|i| i.uid == uid) else {
+                return "fail no_item\n".to_string();
+            };
+            if role.stats.storage.len() >= STORAGE_CAPACITY {
+                return "fail box_full\n".to_string();
+            }
+            let before = role.clone();
+            let item = role.stats.bag.remove(idx);
+            let iname = item.name.clone();
+            role.stats.storage.push(item);
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã gửi [{iname}] vào rương!\n{}{}ok boxput {uid}\n",
+                role.stats.box_lines(),
+                role.stats.inv_lines()
+            )
+        }
+        "boxget" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                return "fail boxget <uid>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if !role.active_box {
+                return "fail no_box\n".to_string();
+            }
+            let Some(idx) = role.stats.storage.iter().position(|i| i.uid == uid) else {
+                return "fail no_item\n".to_string();
+            };
+            if role.stats.bag.len() >= BAG_CAPACITY {
+                return "fail bag_full\n".to_string();
+            }
+            let before = role.clone();
+            let item = role.stats.storage.remove(idx);
+            let iname = item.name.clone();
+            role.stats.bag.push(item);
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã lấy [{iname}] khỏi rương!\n{}{}ok boxget {uid}\n",
+                role.stats.box_lines(),
+                role.stats.inv_lines()
+            )
+        }
+        "boxcashput" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(amount) = parts.next().and_then(|v| v.parse::<i32>().ok()) else {
+                return "fail boxcashput <amount>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if !role.active_box {
+                return "fail no_box\n".to_string();
+            }
+            if amount <= 0 {
+                return "fail bad_amount\n".to_string();
+            }
+            if role.stats.cash < amount {
+                return "fail not_enough_cash\n".to_string();
+            }
+            let Some(next_box_cash) = role.stats.storage_cash.checked_add(amount) else {
+                return "fail amount_overflow\n".to_string();
+            };
+            let before = role.clone();
+            role.stats.cash -= amount;
+            role.stats.storage_cash = next_box_cash;
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã gửi {amount} lượng vào rương!\n{}{}ok boxcashput {amount}\n",
+                role.stats.stat_line(&world.player_tables),
+                role.stats.box_lines()
+            )
+        }
+        "boxcashget" => {
+            let Some(name) = session.account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(amount) = parts.next().and_then(|v| v.parse::<i32>().ok()) else {
+                return "fail boxcashget <amount>\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if !role.active_box {
+                return "fail no_box\n".to_string();
+            }
+            if amount <= 0 {
+                return "fail bad_amount\n".to_string();
+            }
+            if role.stats.storage_cash < amount {
+                return "fail not_enough_cash\n".to_string();
+            }
+            let Some(next_cash) = role.stats.cash.checked_add(amount) else {
+                return "fail amount_overflow\n".to_string();
+            };
+            let before = role.clone();
+            role.stats.storage_cash -= amount;
+            role.stats.cash = next_cash;
+            if !commit_change(world, role, before) {
+                return SAVE_FAILED.into();
+            }
+            role.stat_dirty = false;
+            format!(
+                "msg Đã lấy {amount} lượng khỏi rương!\n{}{}ok boxcashget {amount}\n",
+                role.stats.stat_line(&world.player_tables),
+                role.stats.box_lines()
+            )
+        }
         "pickup" => {
             let Some(name) = session.account.clone() else {
                 return "fail login first\n".to_string();
@@ -3263,6 +3428,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 role.stats.move_state = MoveState::Stand;
             }
             role.active_sale = None;
+            role.active_box = false;
             role.dialog = None;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             role.stat_dirty = false;
@@ -9009,9 +9175,13 @@ end\n",
         with_role(&world, "tmmiss", |r| (r.world, r.x, r.y) = (25, x, y));
         let before = with_role(&world, "tmmiss", |r| state_sig(r));
         let out = command(&format!("obj {id}"), &mut s, &world);
-        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
         assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "tmmiss", |r| assert!(state_sig(r) == before));
+        with_role(&world, "tmmiss", |r| {
+            assert!(r.active_box);
+            assert!(state_sig(r) == before);
+        });
     }
 
     #[test]
@@ -9323,9 +9493,13 @@ end\n",
         let (box_id, bx, by) = obj_by_script_in(&world, 11, r"\地图Obj\西南北区-成都府-储物箱1.lua");
         with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (11, bx, by));
         let out = command(&format!("obj {box_id}"), &mut s, &world);
-        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
         assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "obj3sign", |r| assert_eq!(r.stats.rev_pos, (11, 5)));
+        with_role(&world, "obj3sign", |r| {
+            assert_eq!(r.stats.rev_pos, (11, 5));
+            assert!(r.active_box);
+        });
 
         let (notice_id, nx, ny) = obj_by_script_in(&world, 11, r"\地图Obj\西南北区-成都府-告示牌1.lua");
         with_role(&world, "obj3sign", |r| (r.world, r.x, r.y) = (11, nx, ny));
@@ -9426,9 +9600,13 @@ end\n",
             r.stats.faction = "唐门".into();
         });
         let out = command(&format!("obj {chest_id}"), &mut s, &world);
-        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
         assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "obj3tm", |r| assert_eq!(r.stats.rev_pos, (25, 15)));
+        with_role(&world, "obj3tm", |r| {
+            assert_eq!(r.stats.rev_pos, (25, 15));
+            assert!(r.active_box);
+        });
     }
 
     #[test]
@@ -9468,9 +9646,13 @@ end\n",
             r.stats.faction = "少林派".into();
         });
         let out = command(&format!("obj {shaolin_id}"), &mut s, &world);
-        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
         assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "obj4prop", |r| assert_eq!(r.stats.rev_pos, (103, 51)));
+        with_role(&world, "obj4prop", |r| {
+            assert_eq!(r.stats.rev_pos, (103, 51));
+            assert!(r.active_box);
+        });
 
         let (gaibang_id, gx, gy) = obj_by_script_in(&world, 115, r"\obj\丐帮储物箱1.lua");
         with_role(&world, "obj4prop", |r| {
@@ -9478,9 +9660,280 @@ end\n",
             r.stats.faction = "丐帮".into();
         });
         let out = command(&format!("obj {gaibang_id}"), &mut s, &world);
-        assert!(out.contains("msg Tính năng rương chứa đồ chưa mở."), "{out}");
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
         assert!(out.ends_with("ok obj\n"), "{out}");
-        with_role(&world, "obj4prop", |r| assert_eq!(r.stats.rev_pos, (115, 53)));
+        with_role(&world, "obj4prop", |r| {
+            assert_eq!(r.stats.rev_pos, (115, 53));
+            assert!(r.active_box);
+        });
+    }
+
+    #[test]
+    fn chest_open_box_put_get_items_and_cash_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxmain", "BoxMain");
+        let item = world.item_catalog.make_shop_item(0, 1001, 0).expect("equip template");
+        with_role(&world, "boxmain", |r| {
+            r.stats.cash = 500;
+            r.stats.bag.push(item);
+        });
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        with_role(&world, "boxmain", |r| (r.world, r.x, r.y) = (37, cx, cy));
+
+        for cmd in ["boxput 1001", "boxget 1001", "boxcashput 100", "boxcashget 100"] {
+            assert_eq!(command(cmd, &mut s, &world), "fail no_box\n", "{cmd}");
+        }
+        with_role(&world, "boxmain", |r| {
+            assert_eq!((r.stats.bag.len(), r.stats.storage.len(), r.stats.cash, r.stats.storage_cash), (1, 0, 500, 0));
+        });
+
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(!out.contains("Tính năng rương chứa đồ chưa mở"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxmain", |r| {
+            assert!(r.active_box);
+            assert_eq!(r.stats.rev_pos, (37, 23));
+        });
+
+        let out = command("boxput 1001", &mut s, &world);
+        assert!(out.ends_with("ok boxput 1001\n"), "{out}");
+        assert!(out.contains(&format!("box 0\nboxitem 0 1001 ")), "{out}");
+        assert!(out.contains("\ninv_end\n"), "{out}");
+        with_role(&world, "boxmain", |r| {
+            assert!(r.stats.bag.is_empty());
+            assert_eq!(r.stats.storage.len(), 1);
+            assert_eq!(r.stats.storage[0].uid, 1001);
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!(saved.storage.len(), 1);
+        assert_eq!(saved.storage[0].uid, 1001);
+        assert!(saved.bag.is_empty());
+
+        assert_eq!(command("boxput 1001", &mut s, &world), "fail no_item\n");
+        with_role(&world, "boxmain", |r| {
+            assert!(r.stats.bag.is_empty());
+            assert_eq!(r.stats.storage.len(), 1);
+        });
+
+        let out = command("boxget 1001", &mut s, &world);
+        assert!(out.ends_with("ok boxget 1001\n"), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        assert!(out.contains("bag 0 1001 "), "{out}");
+        with_role(&world, "boxmain", |r| {
+            assert!(r.stats.storage.is_empty());
+            assert_eq!(r.stats.bag.len(), 1);
+            assert_eq!(r.stats.bag[0].uid, 1001);
+        });
+        assert_eq!(command("boxget 1001", &mut s, &world), "fail no_item\n");
+
+        assert_eq!(command("boxcashput 0", &mut s, &world), "fail bad_amount\n");
+        assert_eq!(command("boxcashput -5", &mut s, &world), "fail bad_amount\n");
+        assert_eq!(command("boxcashput 501", &mut s, &world), "fail not_enough_cash\n");
+        let out = command("boxcashput 200", &mut s, &world);
+        assert!(out.ends_with("ok boxcashput 200\n"), "{out}");
+        assert!(out.contains("cash=300 "), "{out}");
+        assert!(out.contains("box 200\nbox_end\n"), "{out}");
+        with_role(&world, "boxmain", |r| {
+            assert_eq!((r.stats.cash, r.stats.storage_cash), (300, 200));
+        });
+        assert_eq!(command("boxcashget 0", &mut s, &world), "fail bad_amount\n");
+        assert_eq!(command("boxcashget -1", &mut s, &world), "fail bad_amount\n");
+        assert_eq!(command("boxcashget 201", &mut s, &world), "fail not_enough_cash\n");
+        let out = command("boxcashget 200", &mut s, &world);
+        assert!(out.ends_with("ok boxcashget 200\n"), "{out}");
+        assert!(out.contains("cash=500 "), "{out}");
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        with_role(&world, "boxmain", |r| {
+            assert_eq!((r.stats.cash, r.stats.storage_cash), (500, 0));
+        });
+
+        with_role(&world, "boxmain", |r| {
+            r.stats.cash = i32::MAX;
+            r.stats.storage_cash = 1;
+        });
+        assert_eq!(command("boxcashput 2147483647", &mut s, &world), "fail amount_overflow\n");
+        with_role(&world, "boxmain", |r| {
+            assert_eq!((r.stats.cash, r.stats.storage_cash), (i32::MAX, 1));
+        });
+    }
+
+    #[test]
+    fn chest_rejects_full_storage_and_full_bag_without_losing_items() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[25]);
+        let mut s = enter_game(&world, "boxlim", "BoxLim");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 25, r"\obj\西南北区-唐门-储物箱1.lua");
+        with_role(&world, "boxlim", |r| (r.world, r.x, r.y) = (25, cx, cy));
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxlim", |r| assert!(r.active_box));
+
+        let make = |uid: u32| world.item_catalog.make_shop_item(0, uid, 0).expect("equip template");
+        let storage_fill: Vec<ItemInstance> = (0..STORAGE_CAPACITY).map(|i| make(2000 + i as u32)).collect();
+        with_role(&world, "boxlim", |r| {
+            r.stats.storage = storage_fill.clone();
+            r.stats.bag = vec![make(2100)];
+        });
+        assert_eq!(command("boxput 2100", &mut s, &world), "fail box_full\n");
+        with_role(&world, "boxlim", |r| {
+            assert_eq!(r.stats.storage.len(), STORAGE_CAPACITY);
+            assert_eq!(r.stats.bag.len(), 1);
+            assert_eq!(r.stats.bag[0].uid, 2100);
+            assert!(r.stats.storage.iter().all(|i| i.uid != 2100));
+        });
+
+        let bag_fill: Vec<ItemInstance> = (0..BAG_CAPACITY).map(|i| make(2300 + i as u32)).collect();
+        with_role(&world, "boxlim", |r| {
+            r.stats.storage = vec![make(2200)];
+            r.stats.bag = bag_fill.clone();
+        });
+        assert_eq!(command("boxget 2200", &mut s, &world), "fail bag_full\n");
+        with_role(&world, "boxlim", |r| {
+            assert_eq!(r.stats.storage.len(), 1);
+            assert_eq!(r.stats.storage[0].uid, 2200);
+            assert_eq!(r.stats.bag.len(), BAG_CAPACITY);
+            assert!(r.stats.bag.iter().all(|i| i.uid != 2200));
+        });
+    }
+
+    #[test]
+    fn chest_storage_persists_across_sqlite_relog() {
+        let Some(mut world) = test_world() else { return };
+        let path = std::env::temp_dir().join(format!("jx-chest-relog-{}.sqlite", std::process::id()));
+        let cleanup = |path: &std::path::Path| {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+        world.store = Arc::new(crate::store::SqliteStore::open(&path).expect("sqlite file store"));
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxsql", "BoxSql");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        with_role(&world, "boxsql", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.cash = 1000;
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 3001, 0).expect("item 3001"));
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 3002, 0).expect("item 3002"));
+            assert!(persist(&world, r));
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        assert!(command("boxput 3001", &mut s, &world).ends_with("ok boxput 3001\n"));
+        let out = command("boxput 3002", &mut s, &world);
+        assert!(out.ends_with("ok boxput 3002\n"), "{out}");
+        let out = command("boxget 3002", &mut s, &world);
+        assert!(out.ends_with("ok boxget 3002\n"), "{out}");
+        let out = command("boxcashput 400", &mut s, &world);
+        assert!(out.ends_with("ok boxcashput 400\n"), "{out}");
+        with_role(&world, "boxsql", |r| {
+            assert_eq!((r.stats.cash, r.stats.storage_cash), (600, 400));
+            assert_eq!(r.stats.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3001]);
+            assert_eq!(r.stats.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3002]);
+        });
+        let saved = world.store.load_character(1).expect("load").expect("row");
+        assert_eq!((saved.cash, saved.storage_cash), (600, 400));
+        assert_eq!(saved.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3001]);
+        assert_eq!(saved.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3002]);
+
+        assert_eq!(command("logout", &mut s, &world), "ok logout\n");
+        drop(s);
+        world.store = Arc::new(crate::store::SqliteStore::open(&path).expect("reopen sqlite file store"));
+        let mut relogged = relog(&world, "boxsql", "BoxSql");
+        with_role(&world, "boxsql", |r| {
+            assert!(!r.active_box, "opening the box is session state, not persisted");
+            assert_eq!((r.stats.cash, r.stats.storage_cash), (600, 400));
+            assert_eq!(r.stats.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3001]);
+            assert_eq!(r.stats.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![3002]);
+        });
+        assert_eq!(command("boxget 3001", &mut relogged, &world), "fail no_box\n");
+        with_role(&world, "boxsql", |r| (r.world, r.x, r.y) = (37, cx, cy));
+        let out = command(&format!("obj {chest_id}"), &mut relogged, &world);
+        assert!(out.contains("box 400\nboxitem 0 3001 "), "{out}");
+        assert!(out.contains("\nbox_end\n"), "{out}");
+        let out = command("boxget 3001", &mut relogged, &world);
+        assert!(out.ends_with("ok boxget 3001\n"), "{out}");
+        with_role(&world, "boxsql", |r| {
+            assert!(r.stats.storage.is_empty());
+            let mut uids: Vec<u32> = r.stats.bag.iter().map(|i| i.uid).collect();
+            uids.sort_unstable();
+            assert_eq!(uids, vec![3001, 3002]);
+            assert_eq!(r.stats.bag.len(), 2, "no duplicated or lost item after withdraw");
+        });
+        drop(relogged);
+        drop(world);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn chest_commands_roll_back_when_save_fails() {
+        let Some(mut world) = test_world() else { return };
+        let flaky = Arc::new(FlakySaveStore {
+            inner: crate::store::InMemoryStore::new(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        world.store = flaky.clone();
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxfail", "BoxFail");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        with_role(&world, "boxfail", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.cash = 500;
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 4001, 0).expect("item 4001"));
+            r.stats.bag.push(world.item_catalog.make_shop_item(0, 4002, 0).expect("item 4002"));
+            assert!(persist(&world, r));
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        assert!(command("boxput 4001", &mut s, &world).ends_with("ok boxput 4001\n"));
+        assert!(command("boxcashput 100", &mut s, &world).ends_with("ok boxcashput 100\n"));
+        let baseline = |w: &World| {
+            with_role(w, "boxfail", |r| {
+                (
+                    r.stats.bag.iter().map(|i| i.uid).collect::<Vec<_>>(),
+                    r.stats.storage.iter().map(|i| i.uid).collect::<Vec<_>>(),
+                    r.stats.cash,
+                    r.stats.storage_cash,
+                )
+            })
+        };
+        let before = baseline(&world);
+        assert_eq!(before, (vec![4002], vec![4001], 400, 100));
+        let row_before = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!((row_before.cash, row_before.storage_cash), (400, 100));
+        assert_eq!(row_before.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4001]);
+        assert_eq!(row_before.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4002]);
+
+        flaky.fail.store(true, Ordering::SeqCst);
+        for cmd in ["boxput 4002", "boxget 4001", "boxcashput 100", "boxcashget 100"] {
+            assert_eq!(command(cmd, &mut s, &world), SAVE_FAILED, "{cmd}");
+            assert_eq!(baseline(&world), before, "{cmd} must roll back memory");
+            let row = flaky.load_character(1).expect("load").expect("row");
+            assert_eq!((row.cash, row.storage_cash), (row_before.cash, row_before.storage_cash));
+            assert_eq!((row.bag.clone(), row.storage.clone()), (row_before.bag.clone(), row_before.storage.clone()));
+        }
+        flaky.fail.store(false, Ordering::SeqCst);
+        let out = command("boxput 4002", &mut s, &world);
+        assert!(out.ends_with("ok boxput 4002\n"), "{out}");
+        with_role(&world, "boxfail", |r| {
+            assert!(r.stats.bag.is_empty());
+            assert_eq!(r.stats.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4001, 4002]);
+        });
+        let row = flaky.load_character(1).expect("load").expect("row");
+        assert!(row.bag.is_empty());
+        assert_eq!(row.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4001, 4002]);
+        let out = command("boxget 4001", &mut s, &world);
+        assert!(out.ends_with("ok boxget 4001\n"), "{out}");
+        with_role(&world, "boxfail", |r| {
+            assert_eq!(r.stats.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4001]);
+            assert_eq!(r.stats.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4002]);
+        });
+        let row = flaky.load_character(1).expect("load").expect("row");
+        assert_eq!(row.bag.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4001]);
+        assert_eq!(row.storage.iter().map(|i| i.uid).collect::<Vec<_>>(), vec![4002]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const EQUIP_SLOT_COUNT: usize = 10;
 pub const BAG_CAPACITY: usize = 30;
+pub const STORAGE_CAPACITY: usize = 60;
 
 /// `ItemInstance::detail` sentinel for `item_townportal` (genre 5) rows of `TownPortal.txt`; never an equip detail (0..=9).
 pub const TOWN_PORTAL_DETAIL: u8 = 100;

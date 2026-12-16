@@ -64,9 +64,10 @@ packaging/macos    build_app.sh + Info.plist + JXOnline.icns
 ```
 
 Lưu trữ: SQLite qua trait `Store` (2 impl: SqliteStore + InMemoryStore cho test).
-Schema hiện tại **v5** (v3 thêm cột mirror JSON typed cho skills/bag/equipped/tasks/event_items —
+Schema hiện tại **v7** (v3 thêm cột mirror JSON typed cho skills/bag/equipped/tasks/event_items —
 decode fail-closed; v4 thêm bảng `personal_notes`; v5 thêm `return_world`/`return_x`/`return_y` cho điểm quay về
-town-portal). Mọi thay đổi trạng thái nhân vật đi qua pattern clone-before → mutate → `commit_change`
+town-portal; v6 thêm `lead_exp`/`lead_level`/`repute`; v7 thêm `storage` (JSON items) + `storage_cash` cho rương chứa đồ per-character).
+Mọi thay đổi trạng thái nhân vật đi qua pattern clone-before → mutate → `commit_change`
 (rollback khi lưu lỗi).
 
 ## 3. Client UI — các module chính (`bins/client/src/`)
@@ -126,11 +127,12 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 19. **Vòng đối chiếu toàn màn hình** — chụp đủ 10 màn hình 800×600 đối chiếu INI gốc: vá rò rỉ lớp đăng nhập qua màn chọn nhân vật + tofu font login.
 20. **Bundle release** — build full-copy từ HEAD, chạy binary trong bundle từ thư mục khác (tự tìm data qua Resources), chụp trong game thành công. Phát hiện+và sửa lỗi phân loại tham số dòng lệnh (host:port đứng một mình bị nhận nhầm thành đường dẫn data).
 21. **Các hệ gameplay M0–M6** — Station/WayPoint/Wharf + `PrePay` (trừ tiền/hoàn tiền, trạm đã đi qua lưu tasks 201-203/210-217, xa phu Thành Đô port); hẹn giờ theo nhân vật (`SetTimer`/`StopTimer`/`GetRestTime`, callback `OnTimer` qua `TimerTask.txt`, lưu tasks 220/221); công thức sát thương/mana chiêu chủ động `GetSkillLevelData` tiền tính lúc boot + hiệu ứng đạn client cho 45/47; lớp phủ Việt hoá `data/vi/overlay.tsv` (400 mục) + `data/vi/string_ids.tsv` (8 id `Say` của `Station.lua`); công cụ manifest parity `scripts/parity/scan.py` + `data/parity/*.csv`; kịch bản chơi thử tự động `scripts/playtest/` (`run.sh` một lệnh, `smoke.py` Python stdlib).
+22. **Rương chứa đồ — nền server (M-chest1)** — `OpenBox()` Lua → `ScriptOutcome.open_box`/`Role.active_box` (bỏ stub message), dòng protocol `box <cash>`/`boxitem`/`box_end`, lệnh `boxput <uid>` / `boxget <uid>` / `boxcashput <amount>` / `boxcashget <amount>` (kiểm `no_box`, `no_item`, `box_full` 60, `bag_full` 30, `bad_amount`, `not_enough_cash`, rollback `save_failed`), lưu bền SQLite schema v7 (`storage` + `storage_cash`) có test migration v6→v7, relog file DB thật và rollback. Client Bevy chưa có UI rương (backlog).
 
 ## 5. Kiểm chứng hiện tại (tại HEAD)
 
-- `cargo test -p client`: **92 passed**
-- `cargo test -p gameserver`: **115 lib + 10 integration passed** (gồm store, protocol persistence, shop, chat, delchar, notes, leveling, travel, timer, overlay)
+- `cargo test -p client`: **97 passed**
+- `cargo test -p gameserver`: **300 passed** + 16 integration (gồm store, protocol persistence, shop, chat, delchar, notes, leveling, travel, timer, overlay, rương chứa đồ M-chest1)
 - Gate bắt buộc trước khi tuyên bố xong bất kỳ lát nào: `~/harness/gates/verify.sh .` → `PASS`
   (harness cá nhân nằm ngoài repo tại `~/harness/`; CI GitHub cũng chạy cùng bộ test)
 - Playtest tier 1 một lệnh: `bash scripts/playtest/run.sh` (build gameserver, DB tạm `mktemp -d`, `JX_DEV=1` chỉ cho server cổng 0, chạy `smoke.py` qua TCP thật; đã PASS hai lần liên tiếp với DB tạm mới; chạy lại PASS toàn bộ a–i tại HEAD `28b396d78` sau các lát T2-*/M-*, xem `BAO_CAO.md` mục M-playtest-recheck)
@@ -164,13 +166,15 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
    trong khung Nhật ký (trang Hệ thống) là trang trí theo khung gốc, không có chức năng xóa dòng nhật ký.
 5. **Tier 1 còn thiếu** — phần còn lại của mission API (giới hạn ở `BAO_CAO.md` mục M-mgr; portal Đường Môn đã kích hoạt ở M-obj-portal), `EqtLimit`/DoT/kháng hệ,
    nguồn nhận 土地符 trong game (đường dùng `use <uid>` đã có từ M2.6d, chưa có shop/rơi), quét Việt hoá toàn bộ 861 script chưa xong (xem mục 5.1).
+6. **UI rương chứa đồ client Bevy** — server đã có `OpenBox`/`active_box`, protocol `box`/`boxitem`/`box_end` và lệnh `boxput`/`boxget`/`boxcashput`/`boxcashget` (M-chest1), nhưng client chưa có panel rương/kéo thả/ô tiền; client hiện bỏ qua line mới an toàn. Grid footprint 6×10 và đồng bộ từng item kiểu C++ cũng là backlog (`BAO_CAO.md` mục M-chest1).
 
 ## 7. Cách phát triển sâu tiếp (gợi ý theo thứ tự giá trị)
 
 1. **Chiều sâu gameplay từ dữ liệu gốc**: repo chứa 1254 script Lua (boot đếm; bản gốc + các lát port T2-*/M-* theo `BAO_CAO.md`, gồm 14 script Tống Kim của M-songjin) và 53 file settings (đếm qua `git ls-files`) trong
    `data/server`; boot chỉ đếm/lập chỉ mục file, script được đọc và chạy khi dùng (tham chiếu `server clone/server1`). Phần lớn quest/NPC hội thoại đã chạy qua
    lua_vm (Talk/Say/GetTask/SetTask/HaveItem/DelItem/Sale...). Việc lớn tiếp theo là rà soát các
-   hàm Lua còn là stub/no-op trong `lua_vm.rs` (tìm "chưa mở" / `cb_noop`) và nối dần vào protocol.
+   hàm Lua còn là stub/no-op trong `lua_vm.rs` (tìm `cb_noop`/stub còn lại; riêng `OpenBox` đã nối rương
+   chứa đồ thật ở M-chest1 — server-side xong, còn UI client Bevy là backlog).
 2. **Độ trung thực của catalog cửa hàng**: mã trong `buysell.txt` hiện được hiểu là chỉ số-1 vào
    danh sách template theo thứ tự load của server này — hàng bán là thật và giá thật, nhưng chưa
    khớp 1-1 với engine gốc. Muốn chuẩn từng món cần đối chiếu bảng mã gốc với file item gốc.

@@ -1722,6 +1722,7 @@ mod tests {
             last_trap_id: 0,
             dialog: None,
             active_sale: None,
+            active_box: false,
             pending_events: Vec::new(),
             pending_msgs: Vec::new(),
             pending_warp: None,

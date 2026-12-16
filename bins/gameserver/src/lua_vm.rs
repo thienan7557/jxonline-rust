@@ -1126,6 +1126,8 @@ pub struct ScriptOutcome {
     pub revive_all_worlds: Vec<i32>,
     /// `SetPropState([state])`: `Some(true)` hides a Prop or opens a Box, `Some(false)` shows a Prop or closes a Box.
     pub prop_hidden: Option<bool>,
+    /// `OpenBox()`: original `LuaOpenBox` ignores arguments and sends `s2c_openstorebox` to the client.
+    pub open_box: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -2159,7 +2161,7 @@ lua_cb!(cb_sale, |ctx, lib, l| {
 });
 
 lua_cb!(cb_open_box, |ctx, _lib, _l| {
-    ctx.outcome.messages.push("Tính năng rương chứa đồ chưa mở.".into());
+    ctx.outcome.open_box = true;
     0
 });
 
@@ -7659,6 +7661,7 @@ end\n",
             last_trap_id: 0,
             dialog: None,
             active_sale: None,
+            active_box: false,
             pending_events: Vec::new(),
             pending_msgs: Vec::new(),
             pending_warp: None,
@@ -7780,6 +7783,7 @@ end\n",
             last_trap_id: 0,
             dialog: None,
             active_sale: None,
+            active_box: false,
             pending_events: Vec::new(),
             pending_msgs: Vec::new(),
             pending_warp: None,

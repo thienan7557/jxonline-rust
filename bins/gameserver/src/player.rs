@@ -601,6 +601,8 @@ pub struct CharacterStats {
     pub event_items: HashMap<String, i32>,
     pub equipped: [Option<ItemInstance>; EQUIP_SLOT_COUNT],
     pub bag: Vec<ItemInstance>,
+    pub storage: Vec<ItemInstance>,
+    pub storage_cash: i32,
     pub equip_hp_bonus: i32,
     pub equip_mp_bonus: i32,
     pub equip_sp_bonus: i32,
@@ -686,6 +688,8 @@ impl CharacterStats {
             event_items: HashMap::new(),
             equipped: [const { None }; EQUIP_SLOT_COUNT],
             bag: Vec::new(),
+            storage: Vec::new(),
+            storage_cash: 0,
             equip_hp_bonus: 0,
             equip_mp_bonus: 0,
             equip_sp_bonus: 0,
@@ -1002,6 +1006,15 @@ impl CharacterStats {
             out.push_str(&format!("bag {idx} {}\n", item.protocol_fields(0)));
         }
         out.push_str("inv_end\n");
+        out
+    }
+
+    pub fn box_lines(&self) -> String {
+        let mut out = format!("box {}\n", self.storage_cash);
+        for (idx, item) in self.storage.iter().enumerate() {
+            out.push_str(&format!("boxitem {idx} {}\n", item.protocol_fields(0)));
+        }
+        out.push_str("box_end\n");
         out
     }
 
