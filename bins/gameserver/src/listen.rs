@@ -7039,6 +7039,51 @@ mod tests {
     }
 
     #[test]
+    fn t2_allworlds_songjin_medic_talks_and_declines_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[44]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let medic = r"\script\missions\宋金战场PK战\宋军军医.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 44, medic);
+        let mut s = enter_with(&world, "allwmedic", 0, 0);
+        with_role(&world, "allwmedic", |r| {
+            r.stats.cur_camp = 1;
+            r.stats.cash = 1234;
+            r.world = 44;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "allwmedic", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.cur_camp, r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Tráng sĩ nên mua ít thương dược phòng thân! Chiến trường sinh tử khó lường!\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Mua thuốc\n") && out.contains("dlg_opt 1 Không mua\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "allwmedic", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.cur_camp, r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 53 "), "{out}");
+        assert!(!world.item_catalog.shop_goods(53).is_empty(), "Sale(53) goods from buysell/goods.txt");
+        with_role(&world, "allwmedic", |r| {
+            assert_eq!(r.active_sale, Some(53));
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.cur_camp, r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
     fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[53, 115]);

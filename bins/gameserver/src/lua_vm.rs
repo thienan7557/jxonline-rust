@@ -7253,7 +7253,6 @@ end\n",
 
     #[test]
     fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
-        const NOT_YET_COVERED: &[(i32, &str)] = &[];
         const NOT_YET_PORTED: &[(&str, &str)] = &[
             (r"\script\global\seasonnpc.lua", "Dã Tẩu: bản gốc là hệ quest daily 47KB/56 hàm, chờ lát riêng"),
             (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
@@ -7263,10 +7262,20 @@ end\n",
             (r"\script\西南南区\翠烟门\翠烟门\npc\路人_郦秋水.lua", "Lệ Thu Thủy: hệ nhiệm vụ mới (newtask/master/zhonglitasknpc, nt_getTask/nt_setTask) chưa cài"),
             (r"\script\两湖区\天王帮\寝宫\npc\twnpc10\twnpc10.lua", "Dương Anh (bang chủ Thiên Vương): hệ sự kiện/nhiệm vụ lớn teachersday06/lv120skill/daiyitoushi/g_task/g_dialog/MUA2 + DailogClass/G_TASK/GetLastDiagNpc/GetLocalDate/GetLastFactionNumber/GetTong/GetCamp/GetBit/SetBit/Msg2Faction chưa cài"),
         ];
+        const NO_DIALOG_OR_SHOP_EXCEPTIONS: &[(&str, &str)] = &[
+            (r"\script\missions\宋金战场pk战\宋兵死亡.lua", "NPC quân Tống kind=3 nhưng bản server1 chỉ có OnDeath(Launcher), không có function main (script xử lý chết, không phải talker)"),
+            (r"\script\missions\宋金战场pk战\金兵死亡.lua", "NPC quân Kim kind=3 nhưng bản server1 chỉ có OnDeath(Launcher), không có function main (script xử lý chết, không phải talker)"),
+            (r"\script\missions\宋金战场pk战\宋方大将死亡.lua", "Tướng Tống kind=3 nhưng bản server1 chỉ có OnDeath(), không có function main (script xử lý chết, không phải talker)"),
+            (r"\script\missions\宋金战场pk战\金方大将死亡.lua", "Tướng Kim kind=3 nhưng bản server1 chỉ có OnDeath(), không có function main (script xử lý chết, không phải talker)"),
+            (r"\script\两湖区\衡山派\衡山大厅\npc\衡山派_张琳心对话.lua", "bản server1 69 byte chỉ có function main(sel) rỗng, không thoại"),
+            (r"\script\两湖区\衡山派\独孤剑卧室\npc\衡山派_独孤雯对话.lua", "bản server1 69 byte chỉ có function main(sel) rỗng, không thoại"),
+            (r"\script\两湖区\衡山派\衡山大厅\npc\衡山派_独孤剑对话.lua", "repo là stub main rỗng; bản server1 8.5KB là world quest 武林向背 dùng DailogClass/G_ACTIVITY/GetLastDiagNpc/GetNpcName/NpcName2Replace + activitysys/npcdailog, dailogsys/g_dialog, lib/awardtemplet, task/lv120skill/head chưa cài, chờ lát riêng"),
+            (r"\script\两湖区\天王帮\青螺岛山洞\npc\twenemy06_2\twenemy06_2.lua", "NPC quái kind=3 nhưng bản server1 chỉ có OnDeath(), không có function main"),
+            (r"\script\中原南区\襄阳\襄阳城衙门秘道\npc\wdenemy06\wdenemy06.lua", "NPC quái kind=3 nhưng bản server1 chỉ có OnDeath(), không có function main"),
+        ];
         const EMPTY_SHOPS: &[(i32, &str)] = &[
             (97, "thiệp chúc: code chết trong BuyChristmasCard của 2 tạp hoá, không option nào của main dẫn tới; goods ngoài catalog trang bị"),
         ];
-        const CITIES: &[i32] = &[1, 11, 13, 20, 25, 37, 49, 54, 55, 59, 61, 62, 78, 80, 81, 85, 86, 87, 91, 101, 103, 115, 131, 154, 183];
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let templates = NpcTemplateTable::load(&root);
@@ -7277,33 +7286,39 @@ end\n",
             worlds.insert(slot.id, (map.spawn_x, map.spawn_y));
             maps.push(map);
         }
-        for (id, reason) in NOT_YET_COVERED {
-            assert!(worlds.contains_key(id), "world {id} ({reason}) is no longer loaded; drop it from the list");
-            assert!(!CITIES.contains(id), "world {id} is in scope and cannot be excluded");
-        }
+        let mut talker_worlds = std::collections::BTreeSet::new();
         let mut scripts: BTreeMap<String, (String, i32)> = BTreeMap::new();
-        let mut city_scripts = std::collections::BTreeSet::new();
         for map in &maps {
-            if NOT_YET_COVERED.iter().any(|(id, _)| *id == map.id) {
-                continue;
-            }
             let npcs = crate::combat::build_npcs(&root, std::slice::from_ref(map), &templates);
             for npc in npcs.iter().filter(|n| n.kind == 3 && !n.script.is_empty()) {
+                talker_worlds.insert(map.id);
                 let key = npc.script.replace('/', "\\").to_ascii_lowercase();
-                if CITIES.contains(&map.id) {
-                    city_scripts.insert(key.clone());
-                }
                 scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
             }
         }
-        assert_eq!(city_scripts.len(), 463, "distinct talker scripts in CITIES maps");
+        assert_eq!(talker_worlds.len(), 39, "loaded worlds with kind=3 talker NPCs");
+        assert_eq!(scripts.len(), 517, "distinct talker scripts across all loaded worlds");
         for (path, reason) in NOT_YET_PORTED {
-            assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
-            let (script, _) = scripts.remove(*path).expect("excluded script is collected");
-            assert!(root.read(&script).is_err(), "{path} ({reason}) now exists; drop it from the list");
+            let key = path.replace('/', "\\").to_ascii_lowercase();
+            assert!(scripts.remove(&key).is_some(), "{path} ({reason}) is no longer referenced; drop it from the list");
+            assert!(root.read(*path).is_err(), "{path} ({reason}) now exists; drop it from the list");
         }
-        assert_eq!(city_scripts.len(), 456, "in-scope talker scripts that must run");
-        let sales = sale_ids_reachable_from(&root, city_scripts.iter().map(|key| scripts[key].0.clone()));
+        assert_eq!(scripts.len(), 510, "in-scope talker scripts that must run across all loaded worlds");
+        let mut no_dialog_scripts = std::collections::BTreeSet::new();
+        for (path, reason) in NO_DIALOG_OR_SHOP_EXCEPTIONS {
+            let key = path.replace('/', "\\").to_ascii_lowercase();
+            assert!(scripts.contains_key(&key), "{path} ({reason}) is no longer referenced; drop it from the list");
+            assert!(root.read(*path).is_ok(), "{path} ({reason}) is missing; drop it from the list");
+            no_dialog_scripts.insert(key);
+        }
+        assert_eq!(no_dialog_scripts.len(), 9, "documented non-talking exceptions that must not yield dialog/shop");
+        let dialog_scripts: std::collections::BTreeSet<String> = scripts
+            .keys()
+            .filter(|key| !no_dialog_scripts.contains(*key))
+            .cloned()
+            .collect();
+        assert_eq!(dialog_scripts.len(), 501, "talker scripts expected to produce a dialog or shop");
+        let sales = sale_ids_reachable_from(&root, dialog_scripts.iter().map(|key| scripts[key].0.clone()));
         assert!(!sales.is_empty(), "no Sale(<id>) literal found in the in-scope scripts");
         let catalog = ItemCatalog::load(&root);
         for (id, reason) in EMPTY_SHOPS {
@@ -7332,10 +7347,14 @@ end\n",
             let mut pv = grant_view(&tables, 0, 0);
             pv.world = *world;
             match run_script(&root, &tables, &worlds, script, "main", &mut pv) {
-                Ok(out) if city_scripts.contains(key) && out.dialog.is_none() && out.sale.is_none() => {
-                    failures.push(format!("world {world} {script}: main produced neither dialog nor shop"));
+                Ok(out) => {
+                    if dialog_scripts.contains(key) && out.dialog.is_none() && out.sale.is_none() {
+                        failures.push(format!("world {world} {script}: main produced neither dialog nor shop"));
+                    }
+                    if no_dialog_scripts.contains(key) && (out.dialog.is_some() || out.sale.is_some()) {
+                        failures.push(format!("world {world} {script}: documented no-dialog exception now produces a dialog or shop"));
+                    }
                 }
-                Ok(_) => {}
                 Err(e) => failures.push(format!("world {world} {script}: {e}")),
             }
         }
@@ -8598,4 +8617,5 @@ end\n",
         assert!(out.mission_messages.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
+
 }
