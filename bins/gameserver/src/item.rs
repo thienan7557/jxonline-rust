@@ -96,6 +96,7 @@ pub struct ItemTemplate {
     pub min_dmg: i32,
     pub max_dmg: i32,
     pub defense: i32,
+    pub medicine: [(i32, i32, i32); 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -363,6 +364,7 @@ impl ItemCatalog {
                     min_dmg,
                     max_dmg,
                     defense,
+                    medicine: [(0, 0, 0); 2],
                 });
             }
         }
@@ -380,6 +382,18 @@ impl ItemCatalog {
                 let price = tab.get_int(row, "价格", 100).max(1);
                 let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
                 let obj_idx = tab.get_int(row, "对应物件索引", 22).max(1);
+                let medicine = [
+                    (
+                        tab.get_int(row, "药品属性1", 0),
+                        tab.get_int(row, "属性1数值", 0),
+                        tab.get_int(row, "属性1时间(游戏循环数）", 0),
+                    ),
+                    (
+                        tab.get_int(row, "药品属性2", 0),
+                        tab.get_int(row, "属性2数值", 0),
+                        tab.get_int(row, "属性2时间", 0),
+                    ),
+                ];
                 let idx = templates.len();
                 goods_lookup
                     .entry((1, detail as i32, particular as i32, level))
@@ -398,6 +412,7 @@ impl ItemCatalog {
                     min_dmg: 0,
                     max_dmg: 0,
                     defense: 0,
+                    medicine,
                 });
             }
         }
@@ -431,6 +446,7 @@ impl ItemCatalog {
                     min_dmg: 0,
                     max_dmg: 0,
                     defense: 0,
+                    medicine: [(0, 0, 0); 2],
                 });
             }
         }
@@ -528,6 +544,7 @@ impl ItemCatalog {
                     min_dmg: 0,
                     max_dmg: 0,
                     defense: 0,
+                    medicine: [(0, 0, 0); 2],
                 });
                 town_portals.push(TownPortalTemplate {
                     name,
@@ -613,17 +630,23 @@ impl ItemCatalog {
             .collect()
     }
 
+    fn template_for(&self, item: &ItemInstance) -> Option<&ItemTemplate> {
+        self.templates.iter().find(|t| {
+            t.name == item.name
+                && t.detail == item.detail
+                && t.particular == item.particular
+                && t.level == item.level
+                && t.icon == item.icon
+        })
+    }
+
     pub fn item_genre(&self, item: &ItemInstance) -> i32 {
-        self.templates
-            .iter()
-            .find(|t| {
-                t.name == item.name
-                    && t.detail == item.detail
-                    && t.particular == item.particular
-                    && t.level == item.level
-                    && t.icon == item.icon
-            })
-            .map_or(0, |t| t.genre)
+        self.template_for(item).map_or(0, |t| t.genre)
+    }
+
+    pub fn medicine_attribs(&self, item: &ItemInstance) -> Option<[(i32, i32, i32); 2]> {
+        let tpl = self.template_for(item)?;
+        (tpl.genre == 1).then_some(tpl.medicine)
     }
 
     pub fn find_template(&self, detail: u8, particular: u8, level: i32) -> Option<usize> {
@@ -895,6 +918,32 @@ mod tests {
         for id in [i32::MIN, -1, 0, 153, i32::MAX] {
             assert!(cat.shop_goods(id).is_empty(), "Sale({id})");
         }
+    }
+
+    #[test]
+    fn potion_templates_carry_the_real_attrib_columns() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        let med = |detail: u8, level: i32| {
+            cat.templates
+                .iter()
+                .find(|t| t.genre == 1 && t.detail == detail && t.level == level)
+                .expect("potion row")
+                .medicine
+        };
+        assert_eq!(med(0, 1), [(153, 10, 100), (0, 0, 0)]);
+        assert_eq!(med(0, 2), [(153, 25, 100), (0, 0, 0)]);
+        assert_eq!(med(1, 2), [(154, 10, 200), (0, 0, 0)]);
+        assert_eq!(med(2, 1), [(153, 10, 100), (154, 6, 100)]);
+        assert_eq!(med(3, 1), [(95, 50, 200), (0, 0, 0)]);
+        assert_eq!(med(3, 3), [(153, 100, 100), (154, 100, 100)]);
+        assert_eq!(med(3, 4), [(95, 200, 200), (0, 0, 0)]);
+        assert_eq!(med(4, 1), [(109, 2, 200), (0, 0, 0)]);
+        assert_eq!(med(4, 5), [(109, 100, 200), (0, 0, 0)]);
+        let item = cat.make_shop_item(561, 1, 0).expect("shop potion");
+        assert_eq!(cat.medicine_attribs(&item), Some([(153, 25, 100), (0, 0, 0)]));
+        let gear = cat.make_shop_item(0, 2, 0).expect("gear");
+        assert_eq!(cat.medicine_attribs(&gear), None);
     }
 
     #[test]

@@ -96,6 +96,43 @@ pub struct PoisonPacket {
     pub interval: i32,
 }
 
+pub const ATTR_LIFE_POTION: i32 = 153;
+pub const ATTR_MANA_POTION: i32 = 154;
+pub const ATTR_STAMINA: i32 = 95;
+pub const ATTR_POISON_DAMAGE_REDUCE: i32 = 109;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PotionOverTime {
+    pub rate: i32,
+    pub remaining: i32,
+}
+
+impl PotionOverTime {
+    pub fn apply(&mut self, rate: i32, time: i32) {
+        if time <= 0 {
+            return;
+        }
+        let (old_rate, old_time) = if self.remaining > 0 {
+            (self.rate, self.remaining)
+        } else {
+            (0, 0)
+        };
+        let total = old_time.max(time);
+        self.rate = ((i64::from(old_rate) * i64::from(old_time)
+            + i64::from(rate) * i64::from(time))
+            / i64::from(total)) as i32;
+        self.remaining = total;
+    }
+
+    pub fn take_chunk(&mut self) -> i32 {
+        if self.remaining <= 0 {
+            return 0;
+        }
+        self.remaining = (self.remaining - 10).max(0);
+        self.rate
+    }
+}
+
 impl SkillLevelEffect {
     pub fn has_damage_packet(&self) -> bool {
         self.phys_enhance_pct.is_some()
@@ -495,6 +532,8 @@ pub struct CharacterStats {
     pub equip_sp_bonus: i32,
     pub equip_ws_bonus: i32,
     pub equip_speed_bonus: i32,
+    pub life_potion: PotionOverTime,
+    pub mana_potion: PotionOverTime,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -574,6 +613,8 @@ impl CharacterStats {
             equip_sp_bonus: 0,
             equip_ws_bonus: 0,
             equip_speed_bonus: 0,
+            life_potion: PotionOverTime::default(),
+            mana_potion: PotionOverTime::default(),
         }
     }
 
@@ -870,6 +911,19 @@ impl CharacterStats {
     /// Walking recovers +1, standing/sitting recover +2.
     /// When sitting (`do_sit` in `KNpc::ProcessState`), recovers 0.3% max HP & MP (min 1) per tick.
     pub fn tick_update(&mut self) {
+        if self.life <= 0 {
+            self.life_potion = PotionOverTime::default();
+            self.mana_potion = PotionOverTime::default();
+        } else {
+            let life_chunk = self.life_potion.take_chunk();
+            if life_chunk > 0 {
+                self.life = (self.life + life_chunk).min(self.life_max);
+            }
+            let mana_chunk = self.mana_potion.take_chunk();
+            if mana_chunk > 0 {
+                self.mana = (self.mana + mana_chunk).min(self.mana_max);
+            }
+        }
         match self.move_state {
             MoveState::Run => {
                 if self.fight_state == 0 {
@@ -1590,5 +1644,22 @@ mod tests {
         empty.restore_timer(10);
         assert_eq!(empty.timer, None);
         assert!(empty.tasks.is_empty());
+    }
+
+    #[test]
+    fn potion_over_time_blends_like_life_potion_v() {
+        let mut hot = PotionOverTime::default();
+        hot.apply(25, 100);
+        assert_eq!((hot.rate, hot.remaining), (25, 100));
+        assert_eq!(hot.take_chunk(), 25);
+        assert_eq!(hot.remaining, 90);
+        hot.apply(10, 200);
+        assert_eq!((hot.rate, hot.remaining), (21, 200));
+        let total: i32 = (0..20).map(|_| hot.take_chunk()).sum();
+        assert_eq!(total, 420);
+        assert_eq!(hot.remaining, 0);
+        assert_eq!(hot.take_chunk(), 0);
+        hot.apply(0, 0);
+        assert_eq!(hot.remaining, 0);
     }
 }

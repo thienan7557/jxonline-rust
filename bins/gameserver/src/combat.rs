@@ -116,6 +116,8 @@ fn revive_role(
     role.x = sx;
     role.y = sy;
     role.poison = None;
+    role.stats.life_potion = crate::player::PotionOverTime::default();
+    role.stats.mana_potion = crate::player::PotionOverTime::default();
     role.stats.fight_state = 0;
     role.stats.life = role.stats.life_max;
     role.stats.mana = role.stats.mana_max;

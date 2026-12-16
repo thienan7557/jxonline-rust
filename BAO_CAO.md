@@ -3125,8 +3125,8 @@ default:
 ### Giới hạn đã biết
 
 - `Sale(44)`, `Sale(45)`, `Sale(46)`, `Sale(49)` bán ngựa (genre 0 detail 10, đúng catalog gốc). Mua được nhưng chưa dùng được: chưa có slot/cưỡi ngựa, `equip_slots_for_detail(10)` rỗng và client gửi `use` → `fail not_usable`. Chờ lát hệ thống cưỡi ngựa.
-- 月饼 (`potion.txt`, detail 3 level 3) dùng icon `\spr\item\special\月饼.spr`, ngoài nhóm icon medicine: client giữ hành vi cũ (gửi `equip`), server từ chối `invalid_slot`. Questkey có detail 0..9 cũng vậy.
-- Lệnh `use` chưa cài uống thuốc: thuốc đi đường `use` hiện nhận `fail not_usable`.
+- 月饼 (`potion.txt`, detail 3 level 3) dùng icon `\spr\item\special\月饼.spr`, ngoài nhóm icon medicine: client trước đây giữ hành vi cũ (gửi `equip`), server từ chối `invalid_slot`; từ M-item-use client gửi `use` và server uống được như thuốc thường. Questkey có detail 0..9 vẫn gửi `equip` và bị từ chối như thế.
+- Thuốc uống qua `use` đã cài ở M-item-use (cuối file): hồi HP/MP theo thời gian đúng `LifePotionV`/`ManaPotionV`, stamina cộng thẳng, giải độc trừ damage độc; item không khớp template thuốc vẫn `fail not_usable` như cũ.
 - Thuốc đã lỡ mặc trước bản sửa này không bị tự tháo; chưa có migration.
 
 ### Test
@@ -3134,7 +3134,7 @@ default:
 - `item::tests::shop_goods_resolves_only_genres_handled_by_kbuysell_init`: `Sale(50/81/82)` rỗng dù khóa questkey vẫn có trong map; mọi shop chỉ trả template genre 0/1/5; `Sale(99)` 20 thuốc; `Sale(37)` `[0,10,20,30,40,50]`.
 - `item::tests::item_genre_is_recovered_for_every_loaded_template`: suy đúng genre cho cả 827 template.
 - `listen::tests::equip_rejects_real_potions_and_still_wears_genre_zero_gear_over_protocol`: cả 25 thuốc thật → `fail invalid_slot`, túi và trang bị không đổi; vũ khí genre 0 mặc được.
-- `inv_ui::tests::bag_click_uses_medicine_and_equips_gear`: thuốc → `use`, vũ khí/áo → `equip`, 月饼 giữ hành vi cũ, 土地符 → `use`.
+- `inv_ui::tests::bag_click_uses_medicine_and_equips_gear`: thuốc → `use`, vũ khí/áo → `equip`, 月饼 → `use` (từ M-item-use), 土地符 → `use`.
 - Không test cũ nào phải đổi kỳ vọng (chưa test nào kỳ vọng shop bán genre 4); các test `player.rs` chỉ truyền thêm `ItemCatalog::default()`.
 
 Commit local-only, chưa push.
@@ -3214,5 +3214,42 @@ Verifier FAIL lát T2-hub vì hai điểm ngoài lớp `main` mặc định; lá
 - `sun_wan_tangmen_entry_branch_sends_hint_and_advances_task` (mới): dựng nhân vật với task 2 = `10*256+20` và `10*256+30`, chạy `main` thật của Tôn Uyển qua engine → không còn fail Lua, ra `Talk` 5 trang, task tiến lên `10*256+40`, và đúng 1 thông điệp gợi ý nhẫn Mã Não/Ma Vũ Châm trong `outcome.messages` (kênh `Msg2Player` đã chọn); nhánh mặc định giữ nguyên kỳ vọng cũ (`Talk` 1 trang “Lạc Phách Tử Đệ…”, không message, task không đổi).
 - `tangmen_help_main_offers_no_dead_skill_help_option` (mới): task 2 = `70*256` và `20*256` → `main` của Đường Môn help ra đúng 5 option `[org, member, config, task3, map_help]`, không còn `skill_help`; chọn callback còn lại `org` trả Ok với `Say` 4 option.
 - Hồi quy: test bao phủ 376 distinct/373 chạy được và 2 test giao thức hub (thợ rèn Thành Đô qua script thật, đệ tử bán binh khí Đường Môn) xanh nguyên văn; `cargo test -q --workspace` xanh; gate `~/harness/gates/verify.sh .` chạy riêng trước commit.
+
+Commit local-only, chưa push.
+
+## M-item-use — uống thuốc qua lệnh `use <uid>` (genre medicine), khép vòng mua→dùng
+
+### Đối chiếu gốc trước khi sửa
+
+- Dữ liệu `data/server/settings/item/potion.txt` (25 dòng thuốc): cột `药品属性N/属性N数值/属性N时间` cho tối đa 5 cặp, nhưng engine gốc chỉ nạp **2 cặp đầu**: `KBPT_Medicine::LoadRecord` (`KBasPropTbl.CPP:875-910`) khai đúng `m_aryAttrib[2]`; `KItem::operator=(KBASICPROP_MEDICINE&)` (`KItem.cpp:484-511`) chép 2 cặp đó thành `m_aryBaseAttrib[0..2]` với `nValue[0]=数值`, `nValue[1]=时间`. 25 dòng thuốc thật chỉ có tối đa 2 cặp có giá trị nên không mất dữ liệu.
+- Đường dùng: `KPlayer::EatItem` → `KItemList::EatMecidine(nPlace,nX,nY)` → `EatMecidine(nIdx)` (`KItemList.cpp:1041-1082`): genre `item_medicine` thì `ApplyMagicAttribToNPC(&Npc, 3)` rồi **luôn** `Remove(nIdx)` + `ItemSet.Remove(nIdx)` trên server (trừ đúng 1 vật phẩm; cột `是否叠放` cả 25 dòng đều 0 nên mỗi chai là một item riêng, không có chồng số lượng ở tầng item). Đang ngồi (`do_sit`) thì đứng dậy. **Không có** kiểm máu đầy hay kiểm chết ở đường này (kiểm fight-mode chỉ có ở nhánh `item_townportal`).
+- Mã thuộc tính theo `KMagicAttrib.h` (đếm từ `magic_skill_begin=0`): **153 = `magic_lifepotion_v`**, **154 = `magic_manapotion_v`**, **95 = `magic_stamina_v`**, **109 = `magic_poisondamagereduce_v`** — đúng 4 mã xuất hiện trong `potion.txt`.
+- Hồi HP/MP **không cộng thẳng tức thì**: `KNpcAttribModify::LifePotionV` (`KNpcAttribModify.cpp:803-820`) đặt `m_LifeState`: thời gian = `max(thời gian còn lại, thời gian mới)`, tốc độ = trung bình gia quyền `(rate cũ×thời gian cũ + rate mới×thời gian mới) / thời gian tổng` (chia nguyên). `KNpc::ProcessState` (`KNpc.cpp:834-845`, `GAME_UPDATE_TIME=10`): mỗi frame trừ 1 thời gian, khi thời gian còn lại chia hết 10 thì `m_CurrentLife += rate` rồi cap ở `m_CurrentLifeMax`; MANA tương tự (`:847-858`). Tổng hồi trọn một liều = `rate × time/10` (mọi `time` trong dữ liệu đều là bội của 10). Ví dụ 金创药（中） (shop 39, template 561): 25/100 → tổng 250 HP trong 10 nhịp 10-frame. Văn mô tả “恢复9999点” của vài thuốc là chữ mô tả, không phải số liệu (九转还魂丹 trong cột là 500/100 → tổng 5000).
+- Stamina (95): `StaminaV` cộng thẳng `nValue[0]` tức thì (`KNpcAttribModify.cpp:676-681`). Giải độc (109): `PoisonDamageReduceV` (`:596-605`) trừ `m_PoisonState.nValue[0]` (damage mỗi nhịp độc), ≤ 0 thì xoá trạng thái độc.
+- Chết: `ClearNormalState` (`KNpc.cpp:5670-5686`) xoá cả `m_LifeState`/`m_ManaState`/`m_PoisonState`; không có bằng chứng gốc nào cho phép hồi sinh bằng thuốc hay từ chối uống thuốc khi chết ở tầng server — lát này giữ đúng: không từ chối (không có fail reason gốc cho việc này), nhưng nhịp hồi không cộng máu khi `life <= 0` và hồi sinh xoá trạng thái hồi đang chờ.
+
+### Đã cài (phía server, `use` trong `listen.rs`)
+
+- `item.rs`: `ItemTemplate` thêm `medicine: [(attr, value, time); 2]` nạp từ 3 cột của cặp 1–2 trong `potion.txt` (các template khác mặc định `(0,0,0)`); `ItemCatalog::medicine_attribs(item)` suy template bằng khớp 5 trường như `item_genre` và chỉ trả về khi genre == 1 — item giả mạo/không khớp template (kể cả thuốc giả tên) vẫn `fail not_usable`. Không đổi schema DB (thuốc trong túi đã lưu đủ trường từ M-shop-goods; `ItemTemplate` không nằm trong DB).
+- `player.rs`: `PotionOverTime { rate, remaining }` mô phỏng `m_LifeState`/`m_ManaState` gồm `apply` (pha trộn đúng công thức `LifePotionV`) và `take_chunk` (mỗi nhịp 10 frame); hai trường `life_potion`/`mana_potion` trên `CharacterStats` chạy trong `tick_update` sẵn có (gọi mỗi 10 frame ở vòng lặp server), cap ở max, chết thì xoá. Trạng thái này không lưu DB — đúng như gốc (không có dòng lưu `m_LifeState` nào trong đường save; relog khi liều chưa hồi xong thì phần chờ mất, HP đã hồi và túi đã trừ vẫn giữ qua `commit_change`).
+- `listen.rs` lệnh `use`: sau nhánh 土地符 cũ (giữ nguyên từng dòng), thêm nhánh medicine trước `fail not_usable`: áp từng thuộc tính (153/154 → pha vào state hồi; 95 → stamina cộng thẳng có cap; 109 → trừ `damage` độc của `Role.poison`, ≤ 0 thì xoá độc — trạng thái độc runtime có sẵn trong `combat.rs`), trừ đúng 1 mục khỏi túi (thuốc mua từng chai một mục một uid nên “stack n chai dùng 1 lần còn n−1” thể hiện bằng số mục trong túi), đang ngồi thì đứng dậy, `commit_change` như đường cũ (lưu lỗi → hoàn nguyên cả túi, độc, stamina và state hồi, trả `fail save_failed`), trả `msg` + `stat` + `inv` + `ok use <uid>`. Dùng khi đầy HP/MP **không bị từ chối** — đúng gốc: liều vẫn trừ khỏi túi, các nhịp hồi cap ở max và phần vượt bị phí.
+- `combat.rs`: `revive_role` xoá state hồi đang chờ (ứng với `ClearNormalState` ở gốc).
+- Client (`bins/client/src/inv_ui.rs`): 月饼 là thuốc thật trong `potion.txt` (genre 1, detail 3, level 3; thuộc tính 153:100/100 và 154:100/100) nên sửa tối thiểu `bag_click_equips` để icon `\spr\item\special\月饼.spr` đi đường `use` thay vì `equip` (trước đây server chặn `invalid_slot`); test cũ cập nhật kỳ vọng tương ứng.
+
+### Ca biên đã chốt/chưa cài
+
+- Đã cài đủ 4 loại thuộc tính có trong dữ liệu: hồi HP (153), hồi MP (154), hồi stamina tức thì (95, 三花散/全果丸), giải độc (109, 5 mức 青牛解毒散…龙延化毒丹). Mã thuộc tính khác (nếu có trong dữ liệu tương lai) bị bỏ qua đúng như `ProcessFunc` null ở gốc, nhưng thuốc vẫn bị trừ 1 đơn vị như `EatMecidine` gốc.
+- Chưa cài (backlog, không tự chế): cặp thuộc tính 3–5 trong `potion.txt` — engine gốc nạp tối đa 2 cặp và dữ liệu hiện tại không có dòng nào dùng cặp 3 trở đi; state hồi đang chờ không bền qua relog giữa chừng (đúng hành vi gốc, xem trên); không có đường nhận thuốc ngoài shop (rơi/nhiệm vụ) trong lát này.
+
+### Test
+
+- `item::tests::potion_templates_carry_the_real_attrib_columns`: cột thật của các thuốc tiêu biểu (金创药（小/中）, 凝神丹（中）, 承仙蜜（小） hai cặp, 三花散, 月饼, 全果丸, 青牛解毒散, 龙延化毒丹） nạp đúng; `medicine_attribs` chỉ trả cho thuốc.
+- `player::tests::potion_over_time_blends_like_life_potion_v`: pha trộn `LifePotionV` (25/100 uống chồng 10/200 → rate 21 trong 200 frame, tổng 420).
+- `listen::tests::use_life_medicine_heals_over_time_caps_and_survives_relog`: HP 750/1000 uống 金创药（中） → `ok use`, trừ 1 chai, chưa hồi tức thì; 5 nhịp → 875; 10 nhịp → 1000; uống chai thứ hai khi đầy vẫn `ok` (không từ chối, không vượt max); logout + relog → HP/túi giữ nguyên.
+- `listen::tests::use_dual_stamina_and_antidote_medicines_apply_their_attribs`: 承仙蜜（小） hồi 800→900 HP và 400→460 MP sau 10 nhịp; 三花散 cộng stamina 80→100 tức thì; 青牛解毒散 trừ độc 7→5, 龙延化毒丹 xoá độc.
+- `listen::tests::use_medicine_entries_consumed_one_at_a_time_and_non_medicine_still_rejected`: 3 chai cùng loại dùng lần lượt còn 2/1/0 mục; trang bị, questkey và thuốc giả (sửa tên) vẫn `fail not_usable`, túi không đổi.
+- `listen::tests::use_medicine_rolls_back_when_save_fails`: lưu lỗi → `fail save_failed`, túi/HP/state hồi hoàn nguyên; lưu ổn → uống thành công.
+- `listen::tests::use_medicine_on_dead_character_is_consumed_but_never_heals`: chết (HP 0) uống vẫn trừ chai như gốc không từ chối, nhưng không nhịp hồi nào cộng máu và state bị xoá.
+- Hồi quy: toàn bộ test `use` 土地符 cũ (`use_town_portal_*`, `use_rejects_unusable_missing_and_peaceful_cases_*`) và `equip_rejects_real_potions_*` xanh nguyên văn; `cargo test -q --workspace`; gate `~/harness/gates/verify.sh .` chạy riêng trước commit.
 
 Commit local-only, chưa push.

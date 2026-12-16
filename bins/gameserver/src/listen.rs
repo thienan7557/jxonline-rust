@@ -2831,7 +2831,50 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let Some(item) = role.stats.bag.iter().find(|i| i.uid == uid) else {
                 return "fail no_item\n".to_string();
             };
-            if !world.item_catalog.is_town_portal(item) {
+            let is_portal = world.item_catalog.is_town_portal(item);
+            let medicine = world.item_catalog.medicine_attribs(item);
+            let iname = item.name.clone();
+            if medicine.is_some() && !is_portal {
+                let before = role.clone();
+                for (attr, value, time) in medicine.expect("checked above") {
+                    match attr {
+                        crate::player::ATTR_LIFE_POTION => {
+                            role.stats.life_potion.apply(value, time)
+                        }
+                        crate::player::ATTR_MANA_POTION => {
+                            role.stats.mana_potion.apply(value, time)
+                        }
+                        crate::player::ATTR_STAMINA => {
+                            role.stats.stamina =
+                                (role.stats.stamina + value).clamp(0, role.stats.stamina_max);
+                        }
+                        crate::player::ATTR_POISON_DAMAGE_REDUCE => {
+                            let cleared = role.poison.as_mut().is_some_and(|p| {
+                                p.state.damage -= value;
+                                p.state.damage <= 0
+                            });
+                            if cleared {
+                                role.poison = None;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                role.stats.bag.retain(|i| i.uid != uid);
+                if role.stats.move_state == MoveState::Sit {
+                    role.stats.move_state = MoveState::Stand;
+                }
+                role.stat_dirty = false;
+                if !commit_change(world, role, before) {
+                    return SAVE_FAILED.into();
+                }
+                return format!(
+                    "msg Đã dùng [{iname}]!\n{}{}ok use {uid}\n",
+                    role.stats.stat_line(&world.player_tables),
+                    role.stats.inv_lines()
+                );
+            }
+            if !is_portal {
                 return "fail not_usable\n".to_string();
             }
             if role.stats.fight_state == 0 {
@@ -5775,6 +5818,213 @@ mod tests {
         let mut stranger = enter_game(&world, "tpy", "Tpy");
         assert_eq!(command("use 520", &mut stranger, &world), "fail no_item\n");
         assert_eq!(snap(&world), base);
+    }
+
+    fn medicine_tpl(world: &World, detail: u8, level: i32) -> usize {
+        world
+            .item_catalog
+            .templates
+            .iter()
+            .position(|t| t.genre == 1 && t.detail == detail && t.level == level)
+            .expect("potion row")
+    }
+
+    fn tick_potions(world: &World, acct: &str, n: usize) {
+        with_role(world, acct, |r| {
+            for _ in 0..n {
+                r.stats.tick_update();
+            }
+        });
+    }
+
+    #[test]
+    fn use_life_medicine_heals_over_time_caps_and_survives_relog() {
+        let Some(world) = test_world() else { return };
+        let mut session = enter_game(&world, "meda", "Meda");
+        let tpl = medicine_tpl(&world, 0, 2);
+        let a = world.item_catalog.make_shop_item(tpl, 800, 0).expect("potion");
+        let b = world.item_catalog.make_shop_item(tpl, 801, 0).expect("potion");
+        with_role(&world, "meda", |r| {
+            r.stats.life_max = 1000;
+            r.stats.life = 750;
+            r.stats.mana_max = 500;
+            r.stats.mana = 500;
+            r.stats.bag = vec![a, b];
+        });
+        let out = command("use 800", &mut session, &world);
+        assert!(out.ends_with("ok use 800\n"), "{out}");
+        with_role(&world, "meda", |r| {
+            assert_eq!(r.stats.life, 750);
+            assert_eq!((r.stats.life_potion.rate, r.stats.life_potion.remaining), (25, 100));
+            assert_eq!(r.stats.bag.len(), 1);
+            assert_eq!(r.stats.bag[0].uid, 801);
+        });
+        tick_potions(&world, "meda", 5);
+        with_role(&world, "meda", |r| assert_eq!(r.stats.life, 875));
+        tick_potions(&world, "meda", 5);
+        with_role(&world, "meda", |r| {
+            assert_eq!(r.stats.life, 1000);
+            assert_eq!(r.stats.mana, 500);
+        });
+        let out = command("use 801", &mut session, &world);
+        assert!(out.ends_with("ok use 801\n"), "{out}");
+        with_role(&world, "meda", |r| {
+            assert!(r.stats.bag.is_empty());
+            assert_eq!(r.stats.life, 1000);
+        });
+        assert_eq!(command("logout", &mut session, &world), "ok logout\n");
+        let mut relogged = relog(&world, "meda", "Meda");
+        let out = command("inv", &mut relogged, &world);
+        assert!(out.contains("inv_end\n") && !out.contains("bag "), "{out}");
+        with_role(&world, "meda", |r| {
+            assert_eq!((r.stats.life, r.stats.life_max, r.stats.mana), (1000, 1000, 500));
+            assert!(r.stats.bag.is_empty());
+        });
+    }
+
+    #[test]
+    fn use_dual_stamina_and_antidote_medicines_apply_their_attribs() {
+        let Some(world) = test_world() else { return };
+        let mut session = enter_game(&world, "medb", "Medb");
+        let dual = medicine_tpl(&world, 2, 1);
+        let stamina_tpl = medicine_tpl(&world, 3, 1);
+        let small_antidote = medicine_tpl(&world, 4, 1);
+        let big_antidote = medicine_tpl(&world, 4, 5);
+        let cat = &world.item_catalog;
+        with_role(&world, "medb", |r| {
+            r.stats.life_max = 1000;
+            r.stats.life = 800;
+            r.stats.mana_max = 500;
+            r.stats.mana = 400;
+            r.stats.stamina_max = 100;
+            r.stats.stamina = 80;
+            r.stats.bag = vec![
+                cat.make_shop_item(dual, 810, 0).expect("dual potion"),
+                cat.make_shop_item(stamina_tpl, 811, 0).expect("stamina potion"),
+                cat.make_shop_item(small_antidote, 812, 0).expect("antidote"),
+                cat.make_shop_item(big_antidote, 813, 0).expect("antidote"),
+            ];
+            r.poison = Some(crate::combat::PlayerPoison {
+                state: crate::combat::PoisonState {
+                    damage: 7,
+                    interval: 10,
+                    applied_at: 0,
+                    expires_at: 100_000,
+                    account: "medb".into(),
+                    character_id: r.character_id,
+                },
+                npc_id: 42,
+            });
+        });
+        let out = command("use 811", &mut session, &world);
+        assert!(out.ends_with("ok use 811\n"), "{out}");
+        with_role(&world, "medb", |r| assert_eq!(r.stats.stamina, 100));
+
+        let out = command("use 812", &mut session, &world);
+        assert!(out.ends_with("ok use 812\n"), "{out}");
+        with_role(&world, "medb", |r| {
+            assert_eq!(r.poison.as_ref().expect("poison still active").state.damage, 5);
+        });
+        let out = command("use 813", &mut session, &world);
+        assert!(out.ends_with("ok use 813\n"), "{out}");
+        with_role(&world, "medb", |r| assert!(r.poison.is_none()));
+
+        let out = command("use 810", &mut session, &world);
+        assert!(out.ends_with("ok use 810\n"), "{out}");
+        tick_potions(&world, "medb", 10);
+        with_role(&world, "medb", |r| {
+            assert_eq!((r.stats.life, r.stats.mana), (900, 460));
+            assert!(r.stats.bag.is_empty());
+        });
+    }
+
+    #[test]
+    fn use_medicine_entries_consumed_one_at_a_time_and_non_medicine_still_rejected() {
+        let Some(world) = test_world() else { return };
+        let mut session = enter_game(&world, "medc", "Medc");
+        let tpl = medicine_tpl(&world, 0, 1);
+        let cat = &world.item_catalog;
+        let quest_tpl = cat
+            .templates
+            .iter()
+            .position(|t| t.genre == 4)
+            .expect("questkey template");
+        let mut forged = cat.make_shop_item(tpl, 815, 0).expect("potion");
+        forged.name = "假药".into();
+        with_role(&world, "medc", |r| {
+            r.stats.bag = vec![
+                cat.make_shop_item(tpl, 820, 0).expect("potion"),
+                cat.make_shop_item(tpl, 821, 0).expect("potion"),
+                cat.make_shop_item(tpl, 822, 0).expect("potion"),
+                cat.make_shop_item(0, 823, 0).expect("equip template"),
+                cat.make_shop_item(quest_tpl, 824, 0).expect("quest template"),
+                forged,
+            ];
+        });
+        for (uid, left) in [(820u32, 5usize), (821, 4), (822, 3)] {
+            let out = command(&format!("use {uid}"), &mut session, &world);
+            assert!(out.ends_with(&format!("ok use {uid}\n")), "{out}");
+            with_role(&world, "medc", |r| assert_eq!(r.stats.bag.len(), left));
+        }
+        for uid in [823u32, 824, 815] {
+            assert_eq!(
+                command(&format!("use {uid}"), &mut session, &world),
+                "fail not_usable\n"
+            );
+        }
+        with_role(&world, "medc", |r| {
+            let uids: Vec<u32> = r.stats.bag.iter().map(|i| i.uid).collect();
+            assert_eq!(uids, vec![823, 824, 815]);
+        });
+    }
+
+    #[test]
+    fn use_medicine_rolls_back_when_save_fails() {
+        let Some(mut world) = test_world() else { return };
+        let flaky = Arc::new(FlakySaveStore {
+            inner: crate::store::InMemoryStore::new(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        world.store = flaky.clone();
+        let mut session = enter_game(&world, "medd", "Medd");
+        let tpl = medicine_tpl(&world, 0, 2);
+        with_role(&world, "medd", |r| {
+            r.stats.life_max = 1000;
+            r.stats.life = 750;
+            r.stats.bag = vec![world.item_catalog.make_shop_item(tpl, 830, 0).expect("potion")];
+        });
+        flaky.fail.store(true, Ordering::SeqCst);
+        assert_eq!(command("use 830", &mut session, &world), SAVE_FAILED);
+        with_role(&world, "medd", |r| {
+            assert_eq!(r.stats.bag.len(), 1);
+            assert_eq!(r.stats.bag[0].uid, 830);
+            assert_eq!(r.stats.life, 750);
+            assert_eq!(r.stats.life_potion.remaining, 0);
+        });
+        flaky.fail.store(false, Ordering::SeqCst);
+        let out = command("use 830", &mut session, &world);
+        assert!(out.ends_with("ok use 830\n"), "{out}");
+        with_role(&world, "medd", |r| assert!(r.stats.bag.is_empty()));
+    }
+
+    #[test]
+    fn use_medicine_on_dead_character_is_consumed_but_never_heals() {
+        let Some(world) = test_world() else { return };
+        let mut session = enter_game(&world, "mede", "Mede");
+        let tpl = medicine_tpl(&world, 0, 2);
+        with_role(&world, "mede", |r| {
+            r.stats.life_max = 1000;
+            r.stats.life = 0;
+            r.stats.bag = vec![world.item_catalog.make_shop_item(tpl, 840, 0).expect("potion")];
+        });
+        let out = command("use 840", &mut session, &world);
+        assert!(out.ends_with("ok use 840\n"), "{out}");
+        tick_potions(&world, "mede", 3);
+        with_role(&world, "mede", |r| {
+            assert_eq!(r.stats.life, 0);
+            assert!(r.stats.bag.is_empty());
+            assert_eq!(r.stats.life_potion.remaining, 0);
+        });
     }
 
     #[test]
