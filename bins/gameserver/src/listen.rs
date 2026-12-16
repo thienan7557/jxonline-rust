@@ -7965,7 +7965,7 @@ mod tests {
             "msg Ngồi vững nhé! Chúng ta lên đường thôi!Nam Nhạc Trấn\n",
         );
 
-        for (idx, sex, expected) in [(0usize, 0u8, "Giày cỏ"), (1, 1, "Giày thêu")] {
+        for (idx, sex, expected) in [(0usize, 0u8, "Thảo Ngoa"), (1, 1, "Tú Ngoa")] {
             let acct = format!("xyu{idx}");
             let mut s = enter_with(&world, &acct, 1, sex);
             let out = run_no_han(&world, &mut s, "talk 9305", strict);
@@ -7983,11 +7983,16 @@ mod tests {
             let out = run_no_han(&world, &mut s, "talk 9305", strict);
             has(&out, "dlg_text Tiểu Ngư: A! Đây chính là Tỳ Bà Hoàn sao?");
             has(&out, &format!("msg Bạn nhận được [{expected}].\n"));
+            let token = expected.replace(' ', "_");
+            assert!(
+                out.lines().any(|l| l.starts_with("bag 0 ") && l.contains(&token)),
+                "{out}"
+            );
             with_role(&world, &acct, |r| assert_eq!(r.stats.tasks.get(&46), Some(&3)));
             run_no_han(&world, &mut s, "talk 9305", strict);
         }
 
-        for (idx, sex, expected) in [(0usize, 0u8, "Khăn vải"), (1, 1, "Đồng khôi")] {
+        for (idx, sex, expected) in [(0usize, 0u8, "Bố Cân"), (1, 1, "Đồng Khôi")] {
             let acct = format!("afg{idx}");
             let mut s = enter_with(&world, &acct, 1, sex);
             with_role(&world, &acct, |r| r.stats.cash = 300);
@@ -8004,6 +8009,11 @@ mod tests {
             let out = run_no_han(&world, &mut s, "talk 9308", strict);
             has(&out, "dlg_text A Phương: A! Đôi hoa tai này đẹp quá");
             has(&out, &format!("msg Bạn nhận được [{expected}].\n"));
+            let token = expected.replace(' ', "_");
+            assert!(
+                out.lines().any(|l| l.starts_with("bag 0 ") && l.contains(&token)),
+                "{out}"
+            );
             with_role(&world, &acct, |r| assert_eq!(r.stats.tasks.get(&48), Some(&0)));
         }
 
@@ -8020,8 +8030,8 @@ mod tests {
             })
             .collect();
         for (acct, sex, script_id, task, event_item, expected) in [
-            ("xyufull", 1u8, 9305u32, 46i32, "枇杷丸", "Giày thêu"),
-            ("afgfull", 0, 9308, 48, "耳环", "Khăn vải"),
+            ("xyufull", 1u8, 9305u32, 46i32, "枇杷丸", "Tú Ngoa"),
+            ("afgfull", 0, 9308, 48, "耳环", "Bố Cân"),
         ] {
             let mut s = enter_with(&world, acct, 1, sex);
             let fill = fillers.clone();

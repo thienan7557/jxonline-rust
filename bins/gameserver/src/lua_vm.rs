@@ -1348,10 +1348,18 @@ fn split_opt(raw: &str) -> (String, String) {
 }
 
 fn item_display_name(tables: &PlayerTables, name: &str) -> String {
+    let is_han = |s: &str| {
+        s.chars().any(|c| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        })
+    };
+    if let Some(translated) = tables.item_names.get(name) {
+        if !translated.is_empty() && !is_han(translated) {
+            return translated.to_string();
+        }
+    }
     let translated = tables.vi.translate(name);
-    if translated.chars().any(|c| {
-        ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
-    }) {
+    if is_han(&translated) {
         tables.item_names.display(name)
     } else {
         translated
@@ -4783,9 +4791,20 @@ mod tests {
             assert_eq!((it.detail, it.particular, it.level, it.series), (5, particular, 1, 0));
             assert_eq!(it.name, name);
             assert!(it.uid >= 5000);
-            let shown = tables.vi.translate(name);
+            let shown = tables.item_names.display(name);
+            let expected = match name {
+                "草鞋" => "Thảo Ngoa",
+                "绣鞋" => "Tú Ngoa",
+                _ => unreachable!(),
+            };
+            assert_eq!(shown, expected);
             assert_eq!(out.messages, vec![format!("Bạn nhận được [{shown}].")]);
             assert!(!shown.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)));
+            let inv = pv.stats.inv_lines(&tables.item_names);
+            assert!(
+                inv.lines().any(|l| l.starts_with("bag 0 ") && l.contains(&shown.replace(' ', "_"))),
+                "{inv}"
+            );
         }
     }
 
@@ -4807,7 +4826,7 @@ mod tests {
             assert_eq!(pv.stats.cash, 100);
             assert_eq!(pv.stats.event_items.get("耳环"), Some(&1));
             assert!(pv.stats.bag.is_empty());
-            run_with_items(&root, &tables, &cat, &uid, afang, "main", &mut pv);
+            let out = run_with_items(&root, &tables, &cat, &uid, afang, "main", &mut pv);
             assert_eq!(pv.stats.tasks.get(&48), Some(&0));
             assert_eq!(pv.stats.event_items.get("耳环").copied().unwrap_or(0), 0);
             assert!(!pv.stats.event_items.contains_key("0"));
@@ -4816,6 +4835,19 @@ mod tests {
             assert_eq!((it.detail, it.particular, it.level, it.series), (7, particular, 1, 0));
             assert_eq!(it.name, name);
             assert_eq!(pv.stats.cash, 100);
+            let shown = tables.item_names.display(name);
+            let expected = match name {
+                "布巾" => "Bố Cân",
+                "铜盔" => "Đồng Khôi",
+                _ => unreachable!(),
+            };
+            assert_eq!(shown, expected);
+            assert_eq!(out.messages, vec![format!("Bạn nhận được [{shown}].")]);
+            let inv = pv.stats.inv_lines(&tables.item_names);
+            assert!(
+                inv.lines().any(|l| l.starts_with("bag 0 ") && l.contains(&shown.replace(' ', "_"))),
+                "{inv}"
+            );
         }
     }
 
@@ -4838,7 +4870,10 @@ mod tests {
 
         let mut pv = grant_view(&tables, 0, 0);
         let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
-        assert_eq!(out.messages, vec!["Bạn nhận được [Giày cỏ]."]);
+        assert_eq!(out.messages, vec!["Bạn nhận được [Thảo Ngoa]."]);
+        let inv = pv.stats.inv_lines(&tables.item_names);
+        assert!(inv.lines().any(|l| l.starts_with("bag 0 ") && l.contains("Thảo_Ngoa")), "{inv}");
+        assert!(!inv.contains("Giày_cỏ"), "{inv}");
         let t = |k: i32| pv.stats.tasks.get(&k).copied();
         assert_eq!(
             (t(1), t(2), t(3), t(4), t(5), t(6)),
@@ -4855,7 +4890,7 @@ mod tests {
         let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut full);
         assert_eq!(full.stats.bag.len(), BAG_CAPACITY);
         assert_eq!(full.stats.tasks.get(&2), Some(&0));
-        assert_eq!(out.messages, vec!["Hành trang đã đầy, không nhận được [Giày cỏ]."]);
+        assert_eq!(out.messages, vec!["Hành trang đã đầy, không nhận được [Thảo Ngoa]."]);
 
         let mut worlds = HashMap::new();
         worlds.insert(53, (50432, 100864));
@@ -4907,6 +4942,52 @@ mod tests {
         );
         assert!(!out.messages.iter().any(|m| m.chars().any(is_han)), "{:?}", out.messages);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_item_overlay_divergent_keys_match_bag_names() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(1);
+        let dir = std::env::temp_dir().join(format!("jx_add_item_divergent_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join("t.lua"),
+            "function main()\n\
+AddItem(0,5,0,1,0,0)\n\
+AddItem(0,5,2,1,0,0)\n\
+AddItem(0,7,6,1,0,0)\n\
+AddItem(0,7,4,1,0,0)\n\
+end\n",
+        )
+        .unwrap();
+        let troot = DataRoot::open(&dir).unwrap();
+        let script = r"\script\t.lua";
+
+        let mut pv = grant_view(&tables, 0, 0);
+        let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
+        let expected = [("草鞋", "Thảo Ngoa"), ("绣鞋", "Tú Ngoa"), ("布巾", "Bố Cân"), ("铜盔", "Đồng Khôi")];
+        let messages: Vec<String> = expected
+            .iter()
+            .map(|(_, vi)| format!("Bạn nhận được [{vi}]."))
+            .collect();
+        assert_eq!(out.messages, messages);
+        assert_eq!(pv.stats.bag.len(), expected.len());
+        let inv = pv.stats.inv_lines(&tables.item_names);
+        for (i, (zh, vi)) in expected.iter().enumerate() {
+            assert_eq!(pv.stats.bag[i].name, *zh);
+            let token = vi.replace(' ', "_");
+            assert!(
+                inv.lines().any(|l| l.starts_with(&format!("bag {i} ")) && l.contains(&token)),
+                "{inv}"
+            );
+        }
+        for old in ["Giày_cỏ", "Giày_thêu", "Khăn_vải", "Đồng_khôi"] {
+            assert!(!inv.contains(old), "{inv}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
