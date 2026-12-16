@@ -1,6 +1,6 @@
 # HANDOFF — JX Online Rewrite (macOS playable build)
 
-Tài liệu bàn giao để nghiệm thu và phát triển sâu tiếp. Cập nhật tại lát M7-playtest (trên HEAD `3f272b2d`),
+Tài liệu bàn giao để nghiệm thu và phát triển sâu tiếp. Cập nhật tại lát M-playtest-recheck (trên HEAD `28b396d78`),
 branch `dev`, repo riêng tư https://github.com/thienan7557/jxonline-rewrite
 
 ---
@@ -133,7 +133,7 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 - `cargo test -p gameserver`: **115 lib + 10 integration passed** (gồm store, protocol persistence, shop, chat, delchar, notes, leveling, travel, timer, overlay)
 - Gate bắt buộc trước khi tuyên bố xong bất kỳ lát nào: `~/harness/gates/verify.sh .` → `PASS`
   (harness cá nhân nằm ngoài repo tại `~/harness/`; CI GitHub cũng chạy cùng bộ test)
-- Playtest tier 1 một lệnh: `bash scripts/playtest/run.sh` (build gameserver, DB tạm `mktemp -d`, `JX_DEV=1` chỉ cho server cổng 0, chạy `smoke.py` qua TCP thật; đã PASS hai lần liên tiếp với DB tạm mới)
+- Playtest tier 1 một lệnh: `bash scripts/playtest/run.sh` (build gameserver, DB tạm `mktemp -d`, `JX_DEV=1` chỉ cho server cổng 0, chạy `smoke.py` qua TCP thật; đã PASS hai lần liên tiếp với DB tạm mới; chạy lại PASS toàn bộ a–i tại HEAD `28b396d78` sau các lát T2-*/M-*, xem `BAO_CAO.md` mục M-playtest-recheck)
 - Mỗi lát UI đều có ảnh chụp thật 800×600 bằng client chạy thật (binary trực tiếp; script chụp
   nằm ngoài repo ở thư mục tạm của máy phát triển — xem mục 7 để tái tạo)
 - Mỗi lát đều qua verifier độc lập khác họ model với bên viết; các verdict FAIL điển hình đã vá:

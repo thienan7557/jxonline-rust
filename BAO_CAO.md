@@ -3911,3 +3911,19 @@ Ghi chú: không có API engine nào thiếu dùng chung hay gọi từ nhánh `
 - Gate `~/harness/gates/verify.sh .`: PASS (chạy ở bước riêng trước commit).
 
 Commit local-only, chưa push.
+
+## M-playtest-recheck — chạy lại playtest một lệnh trên HEAD sau các lát T2-*/M-*
+
+- **HEAD kiểm**: `28b396d78` (nhánh `dev`, ahead origin 72 commit; chỉ commit local, không push).
+- **Môi trường**: `git status` trước chạy chỉ có thư mục untracked sẵn từ trước `Claude outputs/`; `data/server.sqlite` thật không bị script đụng tới — SHA-1 `4ca61607a0d6be01da8bdd71d478597b85e775fb`, mtime `Dec 15 05:00:58 2026`, giữ nguyên trước/sau hai lần chạy. `run.sh` dùng `mktemp -d` + `JX_DB_PATH` cho DB tạm, cổng 0, `JX_DEV=1` chỉ tiến trình server, dọn process/temp qua `trap cleanup EXIT`.
+- **Lần chạy đầu** (`bash scripts/playtest/run.sh`): **PASS toàn bộ** ngay lần đầu, không bước nào fail:
+  - `PASS a` (world 53, pos 50432,100864, series 1, level 1) → `PASS b.1` 梅花鹿 lv1 +45 exp 0→45 → `PASS b.2` 梅花鹿 lv1 +45 exp 45→90 → `PASS b.3` 白猪 lv4 +60 level 1→2 exp 90→50 → `PASS b`
+  - `PASS c` (addexp dev lên level 10, cash 500)
+  - `PASS d` (nhập Đường Môn, warp 25 127424 167520, skills [1,2,43,44,45,46,53]) → `PASS e` (quit/relog giữ world 25, 唐门, cùng tập skills)
+  - `PASS f0` (trap 唐门to成都 tid 0x64a27863, 54 ô) → `PASS f` (warp 11 103168 173856)
+  - `PASS g` (xa phu Thành Đô → Giang Tân warp 20 110400 195392, cash 500→400)
+  - `PASS h` (thuyền phu Giang Tân → Ba Lăng warp 53 57696 100736, cash 400→0)
+  - `PASS i` (梅花鹿 lv1 +27, exp 0→27, level 10→10) → `PASS summary: steps a b c d e f g h i all PASS`
+- **Lần chạy nhắc lại** (DB tạm mới): PASS toàn bộ a–i với kết quả giống (b 3 kill 梅花鹿/梅花鹿/白猪, f0 54 ô, g/h warp và phí 100/400 y nguyên, i +27 exp); script idempotent, không còn tiến trình `gameserver` mồ côi hay temp dir của playtest sót lại.
+- **Phán quyết**: không có hồi quy server thật và không có kỳ vọng playtest nào lệch so với hành vi engine/script hiện tại (các NPC/bản đồ tuyến tier 1 đi qua vẫn trả thoại/menu/phí/warp khớp `smoke.py`; các NPC thoại mới ở T2-*/M-* không chặn tuyến). **Không sửa `scripts/playtest/run.sh`, `smoke.py`, code engine, script, settings hay map** trong lát này.
+- **Kiểm chứng**: `~/harness/gates/verify.sh .` → `[gate] kết quả: PASS`; `cargo test -q --workspace` → RC=0, 0 failed. Chỉ cập nhật tài liệu (`BAO_CAO.md` mục này + dòng trạng thái playtest/HEAD ở `HANDOFF.md`).
