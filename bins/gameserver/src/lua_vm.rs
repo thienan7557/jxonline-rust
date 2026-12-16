@@ -1021,6 +1021,7 @@ struct ScriptCtx<'a> {
     tables: &'a PlayerTables,
     loaded_worlds: &'a HashMap<i32, (i32, i32)>,
     included: HashSet<String>,
+    script_path: String,
     player: &'a mut ScriptPlayerView,
     outcome: ScriptOutcome,
     prepaid: i32,
@@ -1130,13 +1131,14 @@ unsafe fn run_mission_function(
         (st.lib.pushinteger)(st.ptr, index);
         (st.lib.setglobal)(st.ptr, b"PlayerIndex\0".as_ptr() as *const c_char);
     }
-    let (included, outer_mission_id) = {
+    let (included, outer_mission_id, outer_script_path) = {
         let c = &mut *ctx;
         c.mission_call_depth += 1;
         let key = script.trim().replace('/', "\\").to_ascii_lowercase();
         (
             std::mem::replace(&mut c.included, HashSet::from([key])),
             std::mem::replace(&mut c.mission_id, mission_id),
+            std::mem::replace(&mut c.script_path, script.clone()),
         )
     };
     let result = st.exec_chunk(&script, &code).and_then(|()| {
@@ -1157,6 +1159,7 @@ unsafe fn run_mission_function(
     let c = &mut *ctx;
     c.mission_call_depth -= 1;
     c.included = included;
+    c.script_path = outer_script_path;
     c.mission_id = outer_mission_id;
 }
 
@@ -1851,6 +1854,30 @@ lua_cb!(cb_have_item, |ctx, lib, l| {
     1
 });
 
+fn byte_shift(number: i32) -> Option<u32> {
+    (1..=4).contains(&number).then(|| (number as u32 - 1) * 8)
+}
+
+lua_cb!(cb_get_byte, |_ctx, lib, l| {
+    let value = int_arg(lib, l, 1) as i32;
+    let byte = byte_shift(int_arg(lib, l, 2) as i32).map_or(0, |shift| (value & (0xff_i32 << shift)) >> shift);
+    (lib.pushinteger)(l, i64::from(byte));
+    1
+});
+
+lua_cb!(cb_set_byte, |_ctx, lib, l| {
+    let value = int_arg(lib, l, 1) as i32;
+    let byte = (int_arg(lib, l, 3) as i32) & 0xff;
+    let result = byte_shift(int_arg(lib, l, 2) as i32)
+        .map_or(value, |shift| (value & !(0xff_i32 << shift)) | (byte << shift));
+    (lib.pushinteger)(l, i64::from(result));
+    1
+});
+
+lua_cb!(cb_add_note, |_ctx, _lib, _l| {
+    0
+});
+
 lua_cb!(cb_sale, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     ctx.outcome.sale = Some(id);
@@ -2259,10 +2286,25 @@ lua_cb!(cb_revival_all_npc, |ctx, _lib, _l| {
     0
 });
 
+fn include_vpath(root: &DataRoot, script_path: &str, include: &str) -> String {
+    if include.starts_with(['\\', '/']) {
+        return include.to_string();
+    }
+    let script = script_path.trim().replace('/', "\\");
+    let dir = script.rsplit_once('\\').map_or("", |(dir, _)| dir);
+    let local = format!("{dir}\\{}", include.replace('/', "\\"));
+    if root.exists(&local) {
+        local
+    } else {
+        include.to_string()
+    }
+}
+
 lua_cb!(cb_include, |ctx, lib, l| {
-    let Some(vpath) = read_str(lib, l, 1) else {
+    let Some(raw) = read_str(lib, l, 1) else {
         return 0;
     };
+    let vpath = include_vpath(ctx.root, &ctx.script_path, &raw);
     let key = vpath.trim().replace('/', "\\").to_ascii_lowercase();
     if !ctx.included.insert(key) {
         return 0;
@@ -2338,6 +2380,10 @@ fn register_jx_api(st: &LuaState) {
         ("AddItem", cb_add_item),
         ("DelItem", cb_del_item),
         ("HaveItem", cb_have_item),
+        ("GetItemCount", cb_have_item),
+        ("GetByte", cb_get_byte),
+        ("SetByte", cb_set_byte),
+        ("AddNote", cb_add_note),
         ("Sale", cb_sale),
         ("OpenBox", cb_open_box),
         ("SetTimer", cb_set_timer),
@@ -2442,6 +2488,7 @@ pub fn run_script_with_env(
         tables,
         loaded_worlds,
         included: HashSet::new(),
+        script_path: script_vpath.to_string(),
         player,
         outcome: ScriptOutcome::default(),
         prepaid: 0,
@@ -5998,6 +6045,181 @@ mod tests {
         let bytes = root.read(timer_head).expect("TimerHead.lua included by the flower obj");
         assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "{timer_head}: UTF-8 BOM expected");
         assert!(std::str::from_utf8(&bytes[3..]).is_ok(), "{timer_head}: UTF-8 body expected");
+    }
+
+    #[test]
+    fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
+        const NOT_YET_COVERED: &[(i32, &str)] = &[
+            (11, "Thành Đô: script thoại còn thiếu"),
+            (13, "Nga Mi: script thoại còn thiếu"),
+            (25, "Đường Môn: script thoại còn thiếu"),
+            (49, "Thiên Nhẫn: script thoại còn thiếu"),
+            (59, "Thiên Vương: file con Include còn thiếu"),
+            (61, "Thiên Vương đại điện: file con Include còn thiếu"),
+            (62, "Thiên Vương tẩm cung: file con Include còn thiếu"),
+            (81, "Võ Đang: file con Include còn thiếu"),
+            (85, "Võ Đang Thập Phương điện: file con Include còn thiếu"),
+            (86, "Võ Đang Phụ Mẫu điện: file con Include còn thiếu"),
+            (87, "Võ Đang Long Hổ điện: file con Include còn thiếu"),
+            (91, "động Kê Quán: file con Include còn thiếu"),
+            (103, "Thiếu Lâm: script thoại còn thiếu"),
+            (115, "Cái Bang: script thoại còn thiếu"),
+            (131, "Côn Lôn: script thoại còn thiếu"),
+            (154, "Thúy Yên: script thoại còn thiếu"),
+            (183, "Ngũ Độc: script thoại còn thiếu"),
+        ];
+        const CITIES: &[i32] = &[1, 20, 37, 54, 55, 78, 80, 101];
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let templates = NpcTemplateTable::load(&root);
+        let mut maps = Vec::new();
+        let mut worlds = HashMap::new();
+        for slot in crate::world::load_worlds(&root) {
+            let Some(map) = crate::region::load_map(&root, &slot) else { continue };
+            worlds.insert(slot.id, (map.spawn_x, map.spawn_y));
+            maps.push(map);
+        }
+        for (id, reason) in NOT_YET_COVERED {
+            assert!(worlds.contains_key(id), "world {id} ({reason}) is no longer loaded; drop it from the list");
+            assert!(!CITIES.contains(id), "world {id} is in scope and cannot be excluded");
+        }
+        let mut scripts: BTreeMap<String, (String, i32)> = BTreeMap::new();
+        let mut city_scripts = std::collections::BTreeSet::new();
+        for map in &maps {
+            if NOT_YET_COVERED.iter().any(|(id, _)| *id == map.id) {
+                continue;
+            }
+            let npcs = crate::combat::build_npcs(&root, std::slice::from_ref(map), &templates);
+            for npc in npcs.iter().filter(|n| n.kind == 3 && !n.script.is_empty()) {
+                let key = npc.script.replace('/', "\\").to_ascii_lowercase();
+                if CITIES.contains(&map.id) {
+                    city_scripts.insert(key.clone());
+                }
+                scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
+            }
+        }
+        assert_eq!(city_scripts.len(), 308, "distinct talker scripts in the loaded cities and towns");
+        let mut failures = Vec::new();
+        for (key, (script, world)) in &scripts {
+            let bytes = match root.read(script) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    failures.push(format!("world {world} {script}: {e}"));
+                    continue;
+                }
+            };
+            if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && std::str::from_utf8(&bytes[3..]).is_err() {
+                failures.push(format!("world {world} {script}: BOM with a non UTF-8 body"));
+            }
+            let mut pv = grant_view(&tables, 0, 0);
+            pv.world = *world;
+            match run_script(&root, &tables, &worlds, script, "main", &mut pv) {
+                Ok(out) if city_scripts.contains(key) && out.dialog.is_none() && out.sale.is_none() => {
+                    failures.push(format!("world {world} {script}: main produced neither dialog nor shop"));
+                }
+                Ok(_) => {}
+                Err(e) => failures.push(format!("world {world} {script}: {e}")),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    fn says(root: &DataRoot, tables: &PlayerTables, script: &str, pv: &mut ScriptPlayerView) -> String {
+        match run_script(root, tables, &HashMap::new(), script, "main", pv).unwrap().dialog {
+            Some(LuaDialog::Select { text, .. }) => text,
+            other => panic!("expected Say output, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_byte_and_set_byte_follow_the_original_int32_layout() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "bytes",
+            &[(
+                "script/bytes.lua",
+                "function main()\n\
+                 local v = 0x04030201\n\
+                 local out = {GetByte(v, 1), GetByte(v, 2), GetByte(v, 3), GetByte(v, 4),\n\
+                   GetByte(v, 0), GetByte(v, 5), GetByte(-1, 1), GetByte(-1, 4),\n\
+                   SetByte(v, 1, 10), SetByte(v, 2, 127), SetByte(v, 3, 0), SetByte(v, 4, 5),\n\
+                   SetByte(v, 0, 9), SetByte(v, 5, 9), SetByte(0, 1, 0x1ff), SetByte(0, 4, 255)}\n\
+                 Say(table.concat(out, ','), 0)\n\
+                 end\n",
+            )],
+        );
+        let mut pv = grant_view(&tables, 0, 0);
+        assert_eq!(
+            says(&root, &tables, r"\script\bytes.lua", &mut pv),
+            "1,2,3,4,0,0,255,-1,67305994,67337985,67109377,84083201,67305985,67305985,255,-16777216"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn get_item_count_reports_task_items_by_id() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "itemcount",
+            &[(
+                "script/count.lua",
+                "function main()\n\
+                 local before = GetItemCount(351)\n\
+                 AddEventItem(351) AddEventItem(351) AddEventItem(352)\n\
+                 local both = GetItemCount(351)\n\
+                 DelItem(351)\n\
+                 Say(before..','..both..','..GetItemCount(351)..','..GetItemCount(352)..','..GetItemCount(), 0)\n\
+                 end\n",
+            )],
+        );
+        let mut pv = grant_view(&tables, 0, 0);
+        assert_eq!(says(&root, &tables, r"\script\count.lua", &mut pv), "0,2,1,1,0");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn add_note_is_client_only_and_changes_no_server_state() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "addnote",
+            &[(
+                "script/note.lua",
+                "function main()\nAddNote('ghi chep')\nAddNote(12, 1)\nAddNote()\nend\n",
+            )],
+        );
+        let mut pv = grant_view(&tables, 0, 77);
+        let before = format!("{:?}", pv.stats);
+        let out = run_script(&root, &tables, &HashMap::new(), r"\script\note.lua", "main", &mut pv).unwrap();
+        assert!(out.dialog.is_none() && out.messages.is_empty() && out.warped.is_none());
+        assert_eq!(format!("{:?}", pv.stats), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "relinclude",
+            &[
+                (
+                    "script/town/npc/main.lua",
+                    "Include('child.lua')\nInclude('\\\\script\\\\town\\\\shared.lua')\nInclude('rootonly.lua')\n\
+                     function main()\nSay(child_text()..nested_text()..shared_text()..root_text(), 0)\nend\n",
+                ),
+                ("script/town/npc/child.lua", "Include('nested.lua')\nfunction child_text() return 'child,' end\n"),
+                ("script/town/npc/nested.lua", "function nested_text() return 'nested,' end\n"),
+                ("script/town/shared.lua", "function shared_text() return 'shared' end\n"),
+                ("child.lua", "function child_text() return 'root,' end\n"),
+                ("rootonly.lua", "function root_text() return ',rootonly' end\n"),
+            ],
+        );
+        let mut pv = grant_view(&tables, 0, 0);
+        assert_eq!(says(&root, &tables, r"\script\town\npc\main.lua", &mut pv), "child,nested,shared,rootonly");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

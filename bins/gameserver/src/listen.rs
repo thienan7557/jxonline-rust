@@ -6032,6 +6032,83 @@ mod tests {
     }
 
     #[test]
+    fn city_boatman_of_jiangjin_speaks_vietnamese_through_the_overlay_and_can_be_declined() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[20]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let script = r"\script\西南北区\江津村\职能npc\西南北区--江津村-码头船夫对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 20, script);
+        let mut s = enter_with(&world, "cityboat", 0, 0);
+        with_role(&world, "cityboat", |r| {
+            r.stats.level = 10;
+            r.stats.cash = 1234;
+            r.world = 20;
+            r.x = nx;
+            r.y = ny;
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Phu thuyền: Muốn đi thuyền đến đâu vậy?\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Đi thuyền\n") && out.contains("dlg_opt 1 Không đi\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.contains("dlg_text Phu thuyền: Không có bạc thì chẳng đi đâu được!\n"), "{out}");
+        assert!(out.ends_with("ok choose\n") && !out.contains("warp "), "{out}");
+        with_role(&world, "cityboat", |r| assert_eq!((r.world, r.x, r.y, r.stats.cash), (20, nx, ny, 1234)));
+    }
+
+    #[test]
+    fn city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[37]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let smith = r"\script\中原北区\汴京\汴京\npc\汴京_铁匠2对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 37, smith);
+        let mut s = enter_with(&world, "citysmith", 0, 0);
+        with_role(&world, "citysmith", |r| {
+            r.stats.cash = 4321;
+            r.world = 37;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "citysmith", |r| (r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()));
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Đại hạ giá đây vào xem nhanh nào!\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Nhân tiện ghé qua thôi\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = command("choose 1", &mut s, &world);
+        assert!(out.contains("dlg_close\n") && out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        with_role(&world, "citysmith", |r| assert_eq!(r.active_sale, None));
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        with_role(&world, "citysmith", |r| {
+            assert_eq!(r.active_sale, Some(7));
+            assert_eq!((r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()), before);
+        });
+
+        let coach = r"\script\中原北区\汴京\汴京\npc\汴京_驿站车夫对话.lua";
+        let (cid, cx, cy) = world
+            .npcs
+            .lock()
+            .expect("npcs")
+            .iter()
+            .find(|n| n.world == 37 && n.kind == 3 && n.script == coach)
+            .map(|n| (n.id, n.x, n.y))
+            .expect("Bianjing coachman instance");
+        with_role(&world, "citysmith", |r| {
+            r.x = cx;
+            r.y = cy;
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {cid}"), strict);
+        assert!(out.contains("dlg_text Muốn ngồi xe đi đâu? \n"), "{out}");
+        assert!(out.contains("dlg_opt 3 Không cần đâu\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 3", strict);
+        assert!(out.contains("dlg_text Có tiền thì hãy quay lại nhé! \n"), "{out}");
+        assert!(out.ends_with("ok choose\n") && !out.contains("warp "), "{out}");
+        with_role(&world, "citysmith", |r| assert_eq!((r.world, r.x, r.y, r.stats.cash), (37, cx, cy, 4321)));
+    }
+
+    #[test]
     fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[53, 115]);

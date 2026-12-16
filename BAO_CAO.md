@@ -2841,3 +2841,105 @@ Commit local-only, chưa push.
 - `lua_vm::tests::set_fight_state_normalizes_to_bool_and_set_cur_camp_rejects_negative_caller`: thêm `SetFightState(0.5) -> 1`, `SetFightState(-0.5) -> 1`, `SetFightState(nil) -> 0`, `SetFightState() -> 0`; các ca `2/0/-3` và `SetCurCamp` giữ nguyên xanh.
 
 Commit local-only, chưa push.
+
+## T2-cities — smoke hội thoại NPC ở các thành và trấn đã nạp
+
+### Phạm vi
+
+`WorldSet.ini` hiện có **60 slot**, 56 slot có `.wor`, 55 map có thư mục region. Tập world của lát này là 8 thành/thị trấn/thôn đã nạp và có NPC thoại: **1** Phượng Tường, **20** Giang Tân, **37** Biện Kinh, **54** Nam Nhạc, **55** Đào Hoa Nguyên, **78** Tương Dương, **80** Dương Châu, **101** Đạo Hương. Không tính: 53 Ba Lăng, 25 Đường Môn, 11 Thành Đô (loại theo phạm vi giao), map nhà môn phái và map con trainer, Hành Sơn phái (56/57/58), đảo/hang/mê cung/mật đạo (68, 69, 79, 91…), và 100 Chu Tiên trấn (không có thư mục region nên không có NPC).
+
+NPC talker = `NpcInstance` do `combat::build_npcs` dựng từ `load_map`, `kind == 3`, có script path (đúng điều kiện của lệnh `talk`).
+
+### Kiểm kê trước / sau
+
+Chạy `main()` từng script distinct qua `run_script` trên `data/server`, nhân vật mặc định như M-obj4. Trước = HEAD `609fad6ac`, trước mọi thay đổi.
+
+| World | Distinct script | OK trước | File thiếu | Include file con thiếu | OK sau | Lỗi sau |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 Phượng Tường | 56 | 0 | 56 | 0 | 56 | 0 |
+| 20 Giang Tân | 23 | 21 | 0 | 2 | 23 | 0 |
+| 37 Biện Kinh | 61 | 0 | 61 | 0 | 61 | 0 |
+| 54 Nam Nhạc | 15 | 15 | 0 | 0 | 15 | 0 |
+| 55 Đào Hoa Nguyên | 7 | 7 | 0 | 0 | 7 | 0 |
+| 78 Tương Dương | 57 | 57 | 0 | 0 | 57 | 0 |
+| 80 Dương Châu | 60 | 60 | 0 | 0 | 60 | 0 |
+| 101 Đạo Hương | 36 | 0 | 36 | 0 | 36 | 0 |
+| **Hợp (bỏ trùng giữa các world)** | **308** | **160** | **146** | **2** | **308** | **0** |
+
+Cả 146 file thiếu đều có ở server1 cùng đường dẫn. Chạy thử bản chuyển mã thô (chưa cắt gì) cho thấy lớp lỗi thứ hai nằm sau "file thiếu": helper của Include chưa có (`tiejiang_city`, `store_sel_extend`, `default_talk`, `CityStationCommon`, `gsoldier_entance`, `learn`…), hook sự kiện (`allbrother_0801_*`, `nt_*`, nhánh nhiệm vụ mới), hàm engine chưa đăng ký (`GetByte`, `SetByte`, `AddNote`, `GetItemCount`) và hàm chỉ có ở engine server1 (`GetLocalDate`, `IncludeLib`). Tất cả đã xử lý theo bảng dưới.
+
+### File đã thêm (160 file, UTF-8 + BOM, CRLF)
+
+- **146 script NPC** thiếu của world 1/37/101, đúng đường dẫn trong `Region_S`. Giải mã theo từng đoạn như M-obj3 (comment GB18030 nếu strict decode được, literal TCVN3 → Unicode; byte `0x85/0x93/0x94` theo cp1252 `…“”`); bỏ marker `<#>` của server1.
+- **4 file con Include** của Giang Tân: `tmnpc13/tmnpc13_default.lua`, `tmnpc13/tmnpc13_utask_54.lua`, `tmnpc14/tmnpc14_default.lua`, `tmnpc14/tmnpc14_utask_54.lua` (nguyên từ server1; hai script cha trong repo không sửa).
+- **10 helper `script/global/`** viết gọn từ file server1 cùng đường dẫn, chỉ giữ phần thoại chạy được: `global_tiejiang.lua`, `global_zahuodian.lua`, `map_helper.lua`, `dicegame.lua`, `路人_衙门卫兵.lua`, `零贩功能.lua`, `钱庄功能.lua`, `送信任务.lua`, `洗pk的衙役.lua`, `各派接引弟子/轻功_武师模板.lua`. Trước lát này không script nào trong repo tham chiếu 10 file này.
+
+File Lua trong repo: 957 → **1117**. Không sửa `Region_S`, `NpcS`, settings, map, và không sửa script nào đã có sẵn.
+
+### Từng chỗ cắt / adapt
+
+| Script | Cắt hoặc đổi | Giữ lại |
+|---|---|---|
+| `global_tiejiang.lua` (4 thợ rèn) | `DailogClass`, activity/EventSys, cửa hàng tinh lực, đúc, khảm nạm, đồ hỏng, nhiệm vụ Sơ nhập, trung thu | câu thoại, lựa chọn do script NPC truyền vào, `Giao dịch/yes`, đóng |
+| `global_zahuodian.lua` (3 tạp hoá) | cửa hàng theo ngày/sự kiện, `zboss` | `Giao dịch`, đóng |
+| `map_helper.lua` (8 script, lính cổng thành PT + BK) | Phong Vân Luận Kiếm, thủ thành, `skill_help` (`GetLastFactionNumber`), activity | câu chào, `map_help` nguyên bảng khu luyện công, `Tán gẫu` → `default_talk` của từng lính |
+| `dicegame.lua` (2 chủ sòng) | đặt cược (`AskClientForNumber`, `OpenDice`) | câu chào, `help` |
+| `路人_衙门卫兵.lua` (3 script) | nhánh sự kiện xuân | gọi `main_former` của từng NPC |
+| `零贩功能.lua` (2 dược phiến) | `dofile`, `DailogClass`, mọi món theo sự kiện/đổi đồ | `Sale(151)`, đóng |
+| `钱庄功能.lua` (2 tiền trang) | `dofile`, hồng bao | thoại `main_proc` theo giới tính, đóng |
+| `送信任务.lua` (2 dịch quan) | Tín sứ, đồng hành, **nhiệm vụ đưa thư** (cần `GetGameTime` cho thời gian chờ 2 giờ; bỏ riêng cooldown sẽ thành vòng farm 500 lượng) | câu chào, đóng |
+| `洗pk的衙役.lua` (nha dịch BK) | tự thú/thăm tù (`GetPK`, `DisabledTeam`, `FuYuan_*`, map 208), `LeaveTeam` | câu chào, `SetFightState(0)`, đóng |
+| `轻功_武师模板.lua` (võ sư Đạo Hương) | activity, nhiệm vụ thịt, chuyển kỹ năng ngũ hành, **nhánh GM phát vật phẩm khi `GetExtPoint(7)==320`** | khinh công: `education_fly` (đọc lại `GetTask(32)` vì mỗi callback chạy state mới), `yes`, `task_convert` |
+| `seasonnpc.lua` (Dã Tẩu) | toàn bộ chuỗi nhiệm vụ tasklink (~54 KB, `IncludeLib`, bảng task) | một câu "chưa mở" do người port viết, đóng |
+| `路人_礼官.lua` (Lễ Quan) | toàn bộ menu sự kiện (~21 KB, hơn 70 Include, `dofile`) | một câu "chưa có hoạt động" do người port viết, đóng |
+| `路人_武林盟传人.lua` | phúc duyên, danh vọng, bang chiến, map sự kiện | câu chào, `OnAbout` (giải thích phúc duyên), đóng |
+| `算命先生.lua` | Include `repute_head`; nhánh trả tiền xem danh vọng bị chặn trước `Pay` khi chưa có `GetRepute` | menu gốc |
+| 3 xa phu (PT `CurStation=1`, BK `4`, Đạo Hương `13`) | `CityStationCommon`/`NewcomerStationCommon` và các mục phụ | menu trạm theo mẫu Thành Đô; Đạo Hương giữ kiểm cấp 5 |
+| 10 đệ tử tiếp dẫn Đạo Hương | template server1 (7+ Include, tên phái pinyin) | `Include` script tuyển cùng phái của Ba Lăng trong repo (ở server1 hai thôn cũng dùng chung template) |
+| thuyền phu PT, BK1, BK2 | mục cấp ≥50 `go_thd` (Đào Hoa đảo), `vantieu` (PT); Include autohang/activity | `WharfFun`, `OnCancel` |
+| 2 dược điếm PT, BK | Include event teacherday + config, `refine`/`brew` | menu `Giao dịch` (`Sale(99, 1)` như server1) |
+| dược điếm Đạo Hương | Include nhiệm vụ mới, mục `yboss`; `GetRestSec(6)` → `floor(GetRestTime()/FramePerSec)` khi `GetTimerId()==6` | toàn bộ nhiệm vụ Xạ Hương Hổ Cốt Cao |
+| tạp hoá Đạo Hương | Include nhiệm vụ mới | main + `Sale(90)` |
+| Tướng Quốc tự, Anh Tử (BK), trà điếm (Đạo Hương), hàng thịt (PT), tiêu cục (PT) | Include + khối hook `allbrother_0801_*` | thoại gốc |
+| tiêu cục, Sầm Hùng, A Ngưu (PT) | nhánh `branch_*` của hệ nhiệm vụ mới + Include | thoại gốc |
+| Phó Nam Băng (BK) | nhánh `funanbing` + Include; `nt_getTask/nt_setTask` → `GetTask/SetTask` | nhiệm vụ Kim Lăng Xuân |
+| kỹ nữ 1, Trần Tam Bảo (BK) | Include + nhánh `task_level50_*`, `nt_getCamp` | thoại gốc, nhánh task 330 |
+| Thuý Thuý (PT) | nhánh sự kiện 08/03/2008 (`GetLocalDate`) + Include | thoại gốc |
+| Tiểu Lan, Tiểu Long (Đạo Hương) | Include `itemhead`, `RndItemProp`/`GetLucky` (đồ thưởng không có dòng thuộc tính); `AddRepute` + thông báo chỉ chạy khi hàm tồn tại | nhiệm vụ, `AddItem` |
+| Bạch công tử, Lưu viên ngoại (BK) | nhánh cần danh vọng chỉ mở khi `GetRepute`/`GetReputeLevel`/`GetGameTime`/`AddRepute` tồn tại; Include `repute_head` | thoại mặc định và phần nhiệm vụ còn lại |
+| ăn mày BK | `(2 ^ n) * 100` bọc `floor` (Lua 5.4 trả float, nhãn hiện `100.0`) | nhiệm vụ Kiếp Phú Tế Bần |
+| Tô Trung (Đạo Hương) | `MsgPlayer` (lỗi chính tả ở server1) → `Msg2Player` | nguyên |
+| `infocenter.lua` (Đạo Hương) | Include `infocenter_head` | nguyên |
+
+### Engine (`lua_vm.rs`)
+
+- `GetByte(v, n)`, `SetByte(v, n, b)` theo `LuaGetByte`/`LuaSetByte` (`shared/Core/Src/ScriptFuns.cpp:119-153`): số nguyên 32 bit có dấu, `n` 1..4, ngoài khoảng thì trả 0 / trả nguyên giá trị; byte 4 dịch số học nên `GetByte(-1, 4) = -1`.
+- `AddNote(...)` theo `LuaAddNote` (`ScriptFuns.cpp:739`): bản gốc chỉ gửi `UI_NOTEINFO` cho client, không đổi state server ⇒ no-op (protocol hiện chưa có UI note).
+- `GetItemCount(id)` theo `LuaGetTaskItemCount` (`ScriptFuns.cpp:1607`): đếm event item theo id, dùng chung callback đếm với `HaveItem`.
+- `Include` đường dẫn tương đối: tìm trong thư mục của script đang chạy trước (bản gốc ghép với cwd = thư mục script, `ScriptFuns.cpp:916`); không có thì giữ hành vi cũ là tính từ gốc data (header Tống Kim đang nằm ở gốc `data/server` và test mission phụ thuộc điều này).
+
+### Test
+
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Mọi script phải tồn tại và `main` trả `Ok`; riêng 308 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`).
+- Engine: `get_byte_and_set_byte_follow_the_original_int32_layout`, `get_item_count_reports_task_items_by_id`, `add_note_is_client_only_and_changes_no_server_state`, `relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root`.
+- Giao thức, NPC thật: `listen::tests::city_boatman_of_jiangjin_speaks_vietnamese_through_the_overlay_and_can_be_declined` (world 20, script Hán gốc, câu và nhãn ra tiếng Việt qua `overlay.tsv`, chọn “Không đi”); `listen::tests::city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol` (world 37, script port vốn đã là tiếng Việt nên khẳng định đúng nội dung gốc, không qua khoá overlay; thợ rèn đóng thoại rồi mở shop 7, xa phu chọn “Không cần đâu”; tiền/vị trí không đổi).
+- Hồi quy: không đổi kỳ vọng của test cũ nào.
+
+### Còn lại đã biết
+
+World ngoài phạm vi, số script thoại distinct còn lỗi (đo sau lát này, chưa sửa):
+
+| World | Lỗi / distinct | Nguyên nhân |
+|---|---:|---|
+| 11 Thành Đô | 59 / 65 | file thiếu (trước lát 64; 5 file dùng chung với PT/BK đã có). Các lát trước chỉ test thoại xa phu |
+| 25 Đường Môn | 8 / 8 | file thiếu |
+| 13 Nga Mi, 49 Thiên Nhẫn | 10 / 11, 8 / 9 | file thiếu (chỉ trainer đã có) |
+| 103 Thiếu Lâm, 115 Cái Bang, 131 Côn Lôn, 154 Thúy Yên, 183 Ngũ Độc | 7/7, 9/10, 10/11, 8/8, 5/5 | file thiếu |
+| 59, 61, 62 Thiên Vương | 7/14, 1/1, 1/1 | file con của `Include` tương đối chưa port (`*_Default` nil) |
+| 81, 85, 86, 87 Võ Đang; 91 Kê Quán động | 3/6, 1/1, 1/1, 1/1; 1/1 | như trên |
+
+Trong phạm vi, `main` chạy nhưng chức năng chưa đầy đủ: Dã Tẩu, Lễ Quan, phúc duyên, đưa thư, tự thú PK, cược xúc xắc, Đào Hoa đảo từ thuyền phu, truy nã ở nha môn (`OpenAllTask`…, hiện không tới được vì server1 đã comment đường vào), danh vọng (`AddRepute`/`GetRepute`/`ReturnRepute`), `AddOwnExp` (ăn mày PT, nhánh server1 đã comment). Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/vật phẩm và callback sâu chưa được phủ hết.
+
+Ghi nhận dữ liệu nguồn: các dược điếm ở server1 đã bị chủ server đó đổi shop sang `Sale(99, 1)` (comment trong file ghi giá trị cũ 12/9/91); lát này giữ nguyên như server1.
+
+`HANDOFF.md` không sửa: không có câu nào nói hội thoại các thành phố chưa kiểm chứng. Commit local-only, chưa push.
