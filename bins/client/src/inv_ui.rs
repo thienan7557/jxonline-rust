@@ -32,6 +32,24 @@ pub const INV_EQUIP_CELL: f32 = 32.0;
 pub const INV_EQUIP_STEP_X: f32 = 34.0;
 pub const INV_EQUIP_STEP_Y: f32 = 36.0;
 
+pub const BOX_CAPACITY: usize = 60;
+pub const BOX_PANEL_LEFT: f32 = 346.0;
+pub const BOX_PANEL_TOP: f32 = 40.0;
+pub const BOX_PANEL_W: f32 = 214.0;
+pub const BOX_PANEL_H: f32 = 474.0;
+pub const BOX_SPRITE_H: f32 = 454.0;
+pub const BOX_GRID_ORIGIN_X: f32 = 35.0;
+pub const BOX_GRID_ORIGIN_Y: f32 = 40.0;
+pub const BOX_COLS: usize = 6;
+pub const BOX_CELL: f32 = 24.0;
+
+pub fn box_cell_pos(idx: usize) -> (f32, f32) {
+    (
+        BOX_GRID_ORIGIN_X + (idx % BOX_COLS) as f32 * BOX_CELL,
+        BOX_GRID_ORIGIN_Y + (idx / BOX_COLS) as f32 * BOX_CELL,
+    )
+}
+
 pub fn inv_bag_cell_pos(idx: usize) -> (f32, f32) {
     (
         INV_BAG_ORIGIN_X + (idx % 6) as f32 * INV_BAG_CELL,
@@ -121,6 +139,28 @@ pub fn bag_click_equips(item: &ClientItem) -> bool {
     is_equippable_detail(item.detail)
         && !icon.starts_with(r"\spr\item\medecine\")
         && !icon.ends_with(r"\special\月饼.spr")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemClickAction {
+    Use(u32),
+    Equip(u32),
+    BoxPut(u32),
+    BoxGet(u32),
+}
+
+pub fn bag_click_action(item: &ClientItem, box_open: bool) -> ItemClickAction {
+    if box_open {
+        ItemClickAction::BoxPut(item.uid)
+    } else if bag_click_equips(item) {
+        ItemClickAction::Equip(item.uid)
+    } else {
+        ItemClickAction::Use(item.uid)
+    }
+}
+
+pub fn box_click_action(item: &ClientItem) -> ItemClickAction {
+    ItemClickAction::BoxGet(item.uid)
 }
 
 pub fn equip_slot_for_detail(detail: u8) -> usize {
@@ -321,6 +361,127 @@ pub struct InventoryState {
     pub pending_use: Option<u32>,
     pub pending_unequip: Option<usize>,
     pub pending_drop: Option<u32>,
+    pub box_open: bool,
+    pub box_cash: i64,
+    pub box_items: Vec<ClientItem>,
+    pub box_ready: bool,
+    pub box_hovered: Option<usize>,
+    pub pending_box_put: Option<u32>,
+    pub pending_box_get: Option<u32>,
+    pub pending_box_cash_put: Option<i32>,
+    pub pending_box_cash_get: Option<i32>,
+}
+
+impl InventoryState {
+    pub fn apply_box_protocol_line(&mut self, msg: &str) -> bool {
+        if let Some(rest) = msg.strip_prefix("box ") {
+            let Ok(cash) = rest.trim().parse::<i64>() else {
+                return false;
+            };
+            self.box_open = true;
+            self.box_cash = cash.max(0);
+            self.box_items.clear();
+            self.box_ready = false;
+            self.box_hovered = None;
+            return true;
+        }
+        if let Some(rest) = msg.strip_prefix("boxitem ") {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if fields.len() < 17 {
+                return false;
+            }
+            let Ok(idx) = fields[0].parse::<usize>() else {
+                return false;
+            };
+            let Some(item) = ClientItem::parse_fields(&fields[1..]) else {
+                return false;
+            };
+            if !self.box_open {
+                return false;
+            }
+            if idx < self.box_items.len() {
+                self.box_items[idx] = item;
+            } else {
+                self.box_items.push(item);
+            }
+            return true;
+        }
+        if msg == "box_end" {
+            if self.box_open {
+                self.box_ready = true;
+            }
+            return true;
+        }
+        if msg.starts_with("dlg_text ")
+            || msg == "dlg_end"
+            || msg == "dlg_close"
+            || msg.starts_with("warp ")
+        {
+            self.close_box();
+        }
+        false
+    }
+
+    pub fn close_box(&mut self) {
+        self.box_open = false;
+        self.box_cash = 0;
+        self.box_items.clear();
+        self.box_ready = false;
+        self.box_hovered = None;
+        self.pending_box_put = None;
+        self.pending_box_get = None;
+        self.pending_box_cash_put = None;
+        self.pending_box_cash_get = None;
+    }
+
+    pub fn request_box_put(&mut self, uid: u32) -> bool {
+        if !self.box_open {
+            return false;
+        }
+        self.pending_box_put = Some(uid);
+        true
+    }
+
+    pub fn request_box_get(&mut self, uid: u32) -> bool {
+        if !self.box_open {
+            return false;
+        }
+        self.pending_box_get = Some(uid);
+        true
+    }
+
+    pub fn request_box_cash_put(&mut self, cash: i32) -> bool {
+        if !self.box_open || cash <= 0 {
+            return false;
+        }
+        self.pending_box_cash_put = Some(cash);
+        true
+    }
+
+    pub fn request_box_cash_get(&mut self) -> bool {
+        if !self.box_open || self.box_cash <= 0 || self.box_cash > i32::MAX as i64 {
+            return false;
+        }
+        self.pending_box_cash_get = Some(self.box_cash as i32);
+        true
+    }
+
+    pub fn take_box_commands(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(uid) = self.pending_box_put.take() {
+            out.push(format!("boxput {uid}"));
+        }
+        if let Some(uid) = self.pending_box_get.take() {
+            out.push(format!("boxget {uid}"));
+        }
+        if let Some(amt) = self.pending_box_cash_put.take() {
+            out.push(format!("boxcashput {amt}"));
+        }
+        if let Some(amt) = self.pending_box_cash_get.take() {
+            out.push(format!("boxcashget {amt}"));
+        }
+        out
+    }
 }
 
 #[derive(Component)]
@@ -376,6 +537,60 @@ pub enum InvTipLineKind {
 
 #[derive(Component)]
 pub struct InvTipLine(pub InvTipLineKind);
+
+#[derive(Component)]
+pub struct BoxPanel;
+
+#[derive(Component)]
+pub struct BoxSlotBtn(pub usize);
+
+#[derive(Component)]
+pub struct BoxSlotIcon(pub usize);
+
+#[derive(Component)]
+pub struct BoxCashPutBtn;
+
+#[derive(Component)]
+pub struct BoxCashGetBtn;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BoxTextKind {
+    Header,
+    Cash,
+    PlayerCash,
+    Info,
+    Hint,
+}
+
+#[derive(Component)]
+pub struct BoxTextTag(pub BoxTextKind);
+
+fn spawn_box_text(
+    panel: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    kind: BoxTextKind,
+    top: f32,
+    size: f32,
+    color: Color,
+) {
+    panel.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(24.0),
+            top: Val::Px(top),
+            width: Val::Px(168.0),
+            height: Val::Px(14.0),
+            align_items: AlignItems::Center,
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        Text::new(""),
+        txt_nowrap(),
+        TextFont { font: font.clone().into(), font_size: FontSize::Px(size), ..default() },
+        TextColor(color),
+        BoxTextTag(kind),
+    ));
+}
 
 pub fn spawn_inventory_panel(
     commands: &mut Commands,
@@ -693,10 +908,116 @@ pub fn spawn_inventory_panel(
             tip.spawn((
                 Text::new(""),
                 wrap,
-                TextFont { font: font.into(), font_size: FontSize::Px(11.0), ..default() },
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
                 TextColor(TEXT_GOLD),
                 InvTipLine(InvTipLineKind::ActiveHint),
             ));
+        });
+
+    commands
+        .spawn((
+            crate::GameUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(BOX_PANEL_LEFT),
+                top: Val::Px(BOX_PANEL_TOP),
+                width: Val::Px(BOX_PANEL_W),
+                height: Val::Px(BOX_PANEL_H),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            GlobalZIndex(22),
+            UiBlocker,
+            BoxPanel,
+        ))
+        .with_children(|panel| {
+            spawn_ui_sprite_full(
+                panel,
+                files,
+                images,
+                "\\spr\\Ui3\\道具\\daojumianban.spr",
+                0.0,
+                0.0,
+                BOX_PANEL_W,
+                BOX_SPRITE_H,
+            );
+
+            spawn_box_text(panel, &font, BoxTextKind::Header, 288.0, 10.0, TEXT_GOLD);
+            spawn_box_text(panel, &font, BoxTextKind::Cash, 305.0, 10.0, TEXT_GOLD);
+            spawn_box_text(panel, &font, BoxTextKind::PlayerCash, 321.0, 10.0, TEXT_GOLD);
+            spawn_box_text(panel, &font, BoxTextKind::Info, 338.0, 10.0, TEXT_MAIN);
+            spawn_box_text(panel, &font, BoxTextKind::Hint, 354.0, 9.0, TEXT_MUTED);
+
+            for idx in 0..BOX_CAPACITY {
+                let (left, top) = box_cell_pos(idx);
+                panel
+                    .spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(left),
+                            top: Val::Px(top),
+                            width: Val::Px(BOX_CELL),
+                            height: Val::Px(BOX_CELL),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BackgroundColor(BG_CARD),
+                        BorderColor::all(BORDER_DIM),
+                        BoxSlotBtn(idx),
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn((
+                            ImageNode::default(),
+                            Node {
+                                width: Val::Px(BOX_CELL - 5.0),
+                                height: Val::Px(BOX_CELL - 5.0),
+                                ..default()
+                            },
+                            Visibility::Hidden,
+                            BoxSlotIcon(idx),
+                        ));
+                    });
+            }
+
+            for (left, label, is_put) in [
+                (18.0, "Cất hết tiền", true),
+                (109.0, "Lấy hết tiền", false),
+            ] {
+                let mut btn = panel.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(392.0),
+                        width: Val::Px(86.0),
+                        height: Val::Px(28.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderColor::all(BORDER_GOLD),
+                ));
+                if is_put {
+                    btn.insert(BoxCashPutBtn);
+                } else {
+                    btn.insert(BoxCashGetBtn);
+                }
+                btn.with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        txt_nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(10.0), ..default() },
+                        TextColor(TEXT_GOLD),
+                    ));
+                });
+            }
         });
 }
 
@@ -775,14 +1096,18 @@ pub fn update_inventory_ui(
                 audio.play_ui(UiSound::PickPutItem);
             }
             Some(InvSlotRef::Bag(idx)) => {
-                if let Some(item) = inv.bag.get(idx) {
-                    let uid = item.uid;
-                    let equippable = bag_click_equips(item);
-                    inv.selected_bag_uid = Some(uid);
-                    if equippable {
-                        inv.pending_equip = Some(uid);
-                    } else {
-                        inv.pending_use = Some(uid);
+                if let Some(action) = inv.bag.get(idx).map(|item| bag_click_action(item, inv.box_open)) {
+                    inv.selected_bag_uid = Some(match action {
+                        ItemClickAction::Use(uid)
+                        | ItemClickAction::Equip(uid)
+                        | ItemClickAction::BoxPut(uid)
+                        | ItemClickAction::BoxGet(uid) => uid,
+                    });
+                    match action {
+                        ItemClickAction::BoxPut(uid) => inv.pending_box_put = Some(uid),
+                        ItemClickAction::Equip(uid) => inv.pending_equip = Some(uid),
+                        ItemClickAction::Use(uid) => inv.pending_use = Some(uid),
+                        ItemClickAction::BoxGet(_) => {}
                     }
                     audio.play_ui(UiSound::PickPutItem);
                 }
@@ -795,6 +1120,166 @@ pub fn update_inventory_ui(
                 inv.pending_drop = Some(item.uid);
                 inv.selected_bag_uid = None;
                 audio.play_ui(UiSound::PickPutItem);
+            }
+        }
+    }
+}
+
+pub fn update_box_ui(
+    mouse: Res<ButtonInput<MouseButton>>,
+    win: Query<&Window>,
+    f: Res<Form>,
+    audio: Res<Audio>,
+    dialog: Res<DialogState>,
+    chat: Res<crate::chat_ui::ChatState>,
+    stats: Res<PlayerStats>,
+    mut inv: ResMut<InventoryState>,
+    cells_q: Query<(&BoxSlotBtn, &ComputedNode, &UiGlobalTransform), Without<BoxPanel>>,
+    put_q: Query<(&ComputedNode, &UiGlobalTransform), (With<BoxCashPutBtn>, Without<BoxSlotBtn>)>,
+    get_q: Query<(&ComputedNode, &UiGlobalTransform), (With<BoxCashGetBtn>, Without<BoxSlotBtn>)>,
+) {
+    if !f.in_game || !inv.box_open || dialog.open || chat.input_open || chat.notes_draft.is_some() {
+        inv.box_hovered = None;
+        return;
+    }
+    let phys_cursor = win.iter().next().and_then(|w| w.physical_cursor_position());
+    let hit = |cn: &ComputedNode, tf: &UiGlobalTransform| {
+        cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt))
+    };
+
+    let mut hovered = None;
+    for (cell, cn, tf) in &cells_q {
+        if cell.0 < inv.box_items.len() && hit(cn, tf) {
+            hovered = Some(cell.0);
+            break;
+        }
+    }
+    inv.box_hovered = hovered;
+
+    if !mouse.just_released(MouseButton::Left) {
+        return;
+    }
+    if put_q.iter().any(|(cn, tf)| hit(cn, tf)) {
+        if inv.request_box_cash_put(stats.cash) {
+            audio.play_ui(UiSound::PickPutItem);
+        }
+        return;
+    }
+    if get_q.iter().any(|(cn, tf)| hit(cn, tf)) {
+        if inv.request_box_cash_get() {
+            audio.play_ui(UiSound::PickPutItem);
+        }
+        return;
+    }
+    if let Some(idx) = hovered {
+        let action = inv.box_items.get(idx).map(box_click_action);
+        if let Some(ItemClickAction::BoxGet(uid)) = action {
+            if inv.request_box_get(uid) {
+                audio.play_ui(UiSound::PickPutItem);
+            }
+        }
+    }
+}
+
+pub fn sync_box_ui(
+    f: Res<Form>,
+    stats: Res<PlayerStats>,
+    inv: Res<InventoryState>,
+    files: Res<Files>,
+    mut images: ResMut<Assets<Image>>,
+    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut panel_q: Query<&mut Node, With<BoxPanel>>,
+    mut cells: Query<
+        (&BoxSlotBtn, &mut Node, &mut BackgroundColor, &mut BorderColor),
+        (Without<BoxPanel>, Without<BoxSlotIcon>, Without<BoxTextTag>, Without<BoxCashPutBtn>, Without<BoxCashGetBtn>),
+    >,
+    mut icons: Query<
+        (&BoxSlotIcon, &mut ImageNode, &mut Visibility),
+        (Without<BoxSlotBtn>, Without<BoxTextTag>, Without<BoxCashPutBtn>, Without<BoxCashGetBtn>),
+    >,
+    mut texts: Query<
+        (&BoxTextTag, &mut Text, &mut TextColor),
+        (Without<BoxSlotBtn>, Without<BoxSlotIcon>, Without<BoxCashPutBtn>, Without<BoxCashGetBtn>),
+    >,
+) {
+    if !f.in_game {
+        return;
+    }
+    let want_disp = if inv.box_open {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut panel_q {
+        if node.display != want_disp {
+            node.display = want_disp;
+        }
+    }
+    if !inv.box_open {
+        return;
+    }
+
+    for (cell, mut node, mut bg, mut border) in &mut cells {
+        node.display = Display::Flex;
+        let hot = inv.box_hovered == Some(cell.0);
+        let item = inv.box_items.get(cell.0);
+        bg.0 = if hot {
+            BG_BTN_HOVER
+        } else if let Some(it) = item {
+            if it.quality > 0 { BG_MAGIC } else { BG_BTN }
+        } else {
+            BG_CARD
+        };
+        *border = BorderColor::all(if hot {
+            BORDER_GOLD_HI
+        } else if let Some(it) = item {
+            if it.quality > 0 { BORDER_BLUE } else { BORDER_GOLD }
+        } else {
+            BORDER_DIM
+        });
+    }
+
+    for (icon, mut img, mut vis) in &mut icons {
+        let item = inv.box_items.get(icon.0);
+        if let Some(h) = item.and_then(|it| load_icon(&files, &mut images, &mut icon_cache, &it.icon)) {
+            if img.image != h {
+                img.image = h;
+            }
+            *vis = Visibility::Inherited;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+
+    for (tag, mut t, mut color) in &mut texts {
+        match tag.0 {
+            BoxTextKind::Header => {
+                t.0 = format!("Rương đồ ({}/{})", inv.box_items.len(), BOX_CAPACITY);
+                color.0 = TEXT_GOLD;
+            }
+            BoxTextKind::Cash => {
+                t.0 = format!("Rương: {} lượng", inv.box_cash);
+                color.0 = TEXT_GOLD;
+            }
+            BoxTextKind::PlayerCash => {
+                t.0 = format!("Ngân lượng: {}", stats.cash);
+                color.0 = TEXT_GOLD;
+            }
+            BoxTextKind::Info => {
+                if let Some(it) = inv.box_hovered.and_then(|i| inv.box_items.get(i)) {
+                    t.0 = format!("{} (Cấp {})", it.name, it.level);
+                    color.0 = if it.quality > 0 { TEXT_BLUE } else { TEXT_MAIN };
+                } else if inv.box_items.is_empty() {
+                    t.0 = "Rương trống.".to_string();
+                    color.0 = TEXT_MUTED;
+                } else {
+                    t.0 = "Chạm vật phẩm để lấy ra khỏi rương".to_string();
+                    color.0 = TEXT_MUTED;
+                }
+            }
+            BoxTextKind::Hint => {
+                t.0 = "Click túi để cất · Click rương để lấy".to_string();
+                color.0 = TEXT_MUTED;
             }
         }
     }
@@ -1186,5 +1671,102 @@ mod tests {
         assert_eq!(item.base_stats_line(), "Né tránh +36");
         assert_eq!(format_magic_line(150, 25), "Né tránh +25%");
         assert_eq!(series_name(accrued_by(0)), "Thổ");
+    }
+
+    #[test]
+    fn box_protocol_lines_open_reset_fill_and_close_on_dialog_or_warp() {
+        let item_a = r"42 2 3 0 1 1 0 1 1 0 0 36 100 85:20 \spr\item\equip\armor\obj.spr 锁子甲";
+        let item_b = r"43 0 0 0 1 1 -1 0 0 0 0 0 100 none \spr\item\medecine\obj-potion01.spr 金创药";
+        let mut st = InventoryState::default();
+        assert!(!st.box_open);
+
+        assert!(st.apply_box_protocol_line("box 123"));
+        assert!(st.box_open);
+        assert_eq!(st.box_cash, 123);
+        assert!(st.box_items.is_empty());
+        assert!(!st.box_ready);
+
+        assert!(st.apply_box_protocol_line(&format!("boxitem 0 {item_a}")));
+        assert!(st.apply_box_protocol_line(&format!("boxitem 1 {item_b}")));
+        assert!(!st.box_ready);
+        assert!(st.apply_box_protocol_line("box_end"));
+        assert!(st.box_ready);
+        assert_eq!(st.box_items.len(), 2);
+        assert_eq!(st.box_items[0].uid, 42);
+        assert_eq!(st.box_items[0].name, "锁子甲");
+        assert_eq!(st.box_items[1].uid, 43);
+        assert_eq!(st.box_items[1].name, "金创药");
+
+        assert!(st.apply_box_protocol_line("box 0"));
+        assert_eq!(st.box_cash, 0);
+        assert!(st.box_items.is_empty());
+        assert!(!st.box_ready);
+        assert!(st.apply_box_protocol_line(&format!("boxitem 0 {item_b}")));
+        assert_eq!(st.box_items.len(), 1);
+        assert_eq!(st.box_items[0].uid, 43);
+        assert!(st.apply_box_protocol_line("box_end"));
+
+        assert!(!st.apply_box_protocol_line("dlg_text Xin chào"));
+        assert!(!st.box_open);
+        assert!(st.box_items.is_empty());
+        assert!(!st.box_ready);
+
+        assert!(st.apply_box_protocol_line("box 9"));
+        assert!(st.box_open);
+        assert!(!st.apply_box_protocol_line("warp 53 1 2"));
+        assert!(!st.box_open);
+        assert_eq!(st.box_cash, 0);
+    }
+
+    #[test]
+    fn box_open_redirects_bag_click_and_box_click_requests_get() {
+        let potion = r"7 0 0 0 1 1 -1 0 0 0 0 0 100 none \spr\item\medecine\obj-potion01.spr 金创药";
+        let gear = r"9 0 0 0 1 1 -1 0 0 0 0 0 100 none \spr\item\equip\closeweapon\obj-sword01.spr Kiếm";
+        let potion = ClientItem::parse_fields(&potion.split_whitespace().collect::<Vec<_>>()).expect("potion");
+        let gear = ClientItem::parse_fields(&gear.split_whitespace().collect::<Vec<_>>()).expect("gear");
+
+        assert_eq!(bag_click_action(&potion, true), ItemClickAction::BoxPut(7));
+        assert_eq!(bag_click_action(&gear, true), ItemClickAction::BoxPut(9));
+        assert_eq!(bag_click_action(&potion, false), ItemClickAction::Use(7));
+        assert_eq!(bag_click_action(&gear, false), ItemClickAction::Equip(9));
+        assert_eq!(box_click_action(&potion), ItemClickAction::BoxGet(7));
+        assert_eq!(box_click_action(&gear), ItemClickAction::BoxGet(9));
+    }
+
+    #[test]
+    fn box_cash_transfer_buttons_emit_positive_commands_only() {
+        let mut st = InventoryState {
+            box_open: true,
+            box_cash: 250,
+            ..Default::default()
+        };
+        assert!(!st.request_box_cash_put(0));
+        assert!(!st.request_box_cash_put(-5));
+        assert!(st.take_box_commands().is_empty());
+
+        assert!(st.request_box_cash_put(400));
+        assert_eq!(st.take_box_commands(), vec!["boxcashput 400".to_string()]);
+        assert!(st.request_box_cash_get());
+        assert_eq!(st.take_box_commands(), vec!["boxcashget 250".to_string()]);
+
+        st.box_cash = 0;
+        assert!(!st.request_box_cash_get());
+        assert!(st.take_box_commands().is_empty());
+        st.box_cash = i64::from(i32::MAX) + 1;
+        assert!(!st.request_box_cash_get());
+        assert!(st.take_box_commands().is_empty());
+
+        st.box_cash = 5;
+        assert!(st.request_box_put(42));
+        assert!(st.request_box_get(43));
+        assert_eq!(
+            st.take_box_commands(),
+            vec!["boxput 42".to_string(), "boxget 43".to_string()]
+        );
+
+        st.box_open = false;
+        assert!(!st.request_box_put(1));
+        assert!(!st.request_box_get(1));
+        assert!(!st.request_box_cash_put(10));
     }
 }

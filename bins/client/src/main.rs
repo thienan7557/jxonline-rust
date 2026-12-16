@@ -971,6 +971,10 @@ fn main() {
         )
         .add_systems(
             Update,
+            (inv_ui::update_box_ui, inv_ui::sync_box_ui).chain(),
+        )
+        .add_systems(
+            Update,
             (settings_ui::update_settings_ui, settings_ui::sync_settings_ui),
         )
         .add_systems(Update, sync_login_visibility)
@@ -1351,6 +1355,9 @@ fn net_thread(addr: String, cmds: Receiver<String>, replies: Sender<String>) {
                         || l.starts_with("eq ")
                         || l.starts_with("bag ")
                         || l == "inv_end"
+                        || l.starts_with("box ")
+                        || l.starts_with("boxitem ")
+                        || l == "box_end"
                         || l.starts_with("stat ")
                         || l.starts_with("skill ")
                         || l == "skills_end"
@@ -1415,6 +1422,7 @@ fn network(
     mut f: ResMut<Form>,
     mut sync: ResMut<Sync>,
     mut stats: ResMut<hud_ui::PlayerStats>,
+    mut ui_state: ResMut<hud_ui::InGameUiState>,
     mut inv: ResMut<inv_ui::InventoryState>,
     mut shop: ResMut<shop_ui::ShopState>,
     mut chat: ResMut<chat_ui::ChatState>,
@@ -1432,6 +1440,7 @@ fn network(
         {
             shop.reset();
             chat.reset();
+            inv.close_box();
             // Rotate both channels so the next character cannot consume stale replies.
             commands.insert_resource(Net::new(net.addr.clone()));
             f.auth.status = if msg == "ok logout" {
@@ -1443,6 +1452,12 @@ fn network(
             return;
         }
         let parts: Vec<&str> = msg.split_whitespace().collect();
+        if inv.apply_box_protocol_line(&msg) {
+            if msg.starts_with("box ") && f.in_game {
+                ui_state.inventory_open = true;
+            }
+            continue;
+        }
         if parts.first() == Some(&"stat") {
             let first_sync = !stats.synced;
             let leveled = stats.apply_stat_line(&msg);
@@ -1642,6 +1657,7 @@ fn network(
             && !msg.starts_with("ok equip ")
             && !msg.starts_with("ok unequip ")
             && !msg.starts_with("ok dropitem ")
+            && !msg.starts_with("ok box")
             && msg != "ok inv"
         {
             info!("server: {msg}");
@@ -1690,6 +1706,10 @@ fn network(
                     | ["ok", "setnotes"]
                     | ["ok", "getnotes"]
                     | ["ok", "openshop"]
+                    | ["ok", "boxput"]
+                    | ["ok", "boxget"]
+                    | ["ok", "boxcashput"]
+                    | ["ok", "boxcashget"]
             )
         {
             // already reflected in preceding lines
@@ -1724,6 +1744,10 @@ fn network(
                 "fail no_goods" => "Cửa hàng không bán vật phẩm này!",
                 "fail not_enough_cash" => "Không đủ ngân lượng!",
                 "fail no_item" => "Vật phẩm không còn trong hành trang!",
+                "fail no_box" => "Chưa mở rương đồ!",
+                "fail box_full" => "Rương đồ đã đầy (60/60)!",
+                "fail bad_amount" => "Số lượng không hợp lệ!",
+                "fail amount_overflow" => "Số tiền vượt giới hạn!",
                 "fail empty_chat" => "Tin nhắn trống!",
                 "fail save_failed" => "Không lưu được nhân vật. Vui lòng thử lại.",
                 "fail reward_pending" => "Máy chủ đang thử lưu lại phần thưởng.",
@@ -2033,6 +2057,9 @@ fn send_actions(
     }
     if let Some(uid) = inv.pending_drop.take() {
         let _ = net.tx.send(format!("dropitem {uid}"));
+    }
+    for cmd in inv.take_box_commands() {
+        let _ = net.tx.send(cmd);
     }
     if let Some(idx) = dialog.pending_choose.take() {
         let _ = net.tx.send(format!("choose {idx}"));

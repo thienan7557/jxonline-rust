@@ -3952,7 +3952,7 @@ Commit local-only, chưa push.
   - `box <storage_cash>\n` — mở bảng/đặt lại trạng thái + tiền rương (giống `shop <id>` bắt đầu bảng),
   - `boxitem <idx> <16 protocol fields như bag>` cho từng item trong rương,
   - `box_end\n` — kết thúc bảng.
-  Khi gửi/rút item cũng phát lại `box`/`boxitem`/`box_end` + `inv_lines` (`eq`/`bag`/`inv_end`); khi gửi/rút tiền phát `stat_line` (cập nhật `cash=`) + `box`/`box_end`. Client Bevy hiện chỉ forward các prefix đã biết nên tự bỏ qua các dòng mới, không crash — **không sửa client**.
+  Khi gửi/rút item cũng phát lại `box`/`boxitem`/`box_end` + `inv_lines` (`eq`/`bag`/`inv_end`); khi gửi/rút tiền phát `stat_line` (cập nhật `cash=`) + `box`/`box_end`. Ở M-chest1 client Bevy chỉ forward các prefix đã biết nên tự bỏ qua các dòng mới, không crash — **không sửa client ở M-chest1**; M-chest2 đã forward/parse `box`/`boxitem`/`box_end` và thêm panel rương (xem mục M-chest2).
 - **Lệnh protocol mới** (`listen.rs`, tên khớp style `buy/sell/use`):
   - `boxput <uid>`: rút 1 item khỏi `bag` đưa đúng object (cùng uid) vào `storage`; fail `no_box` nếu chưa mở rương / `no_item` nếu không có trong túi / `box_full` nếu rương đủ 60 / `save_failed` rollback.
   - `boxget <uid>`: rút đúng object khỏi `storage` về `bag`; fail `no_box`, `no_item`, `bag_full` nếu túi đủ 30 (kiểm trước khi gỡ, không mất item), `save_failed` rollback.
@@ -3981,7 +3981,41 @@ Commit local-only, chưa push.
 
 ### 4. Backlog còn lại
 
-- **Client Bevy UI rương chứa đồ**: chưa có panel `UiStoreBox` tương đương gốc, chưa parse `box/boxitem/box_end`, chưa có kéo thả/click gửi-rút item, ô nhập/nút gửi-rút tiền, đồng bộ mở kèm panel hành trang (`UiItem::OpenWindow`) và hiển thị tiền rương; server + protocol đã sẵn (`boxput/boxget/boxcashput/boxcashget`). Hiện client bỏ qua line mới an toàn, không crash.
-- **Grid footprint 6×10**: gốc `KInventory` chiếm ô theo width×height item; Rust hiện giới hạn phẳng `STORAGE_CAPACITY = 60` (khớp model túi 30 phẳng), chưa mô phỏng kích thước ô/tọa độ (x,y) trong rương.
-- **Tương tác đầy đủ**: chưa có stack/merge (gốc cũng đã tắt stack trong `KInventory::PlaceItem`, nên hiện đúng là không merge), chưa có phí/giới hạn tiền đặc biệt (gốc không có), chưa đồng bộ `s2c_syncitem`/`s2c_removeitem` từng item kiểu C++ (dùng bảng `box/boxitem/box_end` + `inv_lines` toàn bộ như convention repo), chưa tự đóng UI khi nhân vật di chuyển xa rương (gốc server không track; Rust chỉ xoá `active_box` khi warp/portal/dialog/relog).
-- Không nạp map mới, không sửa script/settings/Region_S, không sửa client Bevy, không đổi hành vi mission/scheduler/death/AddItem/potion/M-mgr3.
+- **Client Bevy UI rương chứa đồ**: M-chest1 để ngỏ panel `UiStoreBox` tương đương gốc (khi đó client bỏ qua line mới an toàn, không crash); **M-chest2 đã hiện thực** forward/parse `box`/`boxitem`/`box_end`, state rương trong `InventoryState`, panel “Rương đồ” 6×10 ô icon + tiền rương/tiền nhân vật, click túi → `boxput` / click rương → `boxget`, 2 nút “Cất hết tiền”/“Lấy hết tiền” (`boxcashput`/`boxcashget`), đóng khi dialog/warp/mất kết nối/relog, và 3 test client mới (chi tiết mục M-chest2; server + protocol giữ nguyên). Còn lại: ô nhập số tiền tùy ý (hiện chỉ all-in), tooltip chi tiết như bag, kéo thả.
+- **Grid footprint 6×10**: gốc `KInventory` chiếm ô theo width×height item; Rust hiện giới hạn phẳng `STORAGE_CAPACITY = 60` (khớp model túi 30 phẳng), chưa mô phỏng kích thước ô/tọa độ (x,y) trong rương; panel M-chest2 hiển thị đủ 60 ô phẳng 6×10 nhưng chưa vẽ footprint item.
+- **Tương tác đầy đủ**: chưa có stack/merge (gốc cũng đã tắt stack trong `KInventory::PlaceItem`, nên hiện đúng là không merge), chưa có phí/giới hạn tiền đặc biệt (gốc không có), chưa đồng bộ `s2c_syncitem`/`s2c_removeitem` từng item kiểu C++ (dùng bảng `box/boxitem/box_end` + `inv_lines` toàn bộ như convention repo), chưa tự đóng UI khi nhân vật di chuyển xa rương (gốc server không track; Rust chỉ xoá `active_box` khi warp/portal/dialog/relog — client M-chest2 đóng theo dialog/warp/mất kết nối/relog), chưa kéo thả item (hiện click).
+- Không nạp map mới, không sửa script/settings/Region_S, **M-chest1 không sửa client Bevy**; M-chest2 chỉ sửa client + test, không đổi server/schema, không đổi hành vi mission/scheduler/death/AddItem/potion/M-mgr3.
+
+## M-chest2 — UI rương chứa đồ phía client Bevy
+
+### 1. Phạm vi & quyết định
+
+- Chỉ sửa client: `bins/client/src/inv_ui.rs`, `bins/client/src/main.rs`; **không sửa server** (M-chest1 đã phát đủ `box <storage_cash>` → `boxitem <idx> <16 fields>` → `box_end` khi `OpenBox`, và phát lại đủ `box*` + `inv_lines`/`stat_line` sau `boxput`/`boxget`/`boxcashput`/`boxcashget` — xem `bins/gameserver/src/listen.rs:3098-3237` và test `chest_open_box_put_get_items_and_cash_over_protocol`; client không cần cập nhật lạc quan, chỉ sync theo line server). Không đổi schema v7/script/settings/map/Region, không đổi mission/scheduler/death/AddItem/potion/M-mgr3.
+- Giữ nguyên định dạng protocol và lệnh M-chest1: `box <i64>`, `boxitem <idx> <16 protocol fields giống bag>`, `box_end`, `boxput <uid>`, `boxget <uid>`, `boxcashput <amount>`, `boxcashget <amount>`; không thêm lệnh/dòng mới.
+- Chọn **2 nút all-in** thay vì ô nhập số: codebase chưa có widget text input dùng chung cho panel (chat editor/dialog riêng) nên tránh phát minh input; nút “Cất hết tiền” gửi `boxcashput <cash nhân vật>`, nút “Lấy hết tiền” gửi `boxcashget <box_cash>`. Không gửi khi số ≤ 0 hoặc vượt `i32::MAX` (tránh `bad_amount`/`amount_overflow`). Panel vẫn hiển thị cả tiền rương lẫn ngân lượng nhân vật.
+
+### 2. Hiện thực client
+
+- **Net thread whitelist** (`bins/client/src/main.rs:1358-1360`): forward `box `, `boxitem `, `box_end`.
+- **State + parse thuần** (`bins/client/src/inv_ui.rs`): `InventoryState` thêm `box_open: bool`, `box_cash: i64`, `box_items: Vec<ClientItem>`, `box_ready: bool`, `box_hovered`, `pending_box_put/get`, `pending_box_cash_put/get` (`:353-374`); `apply_box_protocol_line` (`:376-423`) parse `box <cash>` (set `box_open`, reset `box_items`/`box_ready`/hover — gửi lại `box` không nhân item cũ), `boxitem <idx> ...` (dùng lại `ClientItem::parse_fields`, ghi đè/append theo idx), `box_end` (đánh dấu `box_ready`), đồng thời đóng rương khi gặp `dlg_text `/`dlg_end`/`dlg_close`/`warp `; `close_box` (`:425-435`) xoá sạch state; `request_box_*`/`take_box_commands` (`:437-486`) tạo lệnh `boxput/boxget/boxcashput/boxcashget` đúng thứ tự.
+- **Network handler** (`bins/client/src/main.rs:1443,1455-1460`): đóng rương khi mất kết nối/logout; gọi `apply_box_protocol_line` cho mỗi line, tự mở panel hành trang khi nhận `box <cash>` mới (để thấy cả túi + rương); `send_actions` gửi lệnh box qua `take_box_commands` (`:2061`). Thêm hint lỗi tiếng Việt cho `fail no_box`/`box_full`/`bad_amount`/`amount_overflow` (`:1747-1750`), bỏ qua log raw `ok box*`.
+- **Panel rương** (`bins/client/src/inv_ui.rs`): spawn trong `spawn_inventory_panel` (`:595`, panel box `:917-1022`) cạnh panel hành trang (left 346, cùng style `daojumianban.spr`, kích thước 214×474); lưới 6×10 = 60 ô 24px (`box_cell_pos` `:46-51`) vẽ icon + hover hiện tên/cấp (`sync_box_ui` `:1184-1286`), tiêu đề `Rương đồ (x/60)`, `Rương: N lượng`, `Ngân lượng: M`, hướng dẫn, 2 nút tiền. Chỉ cập nhật node/text/icon khi panel đang mở và theo pattern query mutation sẵn có (không rebuild entity mỗi frame).
+- **Click item**: `bag_click_action`/`box_click_action` (`inv_ui.rs:145-164`) — box mở thì click bag trả `BoxPut(uid)` thay vì `Use`/`Equip` cũ; click ô rương trả `BoxGet(uid)`. `update_inventory_ui` dùng action này (`:1099-1111`); `update_box_ui` (`:1128-1182`) xử lý hover/click ô rương + 2 nút tiền; đăng ký system (`main.rs:974`). Box đóng giữ nguyên hành vi `bag_click_equips` cũ.
+- **Tiền**: nút “Cất hết tiền” gọi `request_box_cash_put(stats.cash)`, nút “Lấy hết tiền” gọi `request_box_cash_get()` (`update_box_ui` `:1163-1172`), guard >0/≤i32::MAX trong `inv_ui.rs:453-467`; test chứng minh số 0/âm/overflow không tạo lệnh.
+
+### 3. Test chứng minh
+
+- Client mới (`inv_ui::tests`):
+  - `box_protocol_lines_open_reset_fill_and_close_on_dialog_or_warp`: literal `box 123` + `boxitem 0/1 ...` + `box_end` → `box_open`/`box_cash`/`box_items`/`box_ready` đúng; gửi lại `box 0` reset danh sách (không tích lũy item cũ); `dlg_text ...` và `warp ...` đóng rương xoá sạch state.
+  - `box_open_redirects_bag_click_and_box_click_requests_get`: box mở → click bag thuốc/trang bị đều ra `BoxPut(uid)`; box đóng → `Use`/`Equip` như cũ; click item rương → `BoxGet(uid)`.
+  - `box_cash_transfer_buttons_emit_positive_commands_only`: `request_box_cash_put(400)` → `boxcashput 400`; `request_box_cash_get()` với `box_cash=250` → `boxcashget 250`; cash 0/âm/overflow không tạo lệnh; `boxput`/`boxget` tạo đúng lệnh; box đóng từ chối request.
+- Hồi quy: `inv_ui::tests::bag_click_uses_medicine_and_equips_gear` và toàn bộ 97 test client cũ giữ nguyên xanh; `cargo test -q -p client` = **100 passed** (97 + 3 mới); `cargo test -q --workspace` PASS (0 failed); gate `~/harness/gates/verify.sh .` PASS ở bước riêng trước commit.
+
+### 4. Backlog còn lại
+
+- **Grid footprint 6×10 trực quan**: panel hiện vẽ 60 ô phẳng 24px, chưa mô phỏng width×height/chiếm ô của item gốc.
+- **Kéo thả**: hiện click bag → `boxput`, click rương → `boxget`; chưa kéo-thả item giữa hai panel.
+- **Đồng bộ từng item kiểu C++**: dùng bảng `box`/`boxitem`/`box_end` + `inv_lines` toàn bộ như convention repo, chưa có `s2c_syncitem`/`s2c_removeitem` từng item.
+- **Tự đóng rương phía server khi đi xa**: server vẫn chỉ xoá `active_box` khi warp/portal/dialog/relog; client M-chest2 đóng theo các event đó và mất kết nối, chưa có luật khoảng cách phía server.
+- **Ô nhập số tiền tùy ý**: hiện chỉ có nút all-in “Cất hết tiền”/“Lấy hết tiền”; muốn chuyển một phần cần ô nhập số dương có validate.
+- **Tooltip chi tiết vật phẩm trong rương**: hiện hover hiện tên + cấp ở dòng info; chưa mở tooltip full thuộc tính như bag.
