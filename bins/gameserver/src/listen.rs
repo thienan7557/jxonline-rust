@@ -7034,6 +7034,45 @@ mod tests {
     }
 
     #[test]
+    fn city_xiangyang_boatman_speaks_vietnamese_options_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[78]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let boat = r"\script\中原南区\襄阳\襄阳\npc\襄阳_码头船夫1对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 78, boat);
+        let mut s = enter_with(&world, "xiangyangboat", 0, 0);
+        with_role(&world, "xiangyangboat", |r| {
+            r.stats.cash = 0;
+            r.world = 78;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "xiangyangboat", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(
+            out.contains("dlg_text Thuyền phu: Bọn thuyền công chúng ta bao đời chèo thuyền trên Trường Giang, đừng thấy thuyền ta nhỏ mà coi thường, chở bốn năm người không thành vấn đề!\n"),
+            "{out}"
+        );
+        assert!(out.contains("dlg_opt 0 Đi thuyền\n"), "{out}");
+        assert!(out.contains("dlg_opt 1 Không đi\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(
+            out.contains("dlg_text Thuyền phu: Không có tiền đi thuyền thì ngươi đi đường bộ vậy!\n"),
+            "{out}"
+        );
+        assert!(out.ends_with("ok choose\n") && !out.contains("warp "), "{out}");
+        with_role(&world, "xiangyangboat", |r| {
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
     fn hub_chengdu_blacksmith_talks_with_ported_script_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[11]);

@@ -425,4 +425,72 @@ mod tests {
             assert!(all.contains(key), "overlay key not found in scripts or item data: {key}");
         }
     }
+
+    #[test]
+    fn city_overlay_entries_are_clean_and_cover_city_samples() {
+        let overlay_file = repo_root().join("data/vi/overlay.tsv");
+        let raw = fs::read_to_string(&overlay_file).expect("overlay.tsv");
+        let mut keys = Vec::new();
+        let mut entries = Vec::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, translation)) = line.split_once('\t') else {
+                panic!("bad overlay line: {line:?}");
+            };
+            assert!(!key.trim().is_empty(), "empty overlay key in {line:?}");
+            assert!(!translation.trim().is_empty(), "empty translation for {key:?}");
+            assert!(
+                !translation.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                "translation still contains Han for {key:?}"
+            );
+            keys.push(key.to_string());
+            entries.push((key.to_string(), translation.to_string()));
+        }
+        assert_eq!(keys.len(), 893, "overlay entry count");
+        let unique: std::collections::HashSet<&String> = keys.iter().collect();
+        assert_eq!(unique.len(), keys.len(), "duplicate overlay keys");
+        for (key, translation) in &entries {
+            assert!(!translation.contains(key), "translation repeats key: {key:?}");
+            for other in &keys {
+                assert!(
+                    !translation.contains(other),
+                    "translation for {key:?} contains overlay key {other:?}"
+                );
+            }
+        }
+        let overlay = ViOverlay::load_from_path(&overlay_file);
+        assert_eq!(overlay.len(), 893);
+        for (key, expected) in [
+            (
+                "估价先生：估价这一行学问可大了，表面上是按物估价，其实是看人估价。",
+                "Người định giá: Nghề định giá này học vấn lớn lắm, bề ngoài là định giá theo vật, thực chất là định giá theo người.",
+            ),
+            (
+                "城门卫兵：当年岳将军曾从金人铁蹄下收复过襄阳，从那以后，襄阳就成了保卫大宋的战略要地，襄阳一失，大宋危殆啊。",
+                "Vệ binh cổng thành: Năm xưa Nhạc tướng quân từng thu hồi Tương Dương từ móng ngựa quân Kim, từ đó về sau Tương Dương trở thành đất chiến lược bảo vệ Đại Tống, Tương Dương mà mất, Đại Tống nguy hiểm vô cùng.",
+            ),
+            (
+                "客栈老板：看客官的样子，也是个在刀口上讨生活的人吧？我们这里经常会有江湖中人出入，都是上山拜访独孤大侠的。",
+                "Chủ quán trọ: Xem khách quan trông cũng là người kiếm sống trên lưỡi đao nhỉ? Chỗ chúng ta thường có người giang hồ qua lại, đều là lên núi bái kiến Độc Cô đại hiệp.",
+            ),
+            (
+                "药店老板：方圆几十里就我这有药卖，过了这个村就没有这个店罗！",
+                "Chủ hiệu thuốc: Trong bán kính vài chục dặm chỉ có chỗ ta bán thuốc, qua thôn này là không có tiệm này nữa đâu!",
+            ),
+            (
+                "车夫：要坐车去哪儿？",
+                "Xa phu: Muốn ngồi xe đi đâu?",
+            ),
+            ("经过的地点/WayPointFun", "Địa điểm đã qua/WayPointFun"),
+            ("愿意/b", "Đồng ý/b"),
+            ("不帮忙/no", "Không giúp/no"),
+            ("买/buy", "Mua/buy"),
+        ] {
+            assert_eq!(overlay.get(key), Some(expected), "sample {key}");
+            assert_eq!(overlay.translate(key), expected, "sample translate {key}");
+        }
+    }
 }

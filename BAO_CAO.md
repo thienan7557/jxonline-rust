@@ -919,7 +919,7 @@ Phạm vi: chỉ cài API mà script repo thực sự gọi tới trong `data/se
 | M3. Đánh quái luyện cấp | kịch bản giết quái thật lên cấp + nhặt đồ + trang bị + stat; ít nhất một lần lên cấp từ combat; có ước tính thời gian 1→20; hồi sinh theo `RevivePos` | `abc0320a`/`981d8970`/`72ccc265` (test `leveling_loop_kill_loot_equip_stats_and_relog`, oracle EXP theo `NpcS.txt`/`standard.lua`, biên vital sau relog), `fd14d16a` (hồi sinh `rev_pos`), `m2-tangmen`; playtest mốc b (3 kill thật lên level 2, EXP tăng từng kill 0→45→90→50) và i (lv10 giết hươu +27 exp); test local first kill 梅花鹿 lv1 exp 45, 草鞋 def 8→15 (armor delta 7) | PASS trừ **thiếu ước tính thời gian cấp 1→20** (khoảng trống ghi nhận) |
 | M4. Đi lại (xa phu/bến/waypoint) | khứ hồi Ba Lăng ↔ Đường Môn và Ba Lăng ↔ một thành; trừ đúng tiền; thiếu tiền từ chối | `36a2ebfb`/`d31de9a8` (loader 6 bảng + chiều giá), `47c49243`/`c667f835` (Station/Wharf/WayPoint + PrePay + trạm đã đi), `1506556a` (world 11), `5ef955fc` (xa phu Thành Đô), `281f2822` (town-portal một lần); test `chengdu_driver_pays_100_to_jiangjin_then_ferry_reaches_baling_over_real_npcs`, `chengdu_driver_without_100_cash_neither_charges_nor_warps`, `baling_driver_trip_over_protocol_pays_once_records_stations_and_rolls_back_on_save_failure`, `jiangjin_driver_takes_the_player_to_chengdu_over_protocol`, `town_portal_menu_returns_to_the_stored_point_once_and_never_again_over_protocol`; playtest mốc f/g/h khép vòng Đường Môn→Thành Đô→Giang Tân→Ba Lăng, trừ đúng 100 rồi 400 lượng | PASS (còn thiếu script xa phu các thành khác và đường ghi `return_pos`/土地符) |
 | M5. Mission + hẹn giờ | một mission và một hẹn giờ chạy hết vòng; trạng thái còn đúng sau relog | `eca4f85c` (SetTimer/StopTimer/GetRestTime, `TimerTask.txt` → `OnTimer`, tasks 220/221, tick + relog); **M5.2** API mission cấp world (`GetMissionV`/`SetMissionV`/`StartMissionTimer`/`StopMissionTimer`/`CloseMission`/`GetMSRestTime`/`Msg2MSAll`/`GetNextPlayer`/`GameOver`/`AddNpc`/`RevivalAllNpc` + `GetMSPlayerCount`/`PutMessage`/`GetName`/`SetLogoutRV`), state World không persist; test `mission_values_are_world_level_per_mission_id_and_separate_from_tasks`, `mission_timers_next_player_close_and_game_over_are_isolated`, `real_songjin_mission_scripts_run_without_lua_failures`, `mission_timer_tick_rearms_to_players_in_same_world_and_stops`, `add_npc_and_revival_all_npc_update_the_world_npc_list` | PASS API mission (gameplay chiến trường/map chờ tier sau) |
-| M6. Quét Việt hoá | công cụ quét đếm số chuỗi Hán = 0; liệt kê chuỗi không dịch được; sửa tên bản đồ bị minimap che | `1b93b911`/`41f562c2`/`3f272b2d` + `beff8615` (overlay 308 mục, string_ids 8 mục, test không Hán tuyến Ba Lăng/Giang Tân), `e742abe5` (minimap title), test `baling_main_route_dialogs_have_no_han_over_protocol`, `baling_script_display_literals_all_translate_without_han`, `real_overlay_and_keys_in_repository_scripts`, `display_map_name_covers_loaded_tier1_maps`; ảnh local `out/shots/m6-minimap-title*.png` | PARTIAL — mới phủ tuyến chính (48 script trong thư mục Ba Lăng + `Global/Station.lua` = 49 file đích, cùng Giang Tân/Thành Đô trên tuyến); quét toàn bộ 861 script chưa đạt 0 chữ Hán |
+| M6. Quét Việt hoá | công cụ quét đếm số chuỗi Hán = 0; liệt kê chuỗi không dịch được; sửa tên bản đồ bị minimap che | `1b93b911`/`41f562c2`/`3f272b2d` + `beff8615` (overlay 308 mục, string_ids 8 mục, test không Hán tuyến Ba Lăng/Giang Tân), `e742abe5` (minimap title), test `baling_main_route_dialogs_have_no_han_over_protocol`, `baling_script_display_literals_all_translate_without_han`, `real_overlay_and_keys_in_repository_scripts`, `display_map_name_covers_loaded_tier1_maps`; ảnh local `out/shots/m6-minimap-title*.png` | PARTIAL (lịch sử M6) — mới phủ tuyến chính (48 script trong thư mục Ba Lăng + `Global/Station.lua` = 49 file đích, cùng Giang Tân/Thành Đô trên tuyến); quét toàn bộ 861 script chưa đạt 0 chữ Hán. **Cập nhật M-vi-cities:** overlay **893 mục**; 25/25 world CITIES + 26 helper Include đã phủ 0 chuỗi Hán hiển thị; còn lại ngoài CITIES, tên NPC combat và 7 script chưa port |
 | M7. Chốt | chạy lại kịch bản từ DB trống, ảnh, cập nhật HANDOFF/BAO_CAO | lát này: `scripts/playtest/run.sh` + `smoke.py` PASS 2 lần liên tiếp DB trống/tạm; `HANDOFF.md` cập nhật số liệu/env/hệ/tình trạng tier 1; mục này trong `BAO_CAO.md` | PASS theo phạm vi tier 1 đã đóng băng dưới đây |
 
 ### Khoảng trống còn lại đã biết (tier 1)
@@ -927,7 +927,7 @@ Phạm vi: chỉ cài API mà script repo thực sự gọi tới trong `data/se
 1. **Obj tương tác chưa có**: chưa có lệnh giao thức chạy script obj, nên hai portal obj Đường Môn (`西南北区-唐门-传送门1/2.lua`) chưa kích hoạt thật trong game dù `ReturnFromPortal()` đã đúng ngữ nghĩa town-portal một lần và đã lưu điểm qua relog; chưa có đường dùng 土地符 nên `return_pos` luôn 0.
 2. **Mission API chưa có**: `GetMissionV`/`SetMissionV`/`StartMissionTimer`/`StopMissionTimer`/`CloseMission`/`GetMSRestTime`/`Msg2MSAll`/`GetNextPlayer`/`GameOver`/`AddNpc`/`RevivalAllNpc` chưa cài; mới có hẹn giờ nhân vật `SetTimer/StopTimer/GetRestTime`.
 3. **Chiến đấu/trang bị**: chưa kiểm `EqtLimit` (47 yêu cầu vũ khí phi tiêu), chưa có DoT (`poisondamage_v`) / buff `add*damage_v` / bẫy `physicsdamage_v` của 46, chưa có bảng kháng hệ của quái (damage hệ cộng thẳng); `AttackRadius/TimePerCast` cooldown server chưa kiểm.
-4. **Việt hoá**: overlay mới phủ tuyến chính (308 mục), chưa quét hết 861 script; tên NPC trong `msg` combat lấy từ `NpcS.txt` chưa dịch; còn đúng các ngoại lệ đã ghi ở các mục M2.5 trước.
+4. **Việt hoá**: overlay mới phủ tuyến chính (308 mục), chưa quét hết 861 script; tên NPC trong `msg` combat lấy từ `NpcS.txt` chưa dịch; còn đúng các ngoại lệ đã ghi ở các mục M2.5 trước. **(Cập nhật M-vi-cities: overlay 893 mục; 25/25 world CITIES + helper Include phủ 0 chuỗi Hán hiển thị; còn ngoài CITIES, tên NPC combat và 7 script chưa port.)**
 5. **Đi lại**: danh sách trạm bị cắt 6 mục theo `Station.lua`; chưa có script xa phu các thành ngoài Giang Tân/Thành Đô; `WayPointPrice`/`GetPrice2WayPoint`, `SetLogoutRV` chưa cài.
 6. **M3**: chưa có số đo/ước tính thời gian chơi cấp 1→20; drop pool lọc theo level chứ chưa lọc `req_sex`/`req_level` (có thể rơi đồ nữ/req cao).
 
@@ -4051,3 +4051,57 @@ Commit local-only, chưa push.
 - **Client đóng panel rương khi server tự đóng do đi xa**: không sửa client ở M-chest3; server trả `fail no_box` cho `boxput`/`boxget`/`boxcash*` sau khi `move`/`jump` xa quá 200 hoặc mở shop/chết, còn panel M-chest2 chỉ tự đóng theo dialog/warp/mất kết nối/relog. Có thể thêm ở lát client sau: đóng panel khi nhận `fail no_box` hoặc khi người chơi tự move (nếu muốn phản hồi ngay không chờ warp/dialog).
 - Không đổi schema DB (vẫn v7, `box_pos` chỉ runtime), không đổi format/tên 4 lệnh `box*` và 3 line `box`/`boxitem`/`box_end`, không sửa script/settings/map/Region/client, không đổi logic mission/scheduler/death ngoài điểm xử lý `open_box`/clear.
 
+
+## M-vi-cities — kiểm kê + phủ Việt hoá hội thoại NPC 25 world CITIES
+
+### 1. Kiểm kê trước sửa (HEAD `b0788fe38`, overlay 609 mục)
+
+- **Phạm vi**: 25 world CITIES = `1, 11, 13, 20, 25, 37, 49, 54, 55, 59, 61, 62, 78, 80, 81, 85, 86, 87, 91, 101, 103, 115, 131, 154, 183` (đúng danh sách `CITIES` trước M-talker-allworlds, suy lại từ `world::load_worlds` + `region::load_map` + NPC `kind=3` script khác rỗng). **463 script talker distinct** (475 lượt tham chiếu theo world, có script dùng chung giữa nhiều world), trong đó 7 đường dẫn `NOT_YET_PORTED` của test `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` chưa có file trong repo (Dã Tẩu, Lễ Quan, `bwmanager_chengdu`, `trnpc08`, `trnpc09`, `twnpc10`, `路人_郦秋水`). Quét thêm **26 file Include/helper** reachable từ 463 script (tổng 489 file); helper có 203 chuỗi Hán hiển thị distinct, tất cả đã được overlay 609 mục phủ sẵn, 0 thiếu.
+- **Cách tách chuỗi hiển thị**: lexer Lua bỏ comment, giải GB18030/UTF-8-BOM, lấy literal nằm trong call hiển thị (`Say`, `Talk`, `Msg2Player`, `Msg2MSAll`, `Msg2Faction`, `AddGlobalCountNews`, `Msg2All`, `Msg2Team`); đối chiếu từng chuỗi qua đúng thuật toán `ViOverlay::translate` (khóa dài nhất khớp trái→phải, không dịch lại phần đã chèn). Loại 39 giá trị Hán không tới client (định danh phái `唐门`/`峨嵋派`/`武当派`/`天忍教`/`少林派`/`丐帮`/`昆仑派`/`翠烟门`/`五毒教`, tên item trong `HaveItem`/`DelItem`/`AddEventItem`, đường dẫn `Include`). Tổng literal Hán chưa phủ trước sửa = 323 unique = **284 chuỗi hiển thị** + 39 định danh/đường dẫn.
+- **Tổng trước sửa**: toàn 25 world có **446 chuỗi Hán hiển thị distinct** (chưa kể 203 chuỗi trong helper Include); overlay 609 mục phủ **162**, còn thiếu **284 distinct** (303 lượt theo world: Dương Châu 94, Tương Dương 133, Nam Nhạc 27, Đào Hoa Nguyên 9, Giang Tân 40). Các world 1 Phượng Tường, 11 Thành Đô, 25 Đường Môn, 37 Biện Kinh, 101 Đạo Hương (nhờ helper Ba Lăng), 13 Nga My, 49 Thiên Nhẫn, 59/61/62/81/85/86/87/91/103/115/131/154/183 còn **0 chuỗi Hán hiển thị chưa phủ** (script port Việt hoặc đã có khóa overlay; riêng 1/11/37/101 còn 0 chuỗi hiển thị Hán, chỉ còn đường dẫn/định danh).
+- **Chuỗi tiếng Việt sót Hán tự**: 0 trong toàn bộ bản dịch overlay trước/sau và 0 literal chứa cả dấu tiếng Việt lẫn Hán tự trong 463 script; không phải sửa trực tiếp script nào.
+
+### 2. Nguồn bản dịch & thay đổi
+
+- **Nguồn server1 (chỉ đọc)**: cả 155 script có chuỗi hiển thị cần phủ (Dương Châu 60, Tương Dương 57, Nam Nhạc 15, Đào Hoa Nguyên 7, Giang Tân 16) đều có bản cùng đường dẫn ở `server clone/server1/script/...` (TCVN3, giải bằng bảng T3/`vi_overlay.rs`). 75 file có cấu trúc script trùng/tương ứng cao (≥0,95 token) được dùng/căn câu Việt server1; các file server1 khác phiên bản hoặc lời thoại khác nghĩa được **tự dịch sát nghĩa chuỗi Hán** (không thêm nội dung), giữ tên riêng/địa danh theo cách gọi repo: Phượng Tường, Biện Kinh, Tương Dương, Dương Châu, Thành Đô, Giang Tân, Đạo Hương, Võ Đang, Nga Mi, Thiếu Lâm, Cái Bang, Đường Môn, Côn Lôn, Thúy Yên, Ngũ Độc, Hoài Đông, Hán Thủy, Hiện Sơn, Phục Ngưu, Hỏa Lang Động...
+- **`data/vi/overlay.tsv`**: thêm **284 mục** (609 → **893 mục**, 894 dòng gồm 1 chú thích). Không trùng khóa cũ/mới, không khóa rỗng/bản dịch rỗng, bản dịch không chứa Hán tự, không bản dịch nào chứa lại bất kỳ khóa overlay nào (không đệ quy); 18 khóa option giữ đúng callback sau `/` (`愿意/b`→`Đồng ý/b`, `愿意/a`→`Đồng ý/a`, `买/buy`→`Mua/buy`, `不帮忙/no`→`Không giúp/no`, `经过的地点/WayPointFun`→`Địa điểm đã qua/WayPointFun`, `回来的地点/TownPortalFun`→`Địa điểm trở về/TownPortalFun`, `我再找找/find`, `重新去火狼洞打出道袍/redo|redo1`, `帮忙修补道袍/ok`, `好吧，我就跑一趟/yes`, `我还有别的事/no`, `在下还有别的事/no`, `送往成都的公文/a`, `送往凤翔的公文/b`...), tag `<color=Red>…<color>` giữ nguyên trong khóa và bản dịch; định danh item/đường dẫn không đưa vào overlay.
+- Không sửa logic script Lua, `Region_S`, settings, map, client, schema hay engine code (chỉ thêm test `vi_overlay.rs` + `listen.rs`, `overlay.tsv` và tài liệu).
+
+### 3. Bảng kiểm kê trước/sau theo world
+
+| World | Tên | Script talker trỏ tới | Script thiếu file | Chuỗi Hán hiển thị distinct | Đã phủ trước (overlay 609) | Thiếu trước → sau | Thêm mới (lượt chuỗi) |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Phượng Tường | 56 | 2 | 0 | 0 | 0 → 0 | 0 |
+| 11 | Thành Đô | 65 | 3 | 0 | 0 | 0 → 0 | 0 |
+| 13 | Nga My phái | 11 | 0 | 3 | 3 | 0 → 0 | 0 |
+| 20 | Giang Tân Thôn | 23 | 0 | 190 | 150 | 40 → 0 | 40 |
+| 25 | Đường Môn | 8 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 37 | Biện Kinh | 61 | 2 | 0 | 0 | 0 → 0 | 0 |
+| 49 | Thiên Nhẫn Giáo tầng 3 | 9 | 2 | 3 | 3 | 0 → 0 | 0 |
+| 54 | Nam Nhạc trấn | 15 | 0 | 32 | 5 | 27 → 0 | 27 |
+| 55 | Đào Hoa Nguyên | 7 | 0 | 11 | 2 | 9 → 0 | 9 |
+| 59 | Thiên Vương Bang | 14 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 61 | Thiên Vương Đại điện | 1 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 62 | Tẩm cung | 1 | 1 | 0 | 0 | 0 → 0 | 0 |
+| 78 | Tương Dương | 57 | 0 | 140 | 7 | 133 → 0 | 133 |
+| 80 | Dương Châu | 60 | 0 | 101 | 7 | 94 → 0 | 94 |
+| 81 | Võ Đang phái | 6 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 85 | Thập Phương điện | 1 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 86 | Phụ Mẫu điện | 1 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 87 | Long Hổ điện | 1 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 91 | Mê cung Kê Quán động | 1 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 101 | Đạo Hương thôn | 36 | 2 | 0 (helper 203 đã phủ) | 0 | 0 → 0 | 0 |
+| 103 | Thiếu Lâm phái | 7 | 0 | 0 | 0 | 0 → 0 | 0 |
+| 115 | Cái Bang | 10 | 0 | 3 | 3 | 0 → 0 | 0 |
+| 131 | Côn Lôn phái | 11 | 0 | 3 | 3 | 0 → 0 | 0 |
+| 154 | Thúy Yên môn | 8 | 1 | 0 | 0 | 0 → 0 | 0 |
+| 183 | Ngũ Độc Giáo | 5 | 0 | 0 | 0 | 0 → 0 | 0 |
+
+- **Tổng**: 463 script distinct (475 lượt theo world, 7 đường dẫn chưa port), 446 chuỗi Hán hiển thị distinct trong talker script + 203 trong helper Include; trước 162+203 phủ / 284 thiếu → sau **446+203 phủ / 0 thiếu**; 284 mục overlay mới (303 lượt theo world do 19 khóa dùng chung giữa các world). **25/25 world CITIES đã phủ trọn chuỗi Hán hiển thị**; không còn world ưu tiên nào nợ (37, 80, 78, 1, 20, 101, 11, 25 đều 0 thiếu). Backlog ngoài lát: 7 script `NOT_YET_PORTED` (chưa có trong repo: Dã Tẩu, Lễ Quan, `bwmanager_chengdu`, `trnpc08`, `trnpc09`, `twnpc10`, `路人_郦秋水`), 14 world ngoài CITIES, tên NPC trong `msg` combat từ `NpcS.txt` (thuộc lát tên NPC), các định danh item/phái/đường dẫn cố ý không dịch.
+
+### 4. Test & kiểm chứng
+
+- `vi_overlay::tests::city_overlay_entries_are_clean_and_cover_city_samples` (mới): đọc `data/vi/overlay.tsv`, assert **893** mục; không khóa rỗng/trùng, không bản dịch rỗng/chứa Hán tự, không bản dịch nào chứa khóa overlay nào (không đệ quy); mẫu dịch đúng ở 5 world mới phủ (80, 78, 54, 55, 20) + 4 khóa option giữ callback (`经过的地点/WayPointFun`, `愿意/b`, `不帮忙/no`, `买/buy`).
+- `listen::tests::city_xiangyang_boatman_speaks_vietnamese_options_over_protocol` (mới, giao thức thật): NPC thật world 78 `\script\中原南区\襄阳\襄阳\npc\襄阳_码头船夫1对话.lua` (duy nhất 1 instance, kind=3); `talk` trả `dlg_text Thuyền phu: Bọn thuyền công chúng ta bao đời...` + `dlg_opt 0 Đi thuyền` / `dlg_opt 1 Không đi` tiếng Việt, `run_no_han` không thấy Hán tự; `choose 1` chạy `OnCancel` → `dlg_text Thuyền phu: Không có tiền đi thuyền thì ngươi đi đường bộ vậy!`, `ok choose`, không warp, vị trí/tiền/task/túi giữ nguyên.
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (cũ, xanh nguyên văn): **39 world talker, 517 distinct script, 510 chạy `main`, 501 script dialog/shop, 9 ngoại lệ no-dialog**, 7 `NOT_YET_PORTED` — không đổi số/script/region.
+- Toàn bộ test overlay cũ (`overlay_translates_say_text_options_talk_pages_and_messages`, `real_overlay_and_keys_in_repository_scripts`, `overlay_translations_are_not_retranslated`, `string_ids_*`, các test `city_*`/`baling*`/`hub_*`/`obj*`/`chest*`) xanh; `cargo test -q --workspace` PASS và gate `~/harness/gates/verify.sh .` PASS trước commit. Commit local-only, chưa push.
