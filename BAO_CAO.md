@@ -2750,3 +2750,69 @@ Trong Rust mốc lưu ở trường runtime sẵn có `NpcCastAi.next_ai_tick` (
 - `CommonAction` gốc đi quanh `m_Origin` (80% về đúng điểm gốc, 20% lệch `g_Random(ActiveRadius/2)`); Rust lang thang quanh vị trí hiện tại.
 
 Commit local-only, chưa push.
+
+## M-mgr3 — `CloseMission`/`EndMission`, `OnLeave`, tác động theo `PlayerIndex`
+
+### Ngữ nghĩa gốc đã chốt (trước khi code)
+
+Trích `original-jxonline-minhphung/shared/Core/Src/`; thân hàm Lua từ `data/server/宋金战场头文件.lua` (`GameOver`) và `data/server/script/missions/宋金战场pk战/宋金战场pk大战.lua` (`EndMission`, `OnLeave`; header không định nghĩa hai hàm này). `GameOver` đã port khớp server1 từng dòng trừ `SetCreateTeam`, `SetDeathScript`, `SetPunish`, `SetPKFlag` đã cắt ở M-mgr vì engine chưa có.
+
+| Hàm | Gọi từ | Đích theo gốc | Vị trí C++ | Rust trước lát | Commit/rollback ở Rust sau lát |
+|---|---|---|---|---|---|
+| `GetNextPlayer`, `GetMSIdxGroup` | `GameOver` | mission của subworld, không theo player | `ScriptFuns.cpp` `LuaGetNextPlayer` | mission | không đổi |
+| `SetMissionV` ×6, `StopMissionTimer` ×2 | `EndMission` | mission của subworld | `LuaStopMissionTimer` | mission | ghi ngay, không rollback (như cũ) |
+| `Msg2MSAll` | `OnLeave` | mission | `KMission.h` `Msg2All` | mission | không đổi |
+| `GetName` | `OnLeave` | `PlayerIndex` | `ScriptFuns.cpp:2804` | đã theo đích (M-mgr) | chỉ đọc |
+| `SetLogoutRV` | `GameOver`, `OnLeave` | `PlayerIndex` | `ScriptFuns.cpp:4494` | đã theo đích (M-mgr) | từng người, cuối lượt |
+| `GetCamp` | `GameOver` | `PlayerIndex` | `ScriptFuns.cpp:2174`, macro `:2162` | caller | chỉ đọc |
+| `SetCurCamp` | `GameOver` | `PlayerIndex` | `ScriptFuns.cpp:2192` | caller | từng người, cuối lượt |
+| `SetTaskTemp` | `GameOver` | `PlayerIndex` (đọc thẳng global) | `ScriptFuns.cpp:1037` | caller | từng người, cuối lượt |
+| `SetRevPos` | `GameOver` | `PlayerIndex`; dạng 1 tham số lấy world của player đích | `ScriptFuns.cpp:2120`, `KPlayer.cpp:982` | caller | từng người, cuối lượt |
+| `SetFightState` | `GameOver` (và `RunMission`) | `PlayerIndex` | `ScriptFuns.cpp:3252` | caller | từng người, cuối lượt |
+| `NewWorld` | `GameOver` | `PlayerIndex`; `ChangeWorld` trên NPC của player đích | `ScriptFuns.cpp:1334` | caller | từng người, cuối lượt; warp tới session của đích |
+
+Gốc không có rollback: mỗi lời gọi có hiệu lực ngay. Rust giữ luật cũ cho caller (view của caller commit cả lượt, lượt lỗi thì bỏ) và commit phần của từng người chơi khác khi lượt chạy kết thúc, kể cả khi lượt đó lỗi.
+
+Lifecycle:
+
+- `LuaCloseMission` (`ScriptFuns.cpp:3945-3968`): chỉ khi mission tồn tại; file script lấy từ `settings/task/missions.txt` dòng `id + 1`, cột 2 (mission object **không** lưu tên file; repo: mission 1 → `宋金战场pk大战.lua`); chạy `EndMission(0)` rồi `StopMission` rồi `Remove`.
+- Lỗi Lua trong `EndMission`: `KMission::ExecuteScript` (`KMission.cpp`) bỏ qua giá trị trả về của `CallFunction`, `LuaCloseMission` không kiểm gì, nên gốc **vẫn đóng**.
+- `KMission::RemovePlayer` (`KMission.h:348-367`): gỡ bản ghi **trước**; chỉ khi gỡ được và mission id khác 0 mới chạy `OnLeave(PlayerIndex bị gỡ)`, cùng bảng `missions.txt`.
+- `KMission::ExecuteScript` chạy trong Lua state của file mission và không gán `PlayerIndex`; `PlayerIndex = pidx` trong `EndMission` không rò về script gọi `CloseMission`.
+
+### Thiết kế per-target đã chọn
+
+- Danh sách theo đích: `GetName`, `SetLogoutRV`, `GetCamp`, `SetCurCamp`, `SetTaskTemp`, `SetRevPos`, `SetFightState`, `NewWorld`. Hàm khác (`SetPos`, `SetTask`, `GetTaskTemp`, `Msg2Player`, `Earn`, `AddItem`…) giữ nguyên, tác động lên caller.
+- Đích được giải tại thời điểm gọi từ global `PlayerIndex` (`lua_vm.rs::script_target`): index của caller → view caller; index của role online khác → role đó; slot đã trả → không ai; không có / chưa từng cấp → caller ở lượt chạy thường (hành vi cũ), không ai trong `EndMission`/`OnLeave`.
+- Không clone cả nhân vật đích. Trước lượt chạy `listen.rs::refresh_target_views` chụp từ `accounts` qua directory đúng hai trường cần đọc (`world`, `camp`); mỗi lời ghi thành một `TargetWrite` (account + character_id + một trường) trong `MissionState`.
+- Sau lượt chạy `listen.rs::apply_target_writes` áp theo thứ tự ghi lên role khớp cả account lẫn character_id, lưu DB khi đổi `world`/toạ độ/`cur_camp`/`rev_pos` (lưu hỏng thì `save_pending`). Ba đường vào đều áp: script của role, timer của role, timer mission.
+- Warp của đích đi qua `playable_position` và `Role.pending_warp` sẵn có; client của đích nhận dòng `warp` ở lệnh kế tiếp có `flush_pending` (`move`, `jump`, `npcs`, `attack`, `chat`). Độ trễ chấp nhận: tối đa một nhịp poll của client đích.
+- Đánh đổi: ghi từng trường thay vì commit nguyên view nên không đè máu, túi đồ, task… của đích; đổi lại trong cùng một lượt không đọc lại được giá trị vừa ghi cho đích (trừ `world` sau `NewWorld`). Nếu đích đang có lượt script riêng chạy dở từ snapshot cũ, snapshot đó vẫn có thể đè (cùng giới hạn đã khai ở M-mgr).
+
+### Lifecycle
+
+- `CloseMission(id)`: mission tồn tại → chạy `EndMission` của script theo `missions.txt` trong Lua state riêng, chung `ScriptCtx` → xoá mission (timers, players, values). `CloseMission(id)` gọi lại từ trong chính `EndMission` là no-op.
+- Lỗi Lua trong `EndMission`: **vẫn đóng trọn mission** theo C++, log qua `eprintln!`, script gọi chạy tiếp; phần đã làm trước lỗi giữ nguyên. Không xác định được script (không có dòng trong `missions.txt` hoặc không đọc được file): log và vẫn đóng như trước lát này.
+- `DelMSPlayer`: tombstone bản ghi trước, chỉ khi gỡ được và id khác 0 mới chạy `OnLeave(index)` với `PlayerIndex = index`. Lồng nhau chặn ở 8 tầng.
+- Hook Rust `GameOver` giữ nguyên vai trò fallback khi không có header. Header và script gốc không sửa.
+
+### Test
+
+- (a) `lua_vm::tests::close_mission_runs_end_mission_before_stopping_the_mission`: `EndMission` còn thấy value 5, 1 player, timer 50; sau đó tất cả về 0 kể cả value nó vừa ghi; mission khác nguyên vẹn. Lỗi Lua: `lua_vm::tests::lua_error_in_end_mission_still_closes_the_whole_mission`.
+- (b) `lua_vm::tests::del_ms_player_runs_on_leave_as_the_removed_player`: `OnLeave` thấy `PlayerIndex = 2`, tên Beta, count đã giảm; task temp và fight state vào B, caller không đổi; xoá người không còn trong mission và mission id 0 không gọi `OnLeave`.
+- (c) `lua_vm::tests::real_close_mission_game_over_applies_header_reset_to_each_player_once`: script, header và `missions.txt` thật; caller phe Tống nhận nhánh Tống vào view của mình, B phe Kim nhận đúng 5 lời ghi nhánh Kim + `logout_rv`, không lời ghi nào cho caller.
+- (c) end-to-end `listen::tests::songjin_close_mission_resets_and_warps_each_online_player_from_every_script_entry`: hai role online hai phe, lần lượt qua timer mission, script của role, timer của role (world 44 được nạp giả trong test); kiểm camp, điểm hồi sinh, task temp, `logout_rv`, fight state, vị trí, DB, dòng `warp` tới session của B đúng một lần; role thứ ba ngoài mission không đổi.
+- `lua_vm::tests::player_index_target_writes_survive_a_failing_run_and_skip_released_slots`.
+- (d) Toàn bộ test mission/M-mgr/M-mgr2 cũ xanh nguyên văn, **không đổi kỳ vọng nào**.
+
+### Chưa đóng
+
+- **World 44 không có trong `data/server/maps/WorldSet.ini`.** Trên server hiện tại `NewWorld(44, …)` của `GameOver` chỉ gửi “Bản đồ 44 chưa được tải” cho từng người; camp, hồi sinh, fight state vẫn áp. Nạp map chiến trường/map đích và mở mission từ map thật thuộc lát sau.
+- **Cảnh báo cho lát “đổi world tự rời mission”:** gốc `KNpc::ChangeWorld` gọi `m_MissionArray.RemovePlayer` khi sang world khác, và `GetNextPlayer(idx vừa gỡ)` trả 0 (M-mgr2). Ghép hai điều đó, `GameOver` của header ở gốc dừng sau người đầu tiên được `NewWorld`. Rust chưa rời mission khi đổi world nên đang xử lý đủ mọi người; nếu port nguyên `ChangeWorld` thì phải quyết cách xử lý vòng lặp này trước.
+- Logout và đổi nhân vật tombstone bản ghi nhưng chưa gọi `OnLeave` (gốc gọi ở `KPlayerSet` qua cùng `RemovePlayer`).
+- `InitMission`/`RunMission` dạng hàm engine (`ScriptFuns.cpp:3900-3943`) chưa đăng ký.
+- `Msg2MSAll` vẫn phát sau lượt chạy, nên tin gửi ngay trước `CloseMission` trong cùng lượt không có người nhận (hành vi có từ trước lát này).
+
+### Gate / phạm vi
+
+`cargo test -q --workspace` chạy trực tiếp: 0 failed (client 96, gameserver 220, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. `git fetch origin` trả `Repository not found`; rebase-guard trên ref local: 0 behind. Commit **local-only, chưa push**.

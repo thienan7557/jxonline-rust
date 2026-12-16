@@ -15,6 +15,7 @@ use crate::combat::{
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
 use crate::lua_vm::{
     run_script_with_env, ItemGrantEnv, LuaDialog, MissionState, ScriptOutcome, ScriptPlayerView, ScriptWorldEnv,
+    TargetOp, TargetView,
 };
 use crate::objects::{build_objs, ObjInstance, ObjTemplateTable, EXEC_DISTANCE};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
@@ -1035,11 +1036,11 @@ fn run_role_script(
             .get(acct_name)
             .and_then(|a| a.role.as_ref())
             .ok_or_else(|| "enter first".to_string())?;
-        world
-            .missions
-            .lock()
-            .expect("missions")
-            .bind_player(acct_name, role.character_id, &role.name);
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.bind_player(acct_name, role.character_id, &role.name);
+            refresh_target_views(&mut missions, &accounts);
+        }
         ScriptPlayerView {
             name: role.name.clone(),
             world: role.world,
@@ -1049,7 +1050,12 @@ fn run_role_script(
             now: world.frames.load(Ordering::Relaxed),
         }
     };
-    let outcome = run_view_script(world, &mut pv, script, func, sel)?;
+    let result = run_view_script(world, &mut pv, script, func, sel);
+    {
+        let mut accounts = world.accounts.lock().expect("accounts");
+        apply_target_writes(world, &mut accounts);
+    }
+    let outcome = result?;
     if !outcome.mission_messages.is_empty() || !outcome.logout_rv_writes.is_empty() {
         let mut accounts = world.accounts.lock().expect("accounts");
         apply_logout_rv_writes(&mut accounts, &outcome.logout_rv_writes);
@@ -1108,6 +1114,80 @@ fn apply_world_effects(world: &World, outcome: &mut ScriptOutcome, now: u64) {
                 npc.poison = None;
                 npc.next_patrol_tick = now.saturating_add(54);
                 npc.state = NpcState::Stand;
+            }
+        }
+    }
+}
+
+fn refresh_target_views(missions: &mut MissionState, accounts: &HashMap<String, Account>) {
+    let views = accounts
+        .iter()
+        .filter_map(|(name, account)| {
+            let role = account.role.as_ref()?;
+            let index = missions.directory.index_of_account(name)?;
+            (missions.directory.get(index)?.character_id == role.character_id).then_some((
+                index,
+                TargetView {
+                    world: role.world,
+                    camp: role.stats.camp,
+                },
+            ))
+        })
+        .collect();
+    missions.set_target_views(views);
+}
+
+fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
+    let writes = world.missions.lock().expect("missions").take_target_writes();
+    let mut to_save: HashSet<String> = HashSet::new();
+    let mut to_sync: HashSet<String> = HashSet::new();
+    for write in writes {
+        let Some(role) = accounts
+            .get_mut(&write.account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == write.character_id)
+        else {
+            continue;
+        };
+        match write.op {
+            TargetOp::CurCamp(value) => {
+                role.stats.cur_camp = value;
+                to_save.insert(write.account);
+            }
+            TargetOp::RevPos(rev_world, index) => {
+                role.stats.rev_pos = (rev_world, index);
+                to_save.insert(write.account);
+            }
+            TargetOp::Warp(to, x, y) => {
+                let pos = playable_position(world, to, x, y);
+                (role.world, role.x, role.y) = pos;
+                role.pending_warp = Some(pos);
+                role.active_sale = None;
+                role.last_trap_id = 0;
+                to_sync.insert(write.account.clone());
+                to_save.insert(write.account);
+            }
+            TargetOp::FightState(value) => {
+                role.stats.fight_state = value;
+                to_sync.insert(write.account);
+            }
+            TargetOp::TaskTemp(id, value) => {
+                role.stats.task_temps.insert(id, value);
+            }
+            TargetOp::LogoutRv(value) => role.stats.logout_rv = value,
+            TargetOp::Message(text) => role.pending_msgs.push(text),
+        }
+        role.stat_dirty = true;
+    }
+    for name in &to_sync {
+        if let Some(role) = accounts.get_mut(name).and_then(|a| a.role.as_mut()) {
+            let _ = sync_zone_fight_state(&world.safe_zones, role);
+        }
+    }
+    for name in &to_save {
+        if let Some(role) = accounts.get_mut(name).and_then(|a| a.role.as_mut()) {
+            if !persist(world, role) {
+                role.save_pending = true;
             }
         }
     }
@@ -1198,6 +1278,7 @@ fn run_view_script(
 fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
     let mut pending_mission_msgs: Vec<(i32, i32, String)> = Vec::new();
     let mut pending_logout_rv: Vec<(String, i64, i32)> = Vec::new();
+    refresh_target_views(&mut world.missions.lock().expect("missions"), accounts);
     for (acct_name, acc) in accounts.iter_mut() {
         let Some(role) = acc.role.as_mut() else {
             continue;
@@ -1264,6 +1345,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
         }
         role.stat_dirty = true;
     }
+    apply_target_writes(world, accounts);
     apply_logout_rv_writes(accounts, &pending_logout_rv);
     deliver_mission_messages(world, accounts, &pending_mission_msgs);
 }
@@ -1293,10 +1375,11 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
             stats: CharacterStats::new_wood(&world.player_tables),
             now,
         };
-        let mut outcome = {
+        let result = {
             let root = world.root.lock().expect("root");
             let mut missions = world.missions.lock().expect("missions");
-            match run_script_with_env(
+            refresh_target_views(&mut missions, accounts);
+            run_script_with_env(
                 &root,
                 &world.player_tables,
                 &world.loaded_worlds,
@@ -1314,12 +1397,14 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
                     npc_templates: Some(&world.npc_templates),
                     next_npc_id: Some(&world.next_npc_id),
                 },
-            ) {
-                Ok(outcome) => outcome,
-                Err(e) => {
-                    eprintln!("mission {mission_id} timer {timer_id} script {script}: {e}");
-                    continue;
-                }
+            )
+        };
+        apply_target_writes(world, accounts);
+        let mut outcome = match result {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                eprintln!("mission {mission_id} timer {timer_id} script {script}: {e}");
+                continue;
             }
         };
         apply_world_effects(world, &mut outcome, now);
@@ -7168,6 +7253,103 @@ end\n",
         assert_eq!(world.missions.lock().expect("missions").get_value(53, 1, 1), 2);
         assert_eq!(with_role(&world, "ma", |r| r.pending_msgs.len()), 2);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn songjin_close_mission_resets_and_warps_each_online_player_from_every_script_entry() {
+        const SCHEDULE: &str = r"\script\missions\宋金战场pk战\赛程总时间触发器.lua";
+        let song = (44, 886 * 32, 4499 * 32);
+        let jin = (44, 1585 * 32, 3215 * 32);
+        for entry in ["mission_timer", "role_script", "role_timer"] {
+            let Some(mut world) = test_world() else { return };
+            world.loaded_worlds.insert(44, (song.1, song.2));
+            for (id, x, y) in [song, jin] {
+                let ((rx, ry), _) = jx_data::locate(x, y);
+                world.obstacles.insert((id, rx, ry), Box::new([0u8; 16 * 32]));
+            }
+            assert_eq!(
+                world.player_tables.timer_scripts.get(&5).map(String::as_str),
+                Some(SCHEDULE)
+            );
+            let _a = enter_role(&world, "sa", "SongA");
+            let mut b = enter_role(&world, "jb", "JinB");
+            let _c = enter_role(&world, "oc", "OutC");
+            for (acct, camp) in [("sa", 3), ("jb", 4), ("oc", 2)] {
+                with_role(&world, acct, |r| {
+                    r.stats.camp = camp;
+                    r.stats.cur_camp = 1;
+                    r.stats.fight_state = 1;
+                    r.stats.logout_rv = 1;
+                    r.stats.task_temps.insert(200, 1);
+                });
+            }
+            let outsider = with_role(&world, "oc", |r| (state_sig(r), r.stats.logout_rv, r.stats.fight_state));
+            {
+                let mut missions = world.missions.lock().expect("missions");
+                missions.set_value(53, 1, 1, 2);
+                let a = missions.directory.index_of_account("sa").expect("index a");
+                let b = missions.directory.index_of_account("jb").expect("index b");
+                missions.add_online_player(53, 1, a, 1);
+                missions.add_online_player(53, 1, b, 2);
+                if entry == "mission_timer" {
+                    missions.start_timer(53, 1, 5, 10, 100);
+                }
+            }
+            match entry {
+                "mission_timer" => {
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    tick_mission_timers(&world, &mut accounts, 110);
+                }
+                "role_script" => {
+                    let (outcome, snap) =
+                        run_role_script(&world, "sa", SCHEDULE, "OnTimer", None).expect("script");
+                    assert_eq!(outcome.warped, Some(song));
+                    with_role(&world, "sa", |r| {
+                        assert_eq!(r.world, 53, "caller is committed by its command handler only");
+                        (r.world, r.x, r.y) = (snap.world, snap.x, snap.y);
+                        r.stats = snap.stats;
+                        assert!(persist(&world, r));
+                    });
+                }
+                _ => {
+                    with_role(&world, "sa", |r| {
+                        r.stats.timer = Some(crate::player::RoleTimer {
+                            id: 5,
+                            interval: 1000,
+                            deadline: 110,
+                        });
+                    });
+                    fire_due_timers(&world, 110);
+                }
+            }
+            assert!(!world.missions.lock().expect("missions").contains_mission(53, 1), "{entry}");
+            assert!(world.missions.lock().expect("missions").take_target_writes().is_empty());
+
+            for (acct, pos, camp, rev) in [("sa", song, 3, (78, 33)), ("jb", jin, 4, (100, 45))] {
+                let id = with_role(&world, acct, |r| {
+                    assert_eq!((r.world, r.x, r.y), pos, "{entry} {acct}");
+                    assert_eq!(r.stats.cur_camp, camp, "{entry} {acct}");
+                    assert_eq!(r.stats.rev_pos, rev, "{entry} {acct}");
+                    assert_eq!(r.stats.task_temps.get(&200), Some(&0), "{entry} {acct}");
+                    assert_eq!((r.stats.logout_rv, r.stats.fight_state), (0, 0), "{entry} {acct}");
+                    r.character_id
+                });
+                let row = world.store.load_character(id).expect("load").expect("row");
+                assert_eq!((row.world, row.x, row.y), pos, "{entry} {acct} persisted");
+                assert_eq!((row.cur_camp, row.rev_world, row.rev_index), (camp, rev.0, rev.1));
+            }
+            assert_eq!(
+                with_role(&world, "oc", |r| (state_sig(r), r.stats.logout_rv, r.stats.fight_state)),
+                outsider,
+                "{entry}: a role outside the mission is untouched"
+            );
+            assert!(with_role(&world, "oc", |r| r.pending_warp.is_none()));
+            let reply = command("npcs 50720 102880 600", &mut b, &world);
+            let warp = format!("warp {} {} {}\n", jin.0, jin.1, jin.2);
+            assert_eq!(reply.matches(&warp).count(), 1, "{entry}: {reply}");
+            let again = command("npcs 50720 102880 600", &mut b, &world);
+            assert!(!again.contains("warp "), "{entry}: {again}");
+        }
     }
 
     #[test]

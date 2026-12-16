@@ -229,6 +229,7 @@ pub struct PlayerTables {
     pub vi: Arc<ViOverlay>,
     pub string_ids: Arc<StringIds>,
     pub timer_scripts: Arc<HashMap<i32, String>>,
+    pub mission_scripts: Arc<HashMap<i32, String>>,
 }
 
 pub const TIMER_TASK_ID_KEY: i32 = 220;
@@ -255,6 +256,20 @@ fn load_timer_scripts(root: &DataRoot) -> HashMap<i32, String> {
             let id = tab.get_int(row, "TASK", 0);
             let script = tab.get(row, "SCRIPT").unwrap_or("").trim();
             if id > 0 && !script.is_empty() {
+                map.insert(id, script.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn load_mission_scripts(root: &DataRoot) -> HashMap<i32, String> {
+    let mut map = HashMap::new();
+    if let Ok(txt) = root.read_text(r"\settings\task\missions.txt") {
+        let tab = TabFile::parse(&txt);
+        for row in 2..=tab.height() {
+            let script = tab.get(row, "SCRIPT").unwrap_or("").trim();
+            if let (Ok(id), false) = (i32::try_from(row - 1), script.is_empty()) {
                 map.insert(id, script.to_string());
             }
         }
@@ -351,6 +366,7 @@ impl PlayerTables {
             vi: Arc::new(ViOverlay::load(root)),
             string_ids: Arc::new(StringIds::load(root)),
             timer_scripts: Arc::new(load_timer_scripts(root)),
+            mission_scripts: Arc::new(load_mission_scripts(root)),
         }
     }
 
