@@ -163,5 +163,6 @@ mod tests {
         assert!(report.vi_overlay.len() > 0);
         assert_eq!(report.string_ids.len(), 8);
         assert_eq!(report.npc_names.len(), 838);
+        assert_eq!(report.obj_names.len(), 99);
     }
 }

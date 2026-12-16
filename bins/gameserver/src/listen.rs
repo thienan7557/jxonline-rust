@@ -3140,6 +3140,10 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     && (o.x - cx).abs() <= rx
                     && (o.y - cy).abs() <= ry
                 {
+                    let display_name = world
+                        .player_tables
+                        .obj_names
+                        .display_with(&o.name, &world.player_tables.vi);
                     out.push_str(&format!(
                         "obj {} {} {} {} {} {}\n",
                         o.id,
@@ -3147,7 +3151,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         o.y,
                         o.template,
                         o.kind.protocol_name(),
-                        world.player_tables.vi.translate(&o.name).replace(' ', "_")
+                        display_name.replace(' ', "_")
                     ));
                 }
             }
@@ -9377,6 +9381,41 @@ end\n",
             lines.contains(&format!("obj {unkeyed_id} {px} {py} 39 box 未翻译名称")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn npcs_reply_localizes_interactive_obj_names_in_vietnamese_without_han() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[25, 37, 53]);
+        let mut s = enter_game(&world, "objvi2", "Objvi2");
+        let cases = [
+            (25, r"\obj\西南北区-唐门-传送门1.lua", "Điểm_truyền_tống"),
+            (25, r"\obj\西南北区-唐门-储物箱1.lua", "Bảo_rương_1"),
+            (25, r"\obj\西南北区-唐门-告示牌1.lua", "bảng_cáo_thị_3"),
+            (37, r"\obj\汴京-告示牌2.lua", "bảng_cáo_thị_1"),
+            (37, r"\obj\汴京-储物箱1.lua", "Bảo_rương_1"),
+            (37, r"\obj\汴京-石碑1.lua", "dấu_hiệu_2"),
+            (53, r"\obj\玉佩.lua", "Tử_Yên_Ngọc_Bội"),
+            (53, r"\obj\巴陵县-告示牌1.lua", "bảng_cáo_thị_2"),
+        ];
+        for (world_id, suffix, expected_name) in cases {
+            let (id, x, y) = obj_by_script_in(&world, world_id, suffix);
+            let found = world.objs.iter().find(|o| o.id == id).expect("obj");
+            let expected = format!(
+                "obj {id} {x} {y} {} {} {expected_name}",
+                found.template,
+                found.kind.protocol_name()
+            );
+            with_role(&world, "objvi2", |r| (r.world, r.x, r.y) = (world_id, x, y));
+            let lines = visible_obj_lines(&world, &mut s, x, y);
+            assert!(lines.contains(&expected), "{suffix}: {lines:?}");
+            for line in &lines {
+                assert!(
+                    !line.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)),
+                    "Han in obj line for {suffix}: {line}"
+                );
+            }
+        }
     }
 
     #[test]

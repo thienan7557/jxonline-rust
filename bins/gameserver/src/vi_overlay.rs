@@ -313,6 +313,71 @@ impl NpcNames {
     }
 }
 
+/// Interactive map-object display-name table built from
+/// `source_name<TAB>vietnamese_name` lines. Keys are matched exactly; names
+/// missing from the table fall back to the overlay, and unknown names keep
+/// their original text.
+#[derive(Debug, Clone, Default)]
+pub struct ObjNames {
+    entries: HashMap<String, String>,
+}
+
+impl ObjNames {
+    pub fn load(root: &DataRoot) -> Self {
+        let env_path = env::var_os("JX_VI_OBJ_NAMES");
+        let path = sibling_path(root, env_path.as_deref(), "obj_names.tsv");
+        Self::load_from_path(&path)
+    }
+
+    pub fn load_from_path(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut entries = HashMap::new();
+        for line in text.lines() {
+            let line = line.trim_end_matches('\r');
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, translation)) = line.split_once('\t') else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            entries.insert(key.to_string(), translation.trim().to_string());
+        }
+        Self { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries.get(name).map(String::as_str)
+    }
+
+    pub fn display(&self, name: &str) -> String {
+        self.get(name)
+            .map(str::to_string)
+            .unwrap_or_else(|| name.to_string())
+    }
+
+    pub fn display_with(&self, name: &str, overlay: &ViOverlay) -> String {
+        if self.get(name).is_some() {
+            self.display(name)
+        } else {
+            overlay.translate(name)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,4 +987,111 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn obj_names_parse_falls_back_to_overlay_and_keeps_unknown_text() {
+        let names = ObjNames::parse("# c\n\n宝箱1\tBảo rương 1 \nbad line\n\tempty key\n石头\tĐá\n");
+        assert_eq!(names.len(), 2);
+        assert_eq!(names.get("宝箱1"), Some("Bảo rương 1"));
+        assert_eq!(names.display("石头"), "Đá");
+        assert_eq!(names.display("未翻译名称"), "未翻译名称");
+        let none = ObjNames::load_from_path(Path::new("/nonexistent/obj_names.tsv"));
+        assert_eq!(none.len(), 0);
+        let overlay = ViOverlay::parse("宝箱1\tOVERLAY\n仅覆盖\tChỉ overlay\n");
+        assert_eq!(names.display_with("宝箱1", &overlay), "Bảo rương 1");
+        assert_eq!(names.display_with("仅覆盖", &overlay), "Chỉ overlay");
+        assert_eq!(names.display_with("未翻译名称", &overlay), "未翻译名称");
+        assert_eq!(none.display_with("仅覆盖", &overlay), "Chỉ overlay");
+    }
+
+    #[test]
+    fn real_obj_names_cover_obj_data_templates_without_han() {
+        let path = repo_root().join("data/vi/obj_names.tsv");
+        let raw = fs::read_to_string(&path).expect("obj_names.tsv");
+        assert!(!raw.contains('\r'), "obj_names.tsv must use LF");
+        let mut keys = std::collections::HashSet::new();
+        let mut entries = 0usize;
+        for line in raw.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let (key, value) = line.split_once('\t').expect("key<TAB>value");
+            assert!(keys.insert(key.to_string()), "duplicate obj name key {key}");
+            assert!(!key.trim().is_empty(), "empty obj name key");
+            assert!(!value.trim().is_empty(), "empty translation for {key}");
+            assert_eq!(value, value.trim(), "untrimmed translation for {key}");
+            assert!(!value.contains('_'), "underscore in translation for {key}: {value}");
+            assert!(
+                !value.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                "Han translation for {key}: {value}"
+            );
+            entries += 1;
+        }
+        let names = ObjNames::load_from_path(&path);
+        assert_eq!(names.len(), 99);
+        assert_eq!(entries, 99);
+        assert_eq!(names.get("宝箱1"), Some("Bảo rương 1"));
+        assert_eq!(names.get("告示牌1"), Some("bảng cáo thị 1"));
+        assert_eq!(names.get("传送点"), Some("Điểm truyền tống"));
+        assert_eq!(names.get("紫烟玉佩"), Some("Tử Yên Ngọc Bội"));
+        assert_eq!(names.get("石头"), Some("Đá"));
+        assert_eq!(names.get("路标1"), Some("dấu hiệu 1"));
+        assert_eq!(names.get("大曼陀罗花"), Some("Đại Mạn đà la hoa"));
+        if let Some(root) = server_data() {
+            let txt = root.read_text(r"\settings\obj\ObjData.txt").expect("ObjData.txt");
+            let tab = jx_data::TabFile::parse(&txt);
+            let mut han_templates = 0usize;
+            for row in 2..=tab.height() {
+                let name = tab.get(row, "Name").unwrap_or("").trim();
+                let has_han = name
+                    .chars()
+                    .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c));
+                if has_han {
+                    han_templates += 1;
+                    assert!(names.get(name).is_some(), "missing obj_names entry for row {row}: {name}");
+                }
+            }
+            assert_eq!(han_templates, 105, "Han template rows in ObjData.txt");
+            let default = sibling_path(&root, None, "obj_names.tsv");
+            assert!(default.ends_with("vi/obj_names.tsv"));
+            assert_eq!(ObjNames::load_from_path(&default).len(), 99);
+        }
+    }
+
+    #[test]
+    fn loaded_world_interactive_obj_names_translate_without_han() {
+        let Some(root) = server_data() else { return };
+        let templates = crate::objects::ObjTemplateTable::load(&root);
+        let mut maps = Vec::new();
+        for slot in crate::world::load_worlds(&root) {
+            if let Some(map) = crate::region::load_map(&root, &slot) {
+                maps.push(map);
+            }
+        }
+        let objs = crate::objects::build_objs(&templates, &maps);
+        let names = ObjNames::load_from_path(&repo_root().join("data/vi/obj_names.tsv"));
+        let overlay = ViOverlay::load_from_path(&repo_root().join("data/vi/overlay.tsv"));
+        let mut interactive = 0usize;
+        let mut distinct = std::collections::BTreeSet::new();
+        let mut failures = Vec::new();
+        for obj in objs.iter().filter(|o| o.interactive()) {
+            interactive += 1;
+            distinct.insert(obj.name.clone());
+            assert!(
+                names.get(&obj.name).is_some(),
+                "interactive obj name missing from obj_names.tsv: {}",
+                obj.name
+            );
+            let display = names.display_with(&obj.name, &overlay);
+            if display.chars().any(|c| {
+                ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+            }) {
+                failures.push((obj.name.clone(), display));
+            }
+        }
+        assert_eq!(maps.len(), 57, "loaded worlds");
+        assert_eq!(interactive, 285, "interactive obj instances");
+        assert_eq!(distinct.len(), 26, "distinct interactive obj names");
+        assert!(failures.is_empty(), "Han obj display names remain: {failures:?}");
+    }
 }

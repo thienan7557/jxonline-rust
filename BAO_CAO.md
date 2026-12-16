@@ -2126,7 +2126,7 @@ Nguồn chỉ đọc `server clone/server1/script/<cùng đường dẫn tương
   - Template 283 có 1 instance không script (world 78) không đi qua dòng `obj`, còn 9 instance interactive khác vẫn đi qua nên có khóa.
 - **Parser client**: không sửa `bins/client/src/mapobj.rs` (parser tách theo khoảng trắng rồi đổi `_` → khoảng trắng; phía server đổi khoảng trắng trong bản dịch thành `_` như cũ nên tên tiếng Việt có dấu/khoảng trắng parse đúng). Chỉ thêm 1 assertion vào test `parses_server_obj_lines` với dòng `obj 9 127376 167568 39 box Điểm_truyền_tống` → `Điểm truyền tống`.
 - **Test**: `vi_overlay::tests::real_overlay_and_keys_in_repository_scripts` bổ sung nguồn `data/server/settings/obj/ObjData.txt` vào danh sách kiểm tra khóa overlay (tên template obj hợp lệ). `listen::tests::obj_lines_translate_names_through_overlay_and_keep_unkeyed_names` (mới, world 25 thật): dòng `obj` portal có `Điểm_truyền_tống` (không còn `传送点`), id/tọa độ/template/kind giữ nguyên; obj tên `未翻译名称` không có khóa vẫn giữ nguyên Hán. Cập nhật kỳ vọng 2 dòng trong `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time` từ `紫烟玉佩` sang `Tử_Yên_Ngọc_Bội` (tên item/event và `ObjInstance.name` vẫn là `紫烟玉佩`). Hồi quy portal/task47/client parse xanh; gate `~/harness/gates/verify.sh .` chạy trước commit.
-- **Giới hạn còn lại**: các tên template obj chưa có khóa overlay vẫn hiển thị chữ Hán trên client cho tới lượt quét tên sau; không dịch 333 template `ObjData.txt`, chỉ 26 template có instance interactive thật trong map đã nạp. Commit local-only, chưa push.
+- **Giới hạn còn lại (lịch sử M-obj3-name)**: các tên template obj chưa có khóa overlay vẫn hiển thị chữ Hán trên client cho tới lượt quét tên sau; không dịch 333 template `ObjData.txt`, chỉ 26 template có instance interactive thật trong map đã nạp. Commit local-only, chưa push. **Cập nhật M-vi-objnames:** đã có bảng riêng `data/vi/obj_names.tsv` (99 tên Hán template 1..333, gồm 26/26 tên interactive) + fallback overlay; dòng `obj` trong `npcs` hiện tra `obj_names.display_with` trước, quét 57 world đã nạp còn 0/26 tên interactive là chữ Hán.
 
 ## M-combat2 — kháng hệ của quái và sát thương độc theo thời gian
 
@@ -4164,7 +4164,7 @@ Commit local-only, chưa push.
   - `listen.rs` `settle_poison_kills`: pending message `Đánh bại ..., nhận được ...` dùng tên Việt.
 - **Không đổi**: `NpcInstance.name`, `NpcTemplate.name`, `PoisonKill.npc_name` (vẫn chữ Hán nội bộ cho `GetNpcName`/script/logic/`find_by_name`, test `add_npc` vẫn assert `added.name == "东北虎"`), template stats/combat, DB schema, `NpcS.txt`, `Region_S.dat`, script Lua. Tên nhân vật người chơi (`char`/`selectchar`/`listchars`) không đi qua `NpcNames` và người chơi không nằm trong `npcs` reply; test giao thức dùng nhân vật tên `东北虎` xác nhận giữ nguyên.
 - **Client**: không cần sửa logic hiển thị — `bins/client/src/npcres.rs` chỉ đọc `NpcResType`/`StandFrame` từ `data/client/settings/NpcS.txt`, tên NPC/nameplate lấy từ dòng `npc` server gửi. Đã tách nhỏ `parse_npc_line` trong `bins/client/src/main.rs` (tương đương đoạn cũ: split khoảng trắng, `parts[11..].join(" ").replace('_', " ")`) và thêm test tên có dấu; không đổi hành vi client.
-- **Chưa áp / backlog**: không còn đường protocol nào khác xuất tên NPC từ `npc.name` sau khi kiểm `grep` (talk không có field tên NPC; `npc` line combat chỉ id/state; obj name đã qua overlay). Tên obj `传送点`/`告示牌3` (từ `ObjData.txt`) vẫn là backlog riêng như ghi ở mục M-obj. Nếu sau này thêm protocol in tên NPC (ví dụ bảng xếp hạng/kill log khác), cần gọi `world.player_tables.npc_names.display(...)` tại điểm xuất tương ứng.
+- **Chưa áp / backlog**: không còn đường protocol nào khác xuất tên NPC từ `npc.name` sau khi kiểm `grep` (talk không có field tên NPC; `npc` line combat chỉ id/state; obj name đã qua overlay). Tên obj `传送点`/`告示牌3` (từ `ObjData.txt`) từng là backlog riêng như ghi ở mục M-obj; **trạng thái hiện tại (M-vi-objnames):** đã đóng — bảng `data/vi/obj_names.tsv` phủ 99/99 tên Hán template (gồm `传送点`→`Điểm truyền tống`, `告示牌3`→`bảng cáo thị 3`) và dòng `obj` trong `npcs` dùng `world.player_tables.obj_names.display_with(&o.name, &vi)`, 0 ký tự Hán trên 57 world đã nạp. Nếu sau này thêm protocol in tên NPC (ví dụ bảng xếp hạng/kill log khác), cần gọi `world.player_tables.npc_names.display(...)` tại điểm xuất tương ứng.
 
 ### 3. Test & kiểm chứng
 
@@ -4174,3 +4174,70 @@ Commit local-only, chưa push.
 - **Playtest**: `scripts/playtest/smoke.py` cập nhật `find_npc`/`find_monsters` giải `_`→khoảng trắng và tên Việt (`Đường Môn Thị Vệ`, `Xa phu`, `Thuyền Phu`, `Hươu đốm`/`Heo trắng`/`Kim Miêu`); `bash scripts/playtest/run.sh` chạy thật PASS a–i: b.1/b.2 `Hươu đốm` lv1 (+45 mỗi kill), b.3 `Heo trắng` lv4 (+60 lên lv2), i `Hươu đốm` lv1 (+27), cùng các bước nhập Đường Môn/trap/xa phu/thuyền phu.
 - **Kiểm chứng cuối**: `cargo test -q --workspace` PASS; `~/harness/gates/verify.sh .` PASS (chạy ở bước riêng ngoài tail), không push. Commit local-only trên `dev`, chưa push.
 
+
+## M-vi-objnames — Việt hoá tên hiển thị obj tương tác (99 tên template, 26 tên/285 instance interactive)
+
+### 1. Kiểm kê trước sửa & đối chiếu server1
+
+- **Cách nạp tên obj**: `objects.rs::build_objs` gán `ObjInstance.name = tpl.name` từ `ObjData.txt` theo `s.template` (cột `DataID`); bản ghi `KSPObj` trong `Region_S.dat` (section 3) **không có trường tên** nên **0 tên instance-only/override** từ map; template thiếu sẽ thành `name = ""`, `kind = Other`. Vì vậy mọi tên obj hiển thị đến từ template `ObjData.txt`.
+- **Phạm vi thực tế** (python đọc `WorldSet.ini`/`MapList.ini` + `.wor` + toàn bộ `*_Region_S.dat` của 57 slot Loaded — 61 slot listed, thiếu `.wor` world 63/64/88/89; world 100 không có thư mục region): **286 instance obj**, trong đó **285 interactive** (Box/Prop có script path; 1 instance template 283 `亮银矿` world 78 không script, không gửi dòng `obj`), **26 template/tên distinct** (13 Box + 13 Prop).
+- **Bảng phân loại nguồn & trước/sau** (quét đúng 26 tên distinct của 285 instance interactive trên 57 world đã nạp):
+
+| Nguồn tên | Tên distinct (interactive) | Trước sửa còn CJK | Sau sửa còn CJK |
+|---|---:|---:|---:|
+| Template `ObjData.txt` theo `DataID` | 26/26 (toàn bộ 285 instance) | 0/26 tên, 0/285 instance | 0/26 tên, 0/285 instance |
+| Instance-only override từ `Region_S.dat` | 0 | 0 | 0 |
+| Tự dịch ngoài nguồn server1 | 0 | 0 | 0 |
+
+- **Ghi nhận trước sửa (đối chiếu đề bài)**: tại HEAD trước lát này, `overlay.tsv` (901 mục) đã phủ đủ 26 tên interactive (23 khóa thêm ở M-obj3-name + 3 khóa cũ `灵芝`/`何首乌`/`紫烟玉佩`), nên quét `vi.translate(o.name)` trên **57 world đã nạp** thực tế đã còn **0 ký tự Hán** (không phải “phần lớn còn Hán” như giả định ban đầu). Vấn đề còn lại là 25/26 khóa nằm trong overlay dạng khóa ngắn có thể khớp chuỗi con giữa câu thoại khác (`vi.translate` thay theo prefix dài nhất), và overlay mới phủ 26 tên interactive / tổng 99 tên Hán template. Lát này chuyển sang bảng riêng và phủ đủ 99 tên Hán template.
+- **`ObjData.txt` repo** (GBK, LF, 334 dòng = header + **333 template DataID 1..333**): **105 dòng có tên Hán** → **99 tên Hán distinct** (6 dòng lặp tên do `红药瓶`/`白药瓶`/`蓝药瓶` mỗi tên 3 DataID 18/307/310, 19/308/311, 20/309/312); 228 dòng còn lại là tên ASCII/định danh (`Body`/`enemy…`, `potionblue`, `ani…`). Toàn bộ 26 tên interactive đều nằm trong 99 tên Hán này.
+- **`server1/settings/obj/objdata.txt` (chỉ đọc)**: TCVN3, CRLF, 478 dòng = header + **477 template DataID 1..477**; giải bằng đúng `TCVN3_TABLE` 74 byte của `vi_overlay.rs`. Đối chiếu `DataID`: **333/333** template repo (1..333) khớp đúng DataID, không thiếu; các dòng 1..333 không có byte ngoài bảng TCVN3 (3 dòng ngoài phạm vi repo 469/471/474 có byte lạ/GBK lẫn nên không dùng). Không thấy typo `b¶ng b¸o thö`: dòng DataID 3 giải đúng là `bảng cáo thị 1` (`b\xb6ng c\xb8o th\xde 1`); giữ nguyên cách viết nguồn.
+- **Mẫu đối chiếu ≥15 template nhiều kind Prop/Box** (DataID, tên Hán, Kind, tên server1 objdata → giá trị trong `obj_names.tsv`):
+
+| DataID | Tên Hán | Kind | Tên server1 objdata (TCVN3 giải) | `obj_names.tsv` |
+|---:|---|---|---|---|
+| 1 | `宝箱1` | Prop | `Bảo rương 1` | `Bảo rương 1` |
+| 2 | `宝箱2` | Box | `Bảo rương 2` | `Bảo rương 2` |
+| 3 | `告示牌1` | Box | `bảng cáo thị 1` | `bảng cáo thị 1` |
+| 4 | `告示牌2` | Box | `bảng cáo thị 2` | `bảng cáo thị 2` |
+| 5 | `告示牌3` | Box | `bảng cáo thị 3` | `bảng cáo thị 3` |
+| 6 | `路标1` | Box | `dấu hiệu 1` | `dấu hiệu 1` |
+| 7 | `路标2` | Box | `dấu hiệu 2` | `dấu hiệu 2` |
+| 8 | `路标3` | Box | `dấu hiệu 3` | `dấu hiệu 3` |
+| 39 | `传送点` | Box | `điểm đưa` | `Điểm truyền tống` (chuẩn hoá, giữ hiển thị/test cũ) |
+| 272 | `大曼陀罗花` | Prop | `Đại Mạn đà la hoa` | `Đại Mạn đà la hoa` |
+| 279 | `当归` | Prop | `Đương Quy` | `Đương Quy` |
+| 281 | `灵芝` | Prop | `Linh Chi` | `Linh Chi` |
+| 283 | `亮银矿` | Prop | `Lượng Ngân Khoáng` | `Lượng Ngân Khoáng` |
+| 284 | `赤铜矿` | Prop | `Xích Đồng khoáng` | `Xích Đồng khoáng` |
+| 288 | `石头` | Prop | `Đá` | `Đá` |
+| 293 | `何首乌` | Prop | `Hà Thủ Ô` | `Hà Thủ Ô` |
+| 294 | `路标41` | Box | `dấu hiệu 41` | `dấu hiệu 41` |
+| 300 | `路标53` | Box | `dấu hiệu 53` | `dấu hiệu 53` |
+| 301 | `牛皮` | Prop | `Da trâu` | `Da trâu` |
+| 302 | `树杈` | Prop | `Chạc cây` | `Chạc cây` |
+| 303 | `紫烟玉佩` | Prop | `Tử Yên Ngọc Bội` | `Tử Yên Ngọc Bội` |
+
+- **Kiểm thêm `server1/lang/vn/replacename_obj.txt`**: GBK→TCVN3, header + **150 dòng** (150 khóa source), phủ **99/99** tên Hán distinct của `ObjData.txt` repo; khác bản objdata ở 86/333 dòng (ví dụ `宝箱1` `Rương báu 1`, `告示牌1` `Bảng thông báo 1`, `路标1` `Biển chỉ đường 1`, `传送点` `Điểm truyền tụng`, `牛皮` `Da bò`, `石头` `Viên đá`). Chọn **objdata.txt theo DataID làm nguồn chính** (đúng yêu cầu đối chiếu DataID, giữ các mẫu `Bảo rương 1`/`Tử Yên Ngọc Bội`); ghi nhận `replacename_obj.txt` là bảng thay tên hiển thị phía client của server1 (một số bản dịch tốt hơn, một số lỗi gõ như `Điểm truyền tụng`, `RB nhiều tiền`, `Nhền nhện`) — không dùng thay thế.
+- **Chuẩn hoá nhẹ đã áp (4 mục, ghi rõ)**: `传送点` → `Điểm truyền tống` (server1 objdata `điểm đưa`, replacename `Điểm truyền tụng`; giữ đúng bản dịch hiện hành của repo/test cũ); `金铠甲` `Kim KhảiGiáp` → `Kim Khải Giáp` (sửa thiếu khoảng trắng); `一点钱` `1 ìt tiền` → `Một ít tiền` (lấy replacename_obj, sửa lỗi font/dấu nguồn); `不少钱` `Không it tiền` → `Không ít tiền` (thêm dấu cho đúng chính tả nguồn). Trim khoảng trắng cuối; không bịa tên, 0 mục tự dịch.
+- **Bảng phát hành**: `data/vi/obj_names.tsv` (UTF-8 không BOM, LF, TAB; 2 dòng chú thích + **99 mục** = toàn bộ 99 tên Hán distinct của `ObjData.txt` 1..333); không trùng khóa, không rỗng, bản dịch không còn Hán, không chứa `_`; 26/26 tên interactive có mục riêng (kèm 73 tên template Hán chưa có instance interactive trong 57 map hiện tại).
+
+### 2. Cơ chế áp dụng (chỉ hiển thị, không đổi tên nội bộ)
+
+- **Cấu trúc**: `vi_overlay.rs::ObjNames` (`load` đọc env `JX_VI_OBJ_NAMES` hoặc mặc định `<data_root>/../vi/obj_names.tsv`; `parse` bỏ comment/trống, dòng `khóa<TAB>tên`; `get`/`display` khớp toàn tên; `display_with(name, overlay)` = có mục thì dùng bản dịch bảng, không có mục thì fallback `overlay.translate(name)`, chuỗi không có cả hai khóa giữ nguyên). Nạp vào `PlayerTables.obj_names: Arc<ObjNames>` (`player.rs:270,438`), `BootReport.obj_names` (`boot.rs:84,115`) + log `vi obj names 99 entries` (`boot.rs:213`).
+- **Điểm áp dụng duy nhất**: `bins/gameserver/src/listen.rs:3143-3158` (nhánh dựng dòng `obj` trong reply `npcs`), đổi `vi.translate(&o.name).replace(' ', "_")` thành `obj_names.display_with(&o.name, &vi).replace(' ', "_")`. Giữ nguyên format `obj <id> <x> <y> <template> <kind> <tên_gạch_dưới>`, id/tọa độ/template/kind/trạng thái box, `ObjInstance.name` (vẫn chữ Hán nội bộ), script/logic `obj <id>`, `Region_S.dat`, `ObjData.txt`, settings, schema.
+- **Fallback & tương thích test cũ**: `未翻译名称` không có trong bảng lẫn overlay → giữ nguyên Hán; tên có khóa overlay nhưng không có trong bảng → vẫn dịch nhờ fallback; `传送点`/`紫烟玉佩` đưa vào bảng với đúng `Điểm truyền tống`/`Tử Yên Ngọc Bội`, nên `listen::tests::obj_lines_translate_names_through_overlay_and_keep_unkeyed_names` và `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time` **vẫn xanh nguyên văn**.
+- **Không sửa client**: `bins/client/src/mapobj.rs::parse_obj_line` đã tách theo khoảng trắng và đổi `_`→khoảng trắng; bản dịch trong bảng không chứa `_`, có dấu tiếng Việt nên client hiển thị đúng; test parse dòng `obj 9 ... Điểm_truyền_tống` giữ nguyên.
+- **Không có đường protocol khác**: kiểm `o.name`/`obj.name` trong server — chỉ `listen.rs` dòng `obj` của `npcs` xuất tên obj; không callback Lua/thông báo mở rương nào in tên obj; không đổi gì thêm.
+- **`overlay.tsv` giữ nguyên 901 mục**: không thêm mới khóa tên obj vào overlay (tránh khóa ngắn); 26 khóa cũ vẫn giữ để không đổi hành vi hội thoại/test `real_overlay_and_keys_in_repository_scripts` (count 901) và vì `obj_names` được tra trước nên dòng `obj` không còn phụ thuộc chúng.
+
+### 3. Test & kiểm chứng
+
+- **Unit/map**:
+  - `vi_overlay::tests::obj_names_parse_falls_back_to_overlay_and_keeps_unknown_text`: parse bỏ comment/dòng hỏng/trim; `display_with` ưu tiên bảng, fallback overlay, giữ nguyên chuỗi không khóa; thiếu file rỗng.
+  - `vi_overlay::tests::real_obj_names_cover_obj_data_templates_without_han`: 99 mục, LF, không trùng/rỗng/Hán/`_`, mẫu `宝箱1`→`Bảo rương 1`, `告示牌1`→`bảng cáo thị 1`, `传送点`→`Điểm truyền tống`, `紫烟玉佩`→`Tử Yên Ngọc Bội`, `石头`→`Đá`, `路标1`→`dấu hiệu 1`, `大曼陀罗花`→`Đại Mạn đà la hoa`; mọi dòng `Name` Hán trong `ObjData.txt` (105 dòng) đều có mục; đường dẫn mặc định đúng.
+  - `vi_overlay::tests::loaded_world_interactive_obj_names_translate_without_han`: quét thật 57 world đã nạp, **285 instance interactive/26 tên distinct**, mọi tên có trong bảng và sau `display_with` + overlay còn **0 ký tự Hán**.
+  - `main.rs::boots_the_gameserver_tree`: assert `report.obj_names.len() == 99`.
+- **Giao thức**: `listen::tests::npcs_reply_localizes_interactive_obj_names_in_vietnamese_without_han` (world 25/37/53, obj thật): portal `Điểm_truyền_tống`, rương `Bảo_rương_1`, bảng `bảng_cáo_thị_1/2/3`, biển `dấu_hiệu_2`, ngọc bội `Tử_Yên_Ngọc_Bội`; đúng id/x/y/template/kind, mọi dòng `obj` trong reply không còn Hán. `listen::tests::obj_lines_translate_names_through_overlay_and_keep_unkeyed_names` giữ nguyên văn và xanh (kể cả `未翻译名称` giữ nguyên); `baling_jade_obj_is_listed_picked_once_and_respawns_after_its_life_time` xanh.
+- **Hồi quy**: `cargo test -q --workspace` PASS (toàn bộ unit + integration talker/npcnames/chest/protocol); `bash scripts/playtest/run.sh` PASS a–i (smoke.py không tìm obj theo tên Hán nên không bị ảnh hưởng); `~/harness/gates/verify.sh .` PASS ở bước riêng trước commit local (chưa push).
+- **Backlog còn lại**: không còn tên obj interactive nào bằng chữ Hán trong 57 world đã nạp; 0 instance-only trong định dạng `KSPObj` hiện tại; 73/99 tên Hán template chưa có instance interactive trong map hiện tại vẫn đã phủ sẵn trong bảng; `overlay.tsv` vẫn chứa 26 khóa tên obj cũ (có thể dọn ở lát sau nếu muốn tránh hoàn toàn khớp chuỗi con trong hội thoại, cần kiểm lại count 901/các khóa hội thoại); `ObjData.txt` 228 dòng tên ASCII (`Body`/`enemy…`/`potion…`) không phải chữ Hán nên không đưa vào bảng; obj client-only ở `Region_C` không được server gửi qua protocol `obj` và không parse ở client; 3 dòng server1 objdata ngoài DataID 1..333 (469/471/474) lỗi mã hóa không thuộc phạm vi repo.

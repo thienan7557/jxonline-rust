@@ -1,7 +1,7 @@
 use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::travel_tables::TravelTables;
-use crate::vi_overlay::{NpcNames, StringIds, ViOverlay};
+use crate::vi_overlay::{NpcNames, ObjNames, StringIds, ViOverlay};
 use crate::world::{load_worlds, WorldSlot, WorldState};
 
 /// Files `g_InitCore` opens on the server, in that order.
@@ -81,6 +81,7 @@ pub struct BootReport {
     pub vi_overlay: ViOverlay,
     pub string_ids: StringIds,
     pub npc_names: NpcNames,
+    pub obj_names: ObjNames,
 }
 
 pub fn boot(root: &DataRoot) -> BootReport {
@@ -111,6 +112,7 @@ pub fn boot(root: &DataRoot) -> BootReport {
         vi_overlay: ViOverlay::load(root),
         string_ids: StringIds::load(root),
         npc_names: NpcNames::load(root),
+        obj_names: ObjNames::load(root),
     }
 }
 
@@ -208,5 +210,6 @@ pub fn print_report(root: &DataRoot, report: &BootReport) {
     println!("vi overlay {} entries", report.vi_overlay.len());
     println!("vi string ids {} entries", report.string_ids.len());
     println!("vi npc names {} entries", report.npc_names.len());
+    println!("vi obj names {} entries", report.obj_names.len());
     println!("boot finished");
 }

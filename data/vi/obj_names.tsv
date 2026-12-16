@@ -1,0 +1,101 @@
+# Tên hiển thị obj: tên Hán gốc (ObjData.txt Name) <TAB> tên tiếng Việt
+# Nguồn: server1/settings/obj/objdata.txt giải TCVN3 theo DataID (333/333 DataID 1..333 khớp); ngoại lệ chuẩn hoá: 传送点 -> Điểm truyền tống (hiển thị hiện hành của repo, giữ test cũ), 金铠甲 sửa khoảng trắng KhảiGiáp, 一点钱/不少钱 sửa lỗi dấu nguồn (1 ìt tiền/Không it tiền)
+宝箱1	Bảo rương 1
+宝箱2	Bảo rương 2
+告示牌1	bảng cáo thị 1
+告示牌2	bảng cáo thị 2
+告示牌3	bảng cáo thị 3
+路标1	dấu hiệu 1
+路标2	dấu hiệu 2
+路标3	dấu hiệu 3
+剑	Kiếm
+刀	Đao
+棍棒	Côn bổng
+枪	thương
+锤	Chùy
+双刀	Song đao
+飞镖	Phi Tiêu
+弓	Cung
+暗器匣	ám khí
+红药瓶	Hồng dược
+白药瓶	Bạch dược
+蓝药瓶	Lam dược
+酒坛子	Tửu đàn tử
+黄布衣	Hoàng bố y
+白铠甲	Bạch khải Giáp
+蓝布衣	Lam Bố Y
+金铠甲	Kim Khải Giáp
+男靴	Giày nam
+女鞋	Giày nữ
+蓝色布帽	Lam bố mão
+钢盔	Cang khôi
+发簪	Phát trâm
+金盔	Kim Khôi
+布腰带	bố yêu đái
+金属腰带	Yêu đái (Kim)
+护腕	Hộ uyển
+玉镯	Ngọc trạc
+项链	Dây chuyền
+戒指	Nhẫn
+土地符	Thổ địa phù
+传送点	Điểm truyền tống
+马鞍	yên ngựa
+任务道具	Vật phẩm nhiệm vụ
+小钱	ít tiền
+一点钱	Một ít tiền
+不少钱	Không ít tiền
+很多钱	Rất nhiều tiền
+暴多钱	Quá nhiều tiền
+大曼陀罗花	Đại Mạn đà la hoa
+红蚯蚓	Trùng đỏ
+碧裳凤蝶	Bích thường Phụng Điệp
+金丝猴	Kim Tơ Hầu
+钻石	Toàn thạch
+布袋	Túi vải
+蜘蛛	Nhện
+当归	Đương Quy
+紫苜蓿	Tử Mục Túc
+灵芝	Linh Chi
+山里红	Sơn Lý Hồng
+亮银矿	Lượng Ngân Khoáng
+赤铜矿	Xích Đồng khoáng
+磁铁矿	Từ Thiết Khoáng
+藿香	Hoắc Hương
+烧鸡	Gà nướng
+石头	Đá
+小黄狗	Tiểu Hoàng cẩu
+小灰驴	Tiểu Khôi lư
+朱砂	Chu Sa
+麝香	Xạ Hương
+何首乌	Hà Thủ Ô
+路标41	dấu hiệu 41
+路标42	dấu hiệu 42
+路标43	dấu hiệu 43
+路标44	dấu hiệu 44
+路标51	dấu hiệu 51
+路标52	dấu hiệu 52
+路标53	dấu hiệu 53
+牛皮	Da trâu
+树杈	Chạc cây
+紫烟玉佩	Tử Yên Ngọc Bội
+音效百灵	Tiếng dã thú
+音效黄莺	Tiếng Hoàng Oanh
+音效画眉	Tiếng họa mi
+音效山雀	Tiếng chim sẻ
+音效乌鸦	Tiếng Quạ
+音效夜猫	Tiếng cú mèo
+音效蟋蟀	Tiếng dế mèn
+音效吱吱	Tiếng chim non
+音效蛐蛐	Tiếng dế
+音效昆虫	Tiếng côn trùng
+音效小溪	Tiếng róc rách
+音效山泉	Tiếng róc rách
+音效敲钟	Tiếng chuông
+音效瀑布	Tiếng gió
+音效乐音	Tiếng nhạc
+音效打更	Tiếng mõ canh
+特殊道具	Vật phẩm đặc thù
+鲜花	Hoa tươi
+白雪百合	Bạch Tuyết Bách Hợp
+阳春灵芝	Dương Xuân Linh Chi
+宝石相关	Liên quan Bảo thạch
