@@ -3840,8 +3840,7 @@ Commit local-only, chưa push.
 ### Test race và mức chứng minh
 
 - Test mới `listen::tests::death_script_settle_holds_accounts_lock_until_revive_completes` (`bins/gameserver/src/listen.rs` cuối file):
-  - Dựng world test với root tạm chứa script fixture `\script
-acedeath.lua`; `OnDeath` ghi file `entered` (gate) rồi busy-wait tới khi test ghi file `release` (có deadline `os.time()+10` chống treo), sau đó `SetTask(251, 1)`; role `race` có `death_script` trỏ fixture, `life=0`; thread settle tự lock `accounts` gọi `settle_player_deaths(&world, &mut accounts, vec![death], 1000)` (đúng đoạn `serve` đã sửa).
+  - Dựng world test với root tạm chứa script fixture `\script\racedeath.lua`; `OnDeath` ghi file `entered` (gate) rồi busy-wait tới khi test ghi file `release` (có deadline `os.time()+10` chống treo), sau đó `SetTask(251, 1)`; role `race` có `death_script` trỏ fixture, `life=0`; thread settle tự lock `accounts` gọi `settle_player_deaths(&world, &mut accounts, vec![death], 1000)` (đúng đoạn `serve` đã sửa).
   - Main thread chờ file gate xuất hiện (chứng tỏ `OnDeath` đang chạy giữa settle), rồi trong 50ms liên tục `world.accounts.try_lock()`; nếu lấy được lock trong lúc `OnDeath` chưa xong thì ghi nhận `acquired_during_script = true` và cố chèn task 999 (mô phỏng client command chen vào). Sau đó ghi `release`, join settle, xóa temp dir.
   - Assert sau sửa: `!acquired_during_script` (lock bị giữ suốt lúc OnDeath), `life == life_max` (đã revive), `task251 == Some(1)` (OnDeath chạy xong và được áp), `task999 == None` (không client mutation nào chen được giữa settle; nếu chen trước sửa còn bị snapshot cũ ghi đè).
   - Mức chứng minh: test khoá hành vi thật ở mức lock/thread (không chỉ test cấu trúc), dùng file gate/release để đồng bộ, không sleep dài (chỉ vòng poll 1ms tối đa 50ms; chạy ~0.17s).
