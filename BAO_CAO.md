@@ -2922,7 +2922,7 @@ File Lua trong repo: 957 → **1115**. Không sửa `Region_S`, `NpcS`, settings
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Trừ thêm 2 đường dẫn script trong `NOT_YET_PORTED` (Dã Tẩu, Lễ Quan), mọi script phải tồn tại và `main` trả `Ok`; riêng 306 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`).
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Trừ thêm 2 đường dẫn script trong `NOT_YET_PORTED` (Dã Tẩu, Lễ Quan), mọi script phải tồn tại và `main` trả `Ok`; riêng 306 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`). (Cập nhật sau T2-hub ở cuối file: `NOT_YET_COVERED` còn 15 world vì 11/25 đã vào phạm vi; số trong phạm vi nay là 376 distinct/373 chạy được.)
 - Engine: `get_byte_and_set_byte_follow_the_original_int32_layout`, `get_item_count_reports_task_items_by_id`, `add_note_is_client_only_and_changes_no_server_state`, `relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root`.
 - Giao thức, NPC thật: `listen::tests::city_boatman_of_jiangjin_speaks_vietnamese_through_the_overlay_and_can_be_declined` (world 20, script Hán gốc, câu và nhãn ra tiếng Việt qua `overlay.tsv`, chọn “Không đi”); `listen::tests::city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol` (world 37, script port vốn đã là tiếng Việt nên khẳng định đúng nội dung gốc, không qua khoá overlay; thợ rèn đóng thoại rồi mở shop 7, xa phu chọn “Không cần đâu”; tiền/vị trí không đổi).
 - Hồi quy: không đổi kỳ vọng của test cũ nào.
@@ -2933,8 +2933,8 @@ World ngoài phạm vi, số script thoại distinct còn lỗi (đo sau lát n�
 
 | World | Lỗi / distinct | Nguyên nhân |
 |---|---:|---|
-| 11 Thành Đô | 59 / 65 | file thiếu (trước lát 64; 5 file dùng chung với PT/BK đã có). Các lát trước chỉ test thoại xa phu |
-| 25 Đường Môn | 8 / 8 | file thiếu |
+| 11 Thành Đô | 59 / 65 | file thiếu (trước lát 64; 5 file dùng chung với PT/BK đã có). Các lát trước chỉ test thoại xa phu — **đã đóng ở T2-hub (mục cuối file): 62/65 chạy `main` được, 3 đường dẫn loại trừ tường minh** |
+| 25 Đường Môn | 8 / 8 | file thiếu — **đã đóng ở T2-hub (mục cuối file): 8/8 chạy `main` được** |
 | 13 Nga Mi, 49 Thiên Nhẫn | 10 / 11, 8 / 9 | file thiếu (chỉ trainer đã có) |
 | 103 Thiếu Lâm, 115 Cái Bang, 131 Côn Lôn, 154 Thúy Yên, 183 Ngũ Độc | 7/7, 9/10, 10/11, 8/8, 5/5 | file thiếu |
 | 59, 61, 62 Thiên Vương | 7/14, 1/1, 1/1 | file con của `Include` tương đối chưa port (`*_Default` nil) |
@@ -2975,7 +2975,7 @@ Cần một lát engine riêng. (Lỗi lệch chỉ mục `id` / `id - 1` đã s
 
 Xoá `script/Global/seasonnpc.lua` và `script/Global/路人_礼官.lua`: nội dung hai file do worker T2-cities tự viết, không có ở server1. Bản gốc là hệ quest daily và menu sự kiện, chờ lát riêng. **Giới hạn đã biết:** NPC Dã Tẩu và Lễ Quan ở world 1, 37, 101 lại lỗi lua khi nói chuyện như trước T2-cities.
 
-Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fail nếu file xuất hiện lại hoặc không còn NPC nào tham chiếu. 17 world trong `NOT_YET_COVERED` giữ nguyên. Số liệu trong phạm vi: 308 script distinct, 306 chạy được, 2 chưa port.
+Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fail nếu file xuất hiện lại hoặc không còn NPC nào tham chiếu. 17 world trong `NOT_YET_COVERED` giữ nguyên lúc đó (nay còn 15 world sau T2-hub ở cuối file: 11 Thành Đô và 25 Đường Môn đã đóng). Số liệu trong phạm vi: 308 script distinct, 306 chạy được, 2 chưa port.
 
 ### GetItemCount
 
@@ -3138,3 +3138,57 @@ default:
 - Không test cũ nào phải đổi kỳ vọng (chưa test nào kỳ vọng shop bán genre 4); các test `player.rs` chỉ truyền thêm `ItemCatalog::default()`.
 
 Commit local-only, chưa push.
+
+## T2-hub — smoke hội thoại NPC Thành Đô (11) và Đường Môn (25)
+
+### Phạm vi và phương pháp
+
+Mọi NPC talker của Thành Đô (world 11) và Đường Môn (world 25) đã nạp, có script thật trong `Region_S` (`kind == 3`, script khác rỗng), phải chạy `main()` qua engine thật mà không fail vì thiếu file/Include/hàm. Mẫu như T2-cities: distinct script suy từ region data thật, chạy `run_script("main", ...)` với nhân vật mặc định `grant_view(&tables, 0, 0)` đặt đúng world; file thiếu port từ server1 (chỉ đọc) cùng đường dẫn, giải mã theo từng đoạn lexical (comment: GB18030 strict được thì giữ chữ Hán, không được thì TCVN3; literal thoại: TCVN3→Unicode theo `TCVN3_TABLE` đã duyệt, byte `0x85/0x93/0x94` theo cp1252 `…“”`; đường dẫn Include dạng `.lua`: GB18030), UTF-8 + BOM, CRLF, bỏ marker `<#>`. Không nạp map mới; không sửa `Region_S`/`NpcS`/settings/client; không sửa script ngoài world 11/25.
+
+### Kiểm kê trước / sau (engine thật, nhân vật mặc định)
+
+| World | Distinct script | OK `main` trước | File thiếu trước | OK `main` sau | Còn loại trừ tường minh |
+|---|---:|---:|---:|---:|---:|
+| 11 Thành Đô | 65 | 4 | 61 | 62 | 3 |
+| 25 Đường Môn | 8 | 0 | 8 | 8 | 0 |
+
+Cả hai world đều không có lỗi Include-con/hàm-chưa-cài/lỗi-logic-script ở lớp đầu: lỗi trước sửa toàn bộ là file thiếu (61/65 và 8/8); các script đã có ở world 11 (`算命先生`, `路人_武林盟传人`, `汴京_乞丐`, xa phu Thành Đô) chạy `main` ngay. Sau khi port thô, lớp lỗi thứ hai giống T2-cities nằm sau "file thiếu": hook `allbrother_0801_*` (6 script), nhánh nhiệm vụ phụ tuyến `branch_*`/`newtask_head` (3 script), Include `dragonfive` (1 script), Include `missions/autohang` + `aexp_gotothd` (1 script), tên phái pinyin `"tangmen"`/`"emei"` (8 script), và nhánh cần danh vọng gọi `GetRepute`/`GetGameTime`/`AddRepute` chưa có trong engine (guard tại chỗ). Không cần cài hàm engine mới nào trong lát này.
+
+### File đã thêm (68 file, UTF-8+BOM, CRLF)
+
+- **58 script NPC Thành Đô** thiếu: 36 file trong `成都/成都/职能npc/` (gồm `职能_船夫`, `职能_药贩子` và 34 file `西南北区-成都府--*对话`) và 22 file trong `成都/成都/路人npc/` (`路人1`–`路人23` trừ các số không có instance).
+- **8 script NPC Đường Môn**: `tmnpc01`–`tmnpc04` (mỗi thư mục một file) và `唐门帮助npc`, `唐门_卖兵器的对话`, `唐门_卖装备的对话`, `唐门_卖药的对话`.
+- **2 file Include phụ**: `script/global/repute_head.lua` (port nguyên từ server1; chỉ dùng `GetLevel`/`floor`, định nghĩa `ReturnRepute`/`GetReputeLevel`/`GetReputeStr` thuần) và `script/config/cfg_features.lua` (2 hằng số ASCII) vì 药店老板 `Include` file này.
+- Include tái dùng bản đã có trong repo từ T2-cities, không port lại: `map_helper`, `global_zahuodian`, `global_tiejiang`, `dicegame`, `零贩功能`, `送信任务`, `Station`.
+- File Lua trong repo: 1115 → **1183**. Không sửa script nào đã có sẵn ngoài các adapt ghi dưới (chỉ trong file mới port).
+
+### Từng chỗ cắt / adapt
+
+| Script | Cắt hoặc đổi | Giữ lại |
+|---|---|---|
+| `tmnpc01`–`tmnpc04`, 路人15 书生, 路人20 茶摊老板 (6 file) | Include `findnpctask.lua` và khối `if allbrother_0801_CheckIsDialog(...)` ở đầu `main` (hook sự kiện xuân 2008, cần `GetLocalDate` chưa có); để lại comment `-- T2-hub: cắt ...` tại chỗ | toàn bộ thoại/nhiệm vụ gốc còn lại |
+| 路人8 邹长久, 路人13 贺兰芝 | Include `branch_xiepaitasknpc`/`branch_zhengpaitasknpc` + `newtask_head`, và nhánh `if nt_getTask(...) ~= 0 then branch_*()` | câu `Say` gốc của nhánh `else` thành toàn bộ `main` |
+| 镖局老板 | Include `branch_zhonglitasknpc`/`newtask_head`; option "làm nhiệm vụ phụ tuyến" và hàm `branch_branchlengqiang` (`nt_getTask`/`branch_lengqiang`); `Say` 3 option → 2 option | nhiệm vụ cấp 40 Nga Mi `emei_fourtytask` nguyên văn, đóng thoại |
+| 唐门帮助npc | Include `dragonfive.lua` (hệ nhiệm vụ giáo dục tân thủ, 6 Include con); option "Đối thoại với Long Ngũ" ở nhánh giữa; `Say` 7 option → 6 | `org`/`member`/`config`/`task1`/`task3`, `map_help` qua `map_helper` đã có |
+| 职能_船夫 | Include `missions/autohang/function.lua`; nhánh `GetLevel() >= 50` + hàm `go_thd`/`aexp_gotothd` (đi Đào Hoa đảo) | `Talk` "Không biết bao giờ ở đây mới có một bến tàu!", `OnCancel`, Include `Station` |
+| `tmnpc01`–`tmnpc04`, 3 script bán hàng Đường Môn, 信相寺慈云法师 | tên phái pinyin `"tangmen"` → `"唐门"`, `"emei"` → `"峨嵋派"` (khớp tên phái repo lưu, như adapt M-obj3) | logic so `GetFaction()` giữ nguyên |
+| 路人2 肖婆婆, 采药少女 | nhánh cần danh vọng chỉ mở khi hàm tồn tại: thêm `GetRepute and GetReputeLevel and (...)` (và `GetGameTime and (...)` cho cooldown) vào điều kiện `elseif`, đúng mẫu guard của T2-cities | các nhánh nhiệm vụ còn lại nguyên văn |
+| 采药少女, 衙门差役, `tmnpc04` | `AddRepute(...)` → `if AddRepute then AddRepute(...) end`; `date("%d")`/`date("%Y%m%d")` → `os.date(...)` (Lua 5.4 không có global `date` kiểu 5.0; cùng ngữ nghĩa local, như adapt M-obj3); `SetTask(132, GetGameTime()+3600)` chỉ chạy khi `GetGameTime` tồn tại | phần thưởng/callback còn lại nguyên văn |
+| `bwmanager_chengdu.lua` | **chưa port**: file gốc chỉ `Include` `missions/bw/bwmanager.lua` — hệ lôi đài BW theo đội (`bwhead`, `branch_bwsj`, signup đội/`SubWorldID2Idx`/`OpenMission`) chưa cài; loại trừ tường minh trong test | — |
+| `seasonnpc.lua` (Dã Tẩu), `路人_礼官.lua` (Lễ Quan) | giữ nguyên trạng thái loại trừ từ trước ngoài phạm vi lát này (hệ quest daily / menu sự kiện), không sửa | — |
+
+Không cài hàm engine mới: các hàm lát này cần (`GetByte`/`SetByte`, `AddNote`, `GetItemCount`, `Include` tương đối) đã có từ T2-cities/T2-cities-fix.
+
+### Test
+
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): bỏ world 11 và 25 khỏi `NOT_YET_COVERED` (còn **15 world**), thêm 11/25 vào `CITIES`; `NOT_YET_PORTED` gồm Dã Tẩu, Lễ Quan (giữ nguyên) và thêm `bwmanager_chengdu.lua` kèm lý do — loại trừ tự fail khi file xuất hiện hoặc không còn NPC tham chiếu. Số liệu trong phạm vi: **376 distinct, 373 chạy được** (trừ 3 đường dẫn loại trừ), mọi script trong phạm vi phải ra hội thoại hoặc shop; quét `Sale(<id>)` bắc cầu Include vẫn chỉ loại trừ `Sale(97)` chết (các shop mới 13/14/15/47/54/55/56 đều có hàng qua `goods.txt`).
+- `listen::tests::hub_chengdu_blacksmith_talks_with_ported_script_over_protocol` (mới, NPC thật world 11 qua `load_npcs_from_real_maps` + `npc_by_script_in`, không tự insert): thợ rèn 铁匠铺老板 nói đúng câu gốc "Có hứng thú đến ta làm đồ đệ không? Có chỗ ăn chỗ ở đàng hoàng!" với 2 option Giao dịch/Nhân tiện ghé qua thôi; chọn đóng → `dlg_close` + `ok choose`, tiền/vị trí/task/túi không đổi; nói lại chọn Giao dịch → `shop 13`, `active_sale == Some(13)`, trạng thái không đổi.
+- `listen::tests::hub_tangmen_weapon_seller_talks_with_ported_script_over_protocol` (mới, NPC thật world 25): đệ tử bán binh khí khi nhân vật thuộc phái `唐门` nói đúng câu gốc về Phòng ám khí/hỏa khí với option Giao dịch/Không giao dịch; chọn không → `ok choose` an toàn (không shop/warp/fail, tiền/vị trí không đổi); chọn Giao dịch → `shop 54`, `active_sale == Some(54)`. Test này fail nếu tên phái pinyin `"tangmen"` không được adapt thành `"唐门"`.
+- Hồi quy: kỳ vọng test thoại cũ không đổi; chỉ đổi số đếm 308→376 và 306→373 trong test bao phủ (nêu ở trên). `cargo test -q --workspace` xanh (97 + 237 + 16 + 7 + 2 + 1 + 14 + 10 test, 0 fail) trước khi chạy gate.
+
+### Còn lại đã biết
+
+- 3 đường dẫn loại trừ tường minh: Dã Tẩu và Lễ Quan (ngoài phạm vi lát này, chờ hệ quest daily/menu sự kiện) và BW manager Thành Đô (chờ hệ lôi đài BW/mission theo đội). NPC đó vẫn `fail lua` khi nói chuyện như trước.
+- Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/phái/vật phẩm và callback sâu (gồm các nhánh nhiệm vụ phụ tuyến đã cắt) chưa được phủ hết. Nhánh danh vọng ở 肖婆婆/采药少女 không mở được cho tới khi engine có `GetRepute`/`AddRepute`/`GetGameTime` thật.
+
+`HANDOFF.md` không sửa: không có câu nào còn nói 17 world hay 11/25 chưa bao phủ. Các câu cũ ở mục T2-cities của file này đã sửa tại chỗ kèm chú thích sau T2-hub. Commit local-only, chưa push.

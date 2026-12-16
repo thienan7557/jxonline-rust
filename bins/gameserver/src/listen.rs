@@ -6145,6 +6145,76 @@ mod tests {
     }
 
     #[test]
+    fn hub_chengdu_blacksmith_talks_with_ported_script_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[11]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let smith = r"\script\西南北区\成都\成都\职能npc\西南北区-成都府--铁匠铺老板对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 11, smith);
+        let mut s = enter_with(&world, "hubchengdu", 0, 0);
+        with_role(&world, "hubchengdu", |r| {
+            r.stats.cash = 4321;
+            r.world = 11;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "hubchengdu", |r| (r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()));
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("Có hứng thú đến ta làm đồ đệ không? Có chỗ ăn chỗ ở đàng hoàng!"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Nhân tiện ghé qua thôi\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = command("choose 1", &mut s, &world);
+        assert!(out.contains("dlg_close\n") && out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        with_role(&world, "hubchengdu", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!((r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()), before);
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 13 "), "{out}");
+        with_role(&world, "hubchengdu", |r| {
+            assert_eq!(r.active_sale, Some(13));
+            assert_eq!((r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()), before);
+        });
+    }
+
+    #[test]
+    fn hub_tangmen_weapon_seller_talks_with_ported_script_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[25]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let seller = r"\script\西南北区\唐门\唐门\npc\唐门_卖兵器的对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 25, seller);
+        let mut s = enter_with(&world, "hubtangmen", 0, 0);
+        with_role(&world, "hubtangmen", |r| {
+            r.stats.cash = 1234;
+            r.stats.faction = "唐门".to_string();
+            r.world = 25;
+            r.x = nx;
+            r.y = ny;
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("Những binh khí này đều do 'Phòng ám khí' và 'Phòng hỏa khí' bổn môn ta chế tạo, không ở nơi nào có!"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Không giao dịch\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "hubtangmen", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!((r.world, r.x, r.y, r.stats.cash), (25, nx, ny, 1234));
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 54 "), "{out}");
+        with_role(&world, "hubtangmen", |r| {
+            assert_eq!(r.active_sale, Some(54));
+            assert_eq!((r.world, r.x, r.y, r.stats.cash), (25, nx, ny, 1234));
+        });
+    }
+
+    #[test]
     fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[53, 115]);

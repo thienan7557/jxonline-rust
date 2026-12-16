@@ -6136,9 +6136,7 @@ mod tests {
     #[test]
     fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
         const NOT_YET_COVERED: &[(i32, &str)] = &[
-            (11, "Thành Đô: script thoại còn thiếu"),
             (13, "Nga Mi: script thoại còn thiếu"),
-            (25, "Đường Môn: script thoại còn thiếu"),
             (49, "Thiên Nhẫn: script thoại còn thiếu"),
             (59, "Thiên Vương: file con Include còn thiếu"),
             (61, "Thiên Vương đại điện: file con Include còn thiếu"),
@@ -6157,11 +6155,12 @@ mod tests {
         const NOT_YET_PORTED: &[(&str, &str)] = &[
             (r"\script\global\seasonnpc.lua", "Dã Tẩu: bản gốc là hệ quest daily 47KB/56 hàm, chờ lát riêng"),
             (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
+            (r"\script\missions\bw\bwmanager_chengdu.lua", "BW manager Thành Đô: hệ lôi đài BW/mission theo đội chưa cài (bwhead/branch_bwsj), chờ lát riêng"),
         ];
         const EMPTY_SHOPS: &[(i32, &str)] = &[
             (97, "thiệp chúc: code chết trong BuyChristmasCard của 2 tạp hoá, không option nào của main dẫn tới; goods ngoài catalog trang bị"),
         ];
-        const CITIES: &[i32] = &[1, 20, 37, 54, 55, 78, 80, 101];
+        const CITIES: &[i32] = &[1, 11, 20, 25, 37, 54, 55, 78, 80, 101];
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let templates = NpcTemplateTable::load(&root);
@@ -6191,13 +6190,13 @@ mod tests {
                 scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
             }
         }
-        assert_eq!(city_scripts.len(), 308, "distinct talker scripts in the loaded cities and towns");
+        assert_eq!(city_scripts.len(), 376, "distinct talker scripts in the loaded cities and towns");
         for (path, reason) in NOT_YET_PORTED {
             assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
             let (script, _) = scripts.remove(*path).expect("excluded script is collected");
             assert!(root.read(&script).is_err(), "{path} ({reason}) now exists; drop it from the list");
         }
-        assert_eq!(city_scripts.len(), 306, "in-scope talker scripts that must run");
+        assert_eq!(city_scripts.len(), 373, "in-scope talker scripts that must run");
         let sales = sale_ids_reachable_from(&root, city_scripts.iter().map(|key| scripts[key].0.clone()));
         assert!(!sales.is_empty(), "no Sale(<id>) literal found in the in-scope scripts");
         let catalog = ItemCatalog::load(&root);
