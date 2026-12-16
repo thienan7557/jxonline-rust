@@ -3700,7 +3700,7 @@ Lỗi trước lát (16/26 script): toàn bộ là lỗi file con Include tươn
 | 91 động Kê Quán (`中原南区\伏牛山\鸡冠洞迷宫`, 225 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
 | **Hợp 8 world** | **26** | **10** | **16** | **25** | **1** |
 
-Trong toàn bộ test bao phủ (25 world đã nạp có talker): trước 437 distinct/431 chạy được (6 đường dẫn loại trừ); sau **463 distinct/456 chạy được** (7 đường dẫn loại trừ: 6 cũ + `twnpc10`). `NOT_YET_COVERED` rỗng (0 world); xác nhận phủ sóng talker toàn bộ map đã nạp playable.
+Trong toàn bộ test bao phủ (25 world trong `CITIES`): trước 437 distinct/431 chạy được (6 đường dẫn loại trừ); sau **463 distinct/456 chạy được** (7 đường dẫn loại trừ: 6 cũ + `twnpc10`). `NOT_YET_COVERED` rỗng (0 world). Lưu ý phạm vi: 25 world `CITIES` mới là tập assert “phải ra dialog/shop”; toàn bộ 36 world đã nạp có talker có **511 distinct / 504 chạy được** (12 world ngoài `CITIES` có 48 script, loop test chạy `main` cho cả nhưng không assert dialog/shop).
 
 ### File đã port (25 script talker; UTF-8 + BOM, CRLF)
 
@@ -3711,7 +3711,7 @@ Trong toàn bộ test bao phủ (25 world đã nạp có talker): trước 437 d
 - **World 86 (1)**: `wdnpc04/wdnpc04.lua`.
 - **World 87 (1)**: `wdnpc08/wdnpc08.lua`.
 - **World 91 (1)**: `wdnpc07/wdnpc07.lua`.
-- **Xoá file cũ hỏng của script loại trừ (1)**: `data/server/script/两湖区/天王帮/寝宫/npc/twnpc10/twnpc10.lua` (bản 2003 Include file con thiếu); file Lua repo 1256 → **1255**.
+- **Xoá file cũ hỏng của script loại trừ (1)**: `data/server/script/两湖区/天王帮/寝宫/npc/twnpc10/twnpc10.lua` (bản 2003 Include file con thiếu); file Lua `data/server/script` 1255 → **1254** (boot in `lua files 1254`); tính cả header ở gốc `data/server` là 1256 → 1255.
 - Không thêm helper Include mới; tái dùng bản repo đã có `Global/skills_table.lua`, `Global/repute_head.lua`, `Global/TimerHead.lua`. Không sửa `Region_S`, `NpcS`, `settings`, map, client, script ngoài phạm vi 8 world (không nạp map mới; `wd_ontime.lua` trong world 85 cũng không đổi).
 
 Giải mã 25 file từ server1 theo từng đoạn lexical, kiểm encoding thật từng file/đoạn: comment GB18030 strict được thì giữ chữ Hán, không được thì TCVN3; literal thoại TCVN3→Unicode theo `TCVN3_TABLE`, byte `0x85/0x93/0x94` theo cp1252 `…“”`; riêng 4 tiêu đề `«Đạo Đức Kinh»` ở `wdnpc03` có byte `0xAB/0xBB` trùng bảng TCVN3 nên nhận theo ngữ cảnh guillemet cp1252; đường dẫn Include giải GB18030; bỏ marker `<#>`; ghi UTF-8 + BOM, CRLF.
@@ -3728,7 +3728,7 @@ Giải mã 25 file từ server1 theo từng đoạn lexical, kiểm encoding th�
 
 ### Hàm engine đã cài
 
-Không thêm hàm engine nào. Các API 25 script dùng khi chạy `main` (`GetTask/SetTask`, `GetByte/SetByte`, `GetFaction/GetSeries/GetLevel`, `HaveItem/GetItemCount/DelItem/AddEventItem`, `AddNote/Msg2Player`, `GetRepute/AddRepute`, `SetRank`, `SetTimer/StopTimer/GetTimerId/GetRestTime`, `random`, `Sale`, `Talk/Say`...) đều đã có trong `lua_vm.rs`; `GetRestSec`/`GetRestCTime`/`CTime`/`FramePerSec` lấy từ `Global/TimerHead.lua` repo. Không cần `Msg2Note`/`GetLucky` hay hàm C++ mới. Không sửa C++ gốc.
+Không thêm hàm engine nào. Các API 25 script dùng khi chạy `main` (`GetTask/SetTask`, `GetByte/SetByte`, `GetFaction/GetSeries/GetLevel`, `HaveItem/GetItemCount/DelItem/AddEventItem`, `AddNote/Msg2Player`, `GetRepute/AddRepute`, `SetRank`, `SetTimer/StopTimer/GetTimerId/GetRestTime`, `random`, `Sale`, `Talk/Say`...) đều đã có trong `lua_vm.rs`; `GetRestSec`/`GetRestCTime`/`CTime`/`FramePerSec` lấy từ `Global/TimerHead.lua` repo. Không cần `Msg2Note`/`GetLucky` hay hàm C++ mới. Không sửa C++ gốc. **Giới hạn đã biết:** `中原南区\武当派\十方殿\npc\wdnpc05\wdnpc05.lua:119-120` gọi `AddProp(1)`/`AddEng(1)` trong callback `U50_Prise2` (nhánh `Uworld50 == 50`) — hai API này chưa đăng ký trong `lua_vm.rs`; nhánh không đạt từ `main` mặc định (repo không có script nào set task 50=50) nên `main` chạy được, nếu sau này mở nhánh đó thì nói chuyện sẽ lỗi Lua (`attempt to call nil value`).
 
 ### Loại trừ tường minh trong test (`NOT_YET_PORTED`, file không có trong repo)
 
@@ -3738,7 +3738,7 @@ Không thêm hàm engine nào. Các API 25 script dùng khi chạy `main` (`GetT
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): `NOT_YET_COVERED` rỗng; thêm 59/61/62/81/85/86/87/91 vào `CITIES` (đủ 25 world đã nạp có talker); `NOT_YET_PORTED` thêm `twnpc10` kèm lý do (tự fail nếu file xuất hiện lại hoặc không còn NPC tham chiếu); khẳng định **463 distinct / 456 chạy được** (7 loại trừ), khớp bảng kiểm kê; không hardcode danh sách script ngoài loại trừ. Quét `Sale(<id>)` bắc cầu Include cho các world mới vẫn chỉ loại trừ `Sale(97)` chết; các shop 57/58/59/63/64/65 đều có hàng.
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): `NOT_YET_COVERED` rỗng; thêm 59/61/62/81/85/86/87/91 vào `CITIES` (đủ 25 world `CITIES`; toàn bộ 36 world đã nạp có talker = 511 distinct/504 chạy được, assert dialog/shop chỉ áp cho `CITIES`); `NOT_YET_PORTED` thêm `twnpc10` kèm lý do (tự fail nếu file xuất hiện lại hoặc không còn NPC tham chiếu); khẳng định **463 distinct / 456 chạy được** (7 loại trừ), khớp bảng kiểm kê; không hardcode danh sách script ngoài loại trừ. Quét `Sale(<id>)` bắc cầu Include cho các world mới vẫn chỉ loại trừ `Sale(97)` chết; các shop 57/58/59/63/64/65 đều có hàng.
 - `listen::tests::t2_rest_tianwang_weapon_seller_talks_and_opens_shop_over_protocol` (mới): NPC thật world 59 `\script\两湖区\天王帮\天王帮\npc\天王帮_卖兵器的对话.lua` từ `load_npcs_from_real_maps` + `npc_by_script_in` (không tự insert), `faction="天王帮"`; talk nhận đúng `dlg_text` gốc đã port `Xem binh khí Thiên Vương bang do chúng ta tự chế tạo đây!` (script port vốn tiếng Việt, không qua khoá overlay) + option `Giao dịch`/`Không giao dịch`; `choose 1` trả `ok choose` an toàn, không fail/warp/shop, state/vị trí/tiền/túi không đổi; nói lại `choose 0` mở `shop 57`, `active_sale == Some(57)` và assert `!world.item_catalog.shop_goods(57).is_empty()`.
 - `listen::tests::t2_rest_wudang_medicine_seller_talks_and_opens_shop_over_protocol` (mới): NPC thật world 81 `\script\中原南区\武当派\武当派\npc\武当派_卖药的对话.lua`, `faction="武当派"`; talk nhận đúng `dlg_text` gốc `Các lọai thuốc này đều dùng thảo dược sinh trưởng trên Võ Đang sơn chế thành, có thể cầm máu chữa thương, lại có thể tăng cường sức khỏe.` + option `Giao dịch`/`Không giao dịch`; `choose 1` trả `ok choose` an toàn, state không đổi; nói lại `choose 0` mở `shop 65`, `active_sale == Some(65)` và assert `!world.item_catalog.shop_goods(65).is_empty()`.
 - Hồi quy: toàn bộ test talker/recruiter/trainer/map phái, test bao phủ 25 world, M-songjin3/M-mgr3/M-additem-args xanh nguyên văn; chỉ đổi số đếm test bao phủ 437/431 → 463/456, `NOT_YET_COVERED` 8 → 0, `NOT_YET_PORTED` 6 → 7. `cargo test -q --workspace` PASS: client 97, gameserver 286 + 16 integration, crate khác 7+2+1+14+10; 0 failed. Gate `~/harness/gates/verify.sh .` PASS (chạy ở bước riêng sau khi viết báo cáo).

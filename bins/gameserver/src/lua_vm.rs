@@ -7215,7 +7215,7 @@ end\n",
                 scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
             }
         }
-        assert_eq!(city_scripts.len(), 463, "distinct talker scripts in all loaded worlds with talkers");
+        assert_eq!(city_scripts.len(), 463, "distinct talker scripts in CITIES maps");
         for (path, reason) in NOT_YET_PORTED {
             assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
             let (script, _) = scripts.remove(*path).expect("excluded script is collected");

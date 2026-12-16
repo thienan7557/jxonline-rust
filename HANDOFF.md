@@ -59,7 +59,7 @@ crates/jx-spr      Parser sprite SPR dùng chung
 crates/jx-data     Đọc TabFile/INI/data roots dùng chung
 crates/jx-pak      Định dạng/trích xuất pak dùng chung
 data/client        Dữ liệu client đã trích + sprite bổ sung chọn lọc (~1.1G, toàn bộ được git theo dõi: 21.836 file)
-data/server        Settings/script/map của server (1255 script Lua theo boot, gồm bản gốc + các lát port của T2-*/M-*; 53 file settings; world 61 slot listed, 57 slot có .wor / 56 map nạp được thực tế (world 100 thiếu thư mục region nên no playable spawn; world 101 Đạo Hương có region server từ T2-4a; world 44 Tống Kim từ M-songjin), gồm 1 Phượng Tường (T2-4a), 37 Biện Kinh (T2-4b), 25 Đường Môn, 11 Thành Đô, 13 Nga Mi, 49 Thiên Nhẫn, 103 Thiếu Lâm, 183 Ngũ Độc, 154 Thúy Yên, 131 Côn Lôn, 115 Cái Bang, 44 Tống Kim (M-songjin) và 4 map con trong nhà chứa trainer tầng 20: 109 Thiếu Lâm `方丈禅室`, 186 Ngũ Độc `墨蛛寨`, 16 Nga Mi `前殿`, 161 Thúy Yên `主房`, mỗi map 1 NPC trainer)
+data/server        Settings/script/map của server (1254 script Lua theo boot, gồm bản gốc + các lát port của T2-*/M-*; 53 file settings; world 61 slot listed, 57 slot có .wor / 56 map nạp được thực tế (world 100 thiếu thư mục region nên no playable spawn; world 101 Đạo Hương có region server từ T2-4a; world 44 Tống Kim từ M-songjin), gồm 1 Phượng Tường (T2-4a), 37 Biện Kinh (T2-4b), 25 Đường Môn, 11 Thành Đô, 13 Nga Mi, 49 Thiên Nhẫn, 103 Thiếu Lâm, 183 Ngũ Độc, 154 Thúy Yên, 131 Côn Lôn, 115 Cái Bang, 44 Tống Kim (M-songjin) và 4 map con trong nhà chứa trainer tầng 20: 109 Thiếu Lâm `方丈禅室`, 186 Ngũ Độc `墨蛛寨`, 16 Nga Mi `前殿`, 161 Thúy Yên `主房`, mỗi map 1 NPC trainer)
 packaging/macos    build_app.sh + Info.plist + JXOnline.icns
 ```
 
@@ -167,7 +167,7 @@ và mọi lát đều phải có test + chụp ảnh thật + verifier khác h�
 
 ## 7. Cách phát triển sâu tiếp (gợi ý theo thứ tự giá trị)
 
-1. **Chiều sâu gameplay từ dữ liệu gốc**: repo chứa 1255 script Lua (boot đếm; bản gốc + các lát port T2-*/M-* theo `BAO_CAO.md`, gồm 14 script Tống Kim của M-songjin) và 53 file settings (đếm qua `git ls-files`) trong
+1. **Chiều sâu gameplay từ dữ liệu gốc**: repo chứa 1254 script Lua (boot đếm; bản gốc + các lát port T2-*/M-* theo `BAO_CAO.md`, gồm 14 script Tống Kim của M-songjin) và 53 file settings (đếm qua `git ls-files`) trong
    `data/server`; boot chỉ đếm/lập chỉ mục file, script được đọc và chạy khi dùng (tham chiếu `server clone/server1`). Phần lớn quest/NPC hội thoại đã chạy qua
    lua_vm (Talk/Say/GetTask/SetTask/HaveItem/DelItem/Sale...). Việc lớn tiếp theo là rà soát các
    hàm Lua còn là stub/no-op trong `lua_vm.rs` (tìm "chưa mở" / `cb_noop`) và nối dần vào protocol.
