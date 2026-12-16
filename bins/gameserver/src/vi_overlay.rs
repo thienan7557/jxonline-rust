@@ -449,7 +449,7 @@ mod tests {
             keys.push(key.to_string());
             entries.push((key.to_string(), translation.to_string()));
         }
-        assert_eq!(keys.len(), 893, "overlay entry count");
+        assert_eq!(keys.len(), 901, "overlay entry count");
         let unique: std::collections::HashSet<&String> = keys.iter().collect();
         assert_eq!(unique.len(), keys.len(), "duplicate overlay keys");
         for (key, translation) in &entries {
@@ -462,7 +462,7 @@ mod tests {
             }
         }
         let overlay = ViOverlay::load_from_path(&overlay_file);
-        assert_eq!(overlay.len(), 893);
+        assert_eq!(overlay.len(), 901);
         for (key, expected) in [
             (
                 "估价先生：估价这一行学问可大了，表面上是按物估价，其实是看人估价。",
@@ -488,9 +488,325 @@ mod tests {
             ("愿意/b", "Đồng ý/b"),
             ("不帮忙/no", "Không giúp/no"),
             ("买/buy", "Mua/buy"),
+            (
+                "天王帮众：要回天王岛吗？本帮兄弟，坐船免费。",
+                "Thiên Vương bang chúng: Muốn về Thiên Vương Đảo không? Huynh đệ bản bang, đi thuyền miễn phí.",
+            ),
+            (
+                "天王帮众：要回天王岛吗？不是本帮兄弟，坐船可不是免费的。",
+                "Thiên Vương bang chúng: Muốn về Thiên Vương Đảo không? Không phải huynh đệ bản bang, đi thuyền không miễn phí đâu.",
+            ),
+            (
+                "天王帮众：没钱还到处乱逛？",
+                "Thiên Vương bang chúng: Không có tiền còn đi lang thang khắp nơi?",
+            ),
+            ("是/yes", "Có/yes"),
+            ("否/no", "Không/no"),
+            ("坐/yes1", "Đi/yes1"),
+            (
+                "衡山弟子：你是来拜访盟主的吗？他就在大厅里。",
+                "Đệ tử Hằng Sơn: Ngươi đến bái kiến minh chủ phải không? Ngài ấy ở ngay trong đại sảnh.",
+            ),
+            (
+                "衡山弟子：盟主和夫人情深爱重，膝下只有一个女儿，那可是个调皮的鬼精灵。",
+                "Đệ tử Hằng Sơn: Minh chủ và phu nhân tình sâu nghĩa nặng, chỉ có một cô con gái, mà lại là một tiểu quỷ tinh nghịch.",
+            ),
         ] {
             assert_eq!(overlay.get(key), Some(expected), "sample {key}");
             assert_eq!(overlay.translate(key), expected, "sample translate {key}");
         }
+    }
+    #[derive(Debug, Clone)]
+    enum LuaTok {
+        Str(String, usize),
+        Ident(String),
+        Op(char),
+    }
+
+    fn long_bracket_open(chars: &[char], at: usize) -> Option<(usize, usize)> {
+        if chars.get(at) != Some(&'[') {
+            return None;
+        }
+        let mut j = at + 1;
+        while j < chars.len() && chars[j] == '=' {
+            j += 1;
+        }
+        (chars.get(j) == Some(&'[')).then_some((j - at - 1, j + 1))
+    }
+
+    fn long_bracket_body(chars: &[char], body_start: usize, eq_len: usize) -> (String, usize, usize) {
+        let mut j = body_start;
+        let mut body = String::new();
+        let mut newlines = 0usize;
+        while j < chars.len() {
+            if chars[j] == ']' {
+                let mut close = true;
+                for k in 0..eq_len {
+                    if chars.get(j + 1 + k) != Some(&'=') {
+                        close = false;
+                        break;
+                    }
+                }
+                if close && chars.get(j + 1 + eq_len) == Some(&']') {
+                    return (body, j + eq_len + 2, newlines);
+                }
+            }
+            if chars[j] == '\n' {
+                newlines += 1;
+            }
+            body.push(chars[j]);
+            j += 1;
+        }
+        (body, chars.len(), newlines)
+    }
+
+    fn lex_lua(text: &str) -> Vec<LuaTok> {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        let mut toks = Vec::new();
+        let mut i = 0usize;
+        let mut line = 1usize;
+        while i < n {
+            let c = chars[i];
+            if c == '\n' {
+                line += 1;
+                i += 1;
+                continue;
+            }
+            if c.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            if c == '-' && i + 1 < n && chars[i + 1] == '-' {
+                if let Some((eq_len, body_start)) = long_bracket_open(&chars, i + 2) {
+                    let (_, end, newlines) = long_bracket_body(&chars, body_start, eq_len);
+                    line += newlines;
+                    i = end;
+                    continue;
+                }
+                while i < n && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if c == '\'' || c == '"' {
+                let quote = c;
+                let start_line = line;
+                i += 1;
+                let mut body = String::new();
+                while i < n {
+                    let ch = chars[i];
+                    if ch == '\\' && i + 1 < n {
+                        let esc = chars[i + 1];
+                        match esc {
+                            'n' => body.push('\n'),
+                            't' => body.push('\t'),
+                            'r' => body.push('\r'),
+                            other => body.push(other),
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if ch == quote {
+                        i += 1;
+                        break;
+                    }
+                    if ch == '\n' {
+                        line += 1;
+                    }
+                    body.push(ch);
+                    i += 1;
+                }
+                toks.push(LuaTok::Str(body, start_line));
+                continue;
+            }
+            if c == '[' {
+                if let Some((eq_len, body_start)) = long_bracket_open(&chars, i) {
+                    let start_line = line;
+                    let (body, end, newlines) = long_bracket_body(&chars, body_start, eq_len);
+                    line += newlines;
+                    i = end;
+                    toks.push(LuaTok::Str(body, start_line));
+                    continue;
+                }
+            }
+            if c.is_alphabetic() || c == '_' || !c.is_ascii() {
+                let start = i;
+                while i < n
+                    && (chars[i].is_alphanumeric() || chars[i] == '_' || !chars[i].is_ascii())
+                {
+                    i += 1;
+                }
+                toks.push(LuaTok::Ident(chars[start..i].iter().collect()));
+                continue;
+            }
+            if c.is_ascii_digit() {
+                while i < n
+                    && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+                {
+                    i += 1;
+                }
+                continue;
+            }
+            toks.push(LuaTok::Op(c));
+            i += 1;
+        }
+        toks
+    }
+
+    const DISPLAY_CALLS: &[&str] = &[
+        "Say",
+        "Talk",
+        "Msg2Player",
+        "Msg2MSAll",
+        "Msg2MSGroup",
+        "Msg2Faction",
+        "AddGlobalCountNews",
+        "Msg2All",
+        "Msg2Team",
+        "PutMessage",
+        "AddNote",
+    ];
+
+    fn display_literals(toks: &[LuaTok]) -> Vec<(String, usize, String)> {
+        let mut out = Vec::new();
+        for i in 0..toks.len() {
+            let LuaTok::Ident(name) = &toks[i] else {
+                continue;
+            };
+            if !DISPLAY_CALLS.contains(&name.as_str()) {
+                continue;
+            }
+            if i > 0 && matches!(toks.get(i - 1), Some(LuaTok::Op('.') | LuaTok::Op(':'))) {
+                continue;
+            }
+            if !matches!(toks.get(i + 1), Some(LuaTok::Op('('))) {
+                continue;
+            }
+            let mut depth = 0i32;
+            let mut k = i + 1;
+            while k < toks.len() {
+                match &toks[k] {
+                    LuaTok::Op('(') => depth += 1,
+                    LuaTok::Op(')') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    LuaTok::Str(lit, line) => out.push((lit.clone(), *line, name.clone())),
+                    _ => {}
+                }
+                k += 1;
+            }
+        }
+        out
+    }
+
+    fn include_paths(toks: &[LuaTok]) -> Vec<String> {
+        let mut out = Vec::new();
+        for i in 0..toks.len() {
+            let LuaTok::Ident(name) = &toks[i] else {
+                continue;
+            };
+            if name != "Include" || !matches!(toks.get(i + 1), Some(LuaTok::Op('('))) {
+                continue;
+            }
+            if let Some(LuaTok::Str(inc, _)) = toks.get(i + 2) {
+                out.push(inc.replace("\\\\", "\\"));
+            }
+        }
+        out
+    }
+
+    fn include_vpath(root: &DataRoot, script_path: &str, include: &str) -> String {
+        if include.starts_with(['\\', '/']) {
+            return include.to_string();
+        }
+        let script = script_path.trim().replace('/', "\\");
+        let dir = script.rsplit_once('\\').map_or("", |(dir, _)| dir);
+        let local = format!("{dir}\\{}", include.replace('/', "\\"));
+        if root.exists(&local) {
+            local
+        } else {
+            include.to_string()
+        }
+    }
+
+    fn contains_han(text: &str) -> bool {
+        text.chars().any(|c| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        })
+    }
+
+    #[test]
+    fn loaded_world_talker_and_helper_display_literals_translate_without_han() {
+        let Some(root) = server_data() else { return };
+        let templates = crate::combat::NpcTemplateTable::load(&root);
+        let mut maps = Vec::new();
+        for slot in crate::world::load_worlds(&root) {
+            if let Some(map) = crate::region::load_map(&root, &slot) {
+                maps.push(map);
+            }
+        }
+        let mut talker_worlds = std::collections::BTreeSet::new();
+        let mut scripts: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for map in &maps {
+            let npcs = crate::combat::build_npcs(&root, std::slice::from_ref(map), &templates);
+            for npc in npcs.iter().filter(|n| n.kind == 3 && !n.script.is_empty()) {
+                talker_worlds.insert(map.id);
+                let key = npc.script.replace('/', "\\").to_ascii_lowercase();
+                scripts.entry(key).or_insert_with(|| npc.script.clone());
+            }
+        }
+        assert_eq!(talker_worlds.len(), 39, "loaded worlds with kind=3 talker NPCs");
+        assert_eq!(scripts.len(), 517, "distinct talker scripts across all loaded worlds");
+        let overlay = ViOverlay::load_from_path(&repo_root().join("data/vi/overlay.tsv"));
+        let mut pending: Vec<String> = scripts.values().cloned().collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut scanned = 0usize;
+        let mut helper_count = 0usize;
+        let mut checked_han = 0usize;
+        let mut failures = Vec::new();
+        while let Some(script) = pending.pop() {
+            let key = script.replace('/', "\\").to_ascii_lowercase();
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let Ok(bytes) = root.read(&script) else {
+                continue;
+            };
+            scanned += 1;
+            if !scripts.contains_key(&key) {
+                helper_count += 1;
+            }
+            let text = decode_gbk(&bytes);
+            let toks = lex_lua(&text);
+            for inc in include_paths(&toks) {
+                let next = include_vpath(&root, &script, &inc);
+                if !seen.contains(&next.replace('/', "\\").to_ascii_lowercase()) {
+                    pending.push(next);
+                }
+            }
+            for (lit, line, call) in display_literals(&toks) {
+                if !contains_han(&lit) {
+                    continue;
+                }
+                checked_han += 1;
+                let translated = overlay.translate(&lit);
+                if contains_han(&translated) {
+                    failures.push(format!("{script}:{line} {call}({lit:?}) -> {translated:?}"));
+                }
+            }
+        }
+        assert!(scanned >= 530, "expected talker scripts and helpers, scanned {scanned}");
+        assert_eq!(helper_count, 22, "reachable helper files outside talker scripts");
+        assert!(checked_han > 900, "expected Han display literals to check, checked {checked_han}");
+        assert!(
+            failures.is_empty(),
+            "untranslated Han display literals:\n{}",
+            failures.join("\n")
+        );
     }
 }
