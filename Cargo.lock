@@ -2503,6 +2503,7 @@ dependencies = [
  "argon2",
  "jx-data",
  "jx-pak",
+ "libc",
  "libloading",
  "rusqlite",
  "serde",

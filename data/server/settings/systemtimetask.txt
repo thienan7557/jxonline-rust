@@ -1,0 +1,2 @@
+HOUR	MIN	SCRIPT	d	DESC
+20	0	\script\missions\宋金战场pk战\定时任务触发.lua		宋金战场每日20:00开启

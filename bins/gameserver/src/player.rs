@@ -268,6 +268,8 @@ pub struct PlayerTables {
     pub string_ids: Arc<StringIds>,
     pub timer_scripts: Arc<HashMap<i32, String>>,
     pub mission_scripts: Arc<HashMap<i32, String>>,
+    pub world_slot_by_id: Arc<HashMap<i32, i32>>,
+    pub world_id_by_slot: Arc<HashMap<i32, i32>>,
 }
 
 pub const TIMER_TASK_ID_KEY: i32 = 220;
@@ -313,6 +315,23 @@ fn load_mission_scripts(root: &DataRoot) -> HashMap<i32, String> {
         }
     }
     map
+}
+
+fn load_world_slots(root: &DataRoot) -> (HashMap<i32, i32>, HashMap<i32, i32>) {
+    let mut by_id = HashMap::new();
+    let mut by_slot = HashMap::new();
+    if let Ok(txt) = root.read_text(r"\maps\WorldSet.ini") {
+        let ini = IniFile::parse(&txt);
+        let count = ini.get_int("Init", "Count", 0).max(0);
+        for slot in 0..count {
+            let id = ini.get_int("World", &format!("World{slot:02}"), 0);
+            if id > 0 {
+                by_id.entry(id).or_insert(slot);
+                by_slot.entry(slot).or_insert(id);
+            }
+        }
+    }
+    (by_id, by_slot)
 }
 
 impl PlayerTables {
@@ -415,6 +434,14 @@ impl PlayerTables {
             string_ids: Arc::new(StringIds::load(root)),
             timer_scripts: Arc::new(load_timer_scripts(root)),
             mission_scripts: Arc::new(load_mission_scripts(root)),
+            world_slot_by_id: {
+                let (by_id, _) = load_world_slots(root);
+                Arc::new(by_id)
+            },
+            world_id_by_slot: {
+                let (_, by_slot) = load_world_slots(root);
+                Arc::new(by_slot)
+            },
         }
     }
 

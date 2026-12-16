@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use crate::objects::{build_objs, ObjInstance, ObjTemplateTable, EXEC_DISTANCE};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
+use crate::system_time_task::{local_minute_of_day, SystemTimeSchedule};
 
 const TICK: Duration = Duration::from_millis(1000 / 18);
 
@@ -80,6 +81,8 @@ struct World {
     spawn_x: i32,
     spawn_y: i32,
     frames: AtomicU64,
+    sim_minute: AtomicI32,
+    time_tasks: Mutex<SystemTimeSchedule>,
     root: Mutex<DataRoot>,
     player_tables: PlayerTables,
     loaded_worlds: HashMap<i32, (i32, i32)>,
@@ -337,6 +340,8 @@ pub fn serve(
         trap_scripts.len(),
         safe_zones.len()
     );
+    let mut time_tasks = SystemTimeSchedule::load(&root);
+    time_tasks.reset(local_minute_of_day(), 0);
     let world = Arc::new(World {
         accounts: Mutex::new(HashMap::new()),
         store,
@@ -344,6 +349,8 @@ pub fn serve(
         spawn_x,
         spawn_y,
         frames: AtomicU64::new(0),
+        sim_minute: AtomicI32::new(-1),
+        time_tasks: Mutex::new(time_tasks),
         root: Mutex::new(root),
         player_tables,
         loaded_worlds,
@@ -424,6 +431,7 @@ pub fn serve(
                     }
                 }
             }
+            tick_system_time_tasks(&world, &mut accounts, now);
             tick_role_timers(&world, &mut accounts, now);
             tick_mission_timers(&world, &mut accounts, now);
             let poison_kills = tick_world_npcs(&world, &mut accounts, now);
@@ -448,6 +456,79 @@ pub fn serve(
             }
         }
         thread::sleep(TICK);
+    }
+}
+
+fn tick_system_time_tasks(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    now: u64,
+) {
+    let simulated = world.sim_minute.load(Ordering::Relaxed);
+    let minute = if simulated >= 0 {
+        simulated
+    } else {
+        local_minute_of_day()
+    };
+    let scripts = {
+        let mut schedule = world.time_tasks.lock().expect("time_tasks");
+        if !schedule.is_due(now) {
+            return;
+        }
+        schedule.take_due(now, minute)
+    };
+    for script in scripts {
+        let mut pv = ScriptPlayerView {
+            name: String::new(),
+            world: 0,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&world.player_tables),
+            now,
+        };
+        let result = {
+            let root = world.root.lock().expect("root");
+            let mut missions = world.missions.lock().expect("missions");
+            refresh_target_views(&mut missions, accounts);
+            run_script_with_env(
+                &root,
+                &world.player_tables,
+                &world.loaded_worlds,
+                &script,
+                "main",
+                None,
+                &mut pv,
+                Some(ItemGrantEnv {
+                    catalog: &world.item_catalog,
+                    next_uid: &world.next_uid,
+                }),
+                ScriptWorldEnv {
+                    missions: &mut missions,
+                    mission_id: 1,
+                    npc_templates: Some(&world.npc_templates),
+                    next_npc_id: Some(&world.next_npc_id),
+                },
+            )
+        };
+        let mut outcome = match result {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                eprintln!("system time task {script}: {e}");
+                continue;
+            }
+        };
+        apply_target_writes(world, accounts);
+        apply_world_effects(world, &mut outcome, now);
+        apply_logout_rv_writes(accounts, &outcome.logout_rv_writes);
+        deliver_mission_messages(
+            world,
+            accounts,
+            &outcome.mission_messages,
+            &outcome.mission_message_targets,
+            &outcome.mission_group_messages,
+            &outcome.mission_group_targets,
+        );
+        deliver_global_news(accounts, &outcome.global_news);
     }
 }
 
@@ -3379,6 +3460,8 @@ mod tests {
             spawn_x: 50432,
             spawn_y: 100864,
             frames: AtomicU64::new(0),
+            sim_minute: AtomicI32::new(-1),
+            time_tasks: Mutex::new(SystemTimeSchedule::load(&root)),
             root: Mutex::new(root),
             player_tables,
             loaded_worlds: HashMap::from([(53, (50432, 100864))]),
@@ -8030,8 +8113,10 @@ end\n",
             tick_mission_timers(&world, &mut accounts, deadline);
         }
         assert!(
-            with_role(&world, "sa", |r| r.pending_msgs.iter().any(|m| m.contains("2, 1"))),
-            "ReportMemberState reached the Song player with both group counts"
+            with_role(&world, "sa", |r| r.pending_msgs
+                .iter()
+                .any(|m| m.contains("Tống Kim") && m.contains("3000"))),
+            "server1 ReportMemberState AddGlobalCountNews broadcast reached the Song player"
         );
         assert!(world.missions.lock().expect("missions").contains_mission(44, 1));
     }
@@ -9532,6 +9617,172 @@ end\n",
             assert_eq!(r.stats.bag.len(), 1, "newest added gets armor");
             assert_eq!(r.stats.bag[0].detail, 2);
         });
+    }
+
+
+    #[test]
+    fn songjin_system_time_task_opens_at_20_00_and_battle_timer_closes_with_game_over_warp() {
+        const OPENER: &str = r"\script\missions\宋金战场pk战\定时任务触发.lua";
+        let Some(mut world) = test_world() else { return };
+        let slot44 = {
+            let root = world.root.lock().expect("root");
+            crate::world::load_worlds(&root)
+                .into_iter()
+                .find(|slot| slot.id == 44)
+                .expect("world 44 slot")
+        };
+        let map44 = {
+            let root = world.root.lock().expect("root");
+            crate::region::load_map(&root, &slot44).expect("world 44 real map")
+        };
+        assert_eq!(map44.cells, 1177);
+        world.loaded_worlds.insert(map44.id, (map44.spawn_x, map44.spawn_y));
+        for (k, g) in &map44.obstacles {
+            world.obstacles.insert((map44.id, k.0, k.1), g.clone());
+        }
+        {
+            let tasks = world.time_tasks.lock().expect("time_tasks");
+            assert!(tasks.tasks().iter().any(|t| t.script == OPENER && (t.hour, t.min) == (20, 0)));
+        }
+        world.missions.lock().expect("missions").set_global_value(30, 5);
+        world.sim_minute.store(19 * 60, Ordering::Relaxed);
+        world.time_tasks.lock().expect("time_tasks").reset(19 * 60, 0);
+        let open_frame = 60 * 1080;
+        assert_eq!(world.time_tasks.lock().expect("time_tasks").next_deadline(), open_frame);
+
+        world.sim_minute.store(19 * 60 + 59, Ordering::Relaxed);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_system_time_tasks(&world, &mut accounts, open_frame - 1);
+        }
+        assert!(!world.missions.lock().expect("missions").contains_mission(44, 1), "before 20:00 must not open");
+        assert_eq!(world.missions.lock().expect("missions").get_global_value(30), 5);
+
+        world.sim_minute.store(20 * 60, Ordering::Relaxed);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_system_time_tasks(&world, &mut accounts, open_frame);
+        }
+        let key = {
+            let missions = world.missions.lock().expect("missions");
+            assert!(missions.contains_mission(44, 1), "scheduler opener runs 定时任务触发 main");
+            assert_eq!(missions.get_value(44, 1, 1), 1, "InitMission set signup state");
+            assert!(missions.get_value(44, 1, 7) > 0, "InitMission rolled MS_KEY");
+            assert_eq!(missions.get_global_value(30), 0, "SetGlbValue(GLB_BATTLESTATE, 0) ran");
+            let timer4 = missions
+                .mission(44, 1)
+                .and_then(|m| m.timers.iter().find(|t| t.id == 4))
+                .expect("InitMission armed timer 4");
+            assert_eq!((timer4.interval, timer4.deadline), (360, open_frame + 360));
+            missions.get_value(44, 1, 7)
+        };
+        assert!(world.time_tasks.lock().expect("time_tasks").next_deadline() > open_frame);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_system_time_tasks(&world, &mut accounts, open_frame + 1);
+        }
+        assert_eq!(
+            world.missions.lock().expect("missions").get_value(44, 1, 7),
+            key,
+            "scheduler does not re-fire during the same minute"
+        );
+
+        let _sa = enter_role(&world, "sksa", "SKSong");
+        let _jb = enter_role(&world, "skjb", "SKJin");
+        let _oc = enter_role(&world, "skoc", "SKOut");
+        for (acct, camp) in [("sksa", 3), ("skjb", 4), ("skoc", 2)] {
+            with_role(&world, acct, |r| {
+                r.stats.camp = camp;
+                r.stats.cur_camp = 0;
+                r.stats.level = 40;
+                r.stats.cash = 10_000;
+                r.stats.fight_state = 1;
+                r.stats.logout_rv = 0;
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+            });
+        }
+        let outsider = with_role(&world, "skoc", |r| (state_sig(r), r.stats.cur_camp));
+        for (acct, func) in [("sksa", "SJ_JoinS"), ("skjb", "SJ_JoinJ")] {
+            let (_, snap) = run_role_script(&world, acct, r"\宋金战场头文件.lua", func, None)
+                .unwrap_or_else(|e| panic!("{func}: {e}"));
+            with_role(&world, acct, |r| {
+                r.world = snap.world;
+                r.x = snap.x;
+                r.y = snap.y;
+                r.stats = snap.stats;
+            });
+        }
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.player_count(44, 1, 1), 1);
+            assert_eq!(missions.player_count(44, 1, 2), 1);
+            for i in 0..10 {
+                missions.add_player(44, 1, 1000 + i, 1);
+                missions.add_player(44, 1, 2000 + i, 2);
+            }
+            assert_eq!(missions.player_count(44, 1, 1), 11);
+            assert_eq!(missions.player_count(44, 1, 2), 11);
+        }
+
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let mut now = open_frame;
+        let mut fight_started = false;
+        for step in 1..=271 {
+            now += 360;
+            world.frames.store(now, Ordering::Relaxed);
+            world.sim_minute.store(20 * 60 + step * 20 / 60, Ordering::Relaxed);
+            tick_mission_timers(&world, &mut accounts, now);
+            if step < 271 {
+                let missions = world.missions.lock().expect("missions");
+                assert!(
+                    missions.contains_mission(44, 1),
+                    "mission stays open until battle timer tick {step}"
+                );
+                if step == 91 {
+                    assert_eq!(missions.get_value(44, 1, 1), 2, "GO_TIME starts battle via RunMission");
+                    assert!(missions.has_timer(44, 1, 5), "RunMission armed timer 5");
+                }
+            }
+            if step == 100 {
+                let sa = accounts.get("sksa").and_then(|a| a.role.as_ref()).expect("sksa");
+                let jb = accounts.get("skjb").and_then(|a| a.role.as_ref()).expect("skjb");
+                assert_eq!((sa.stats.fight_state, jb.stats.fight_state), (1, 1), "RunMission SetFightState(1) on both camps");
+                fight_started = true;
+            }
+        }
+        assert!(fight_started);
+        drop(accounts);
+        assert!(
+            !world.missions.lock().expect("missions").contains_mission(44, 1),
+            "timer 5 runs CloseMission/EndMission/GameOver"
+        );
+        assert!(world.missions.lock().expect("missions").take_target_writes().is_empty());
+        let song_pos = (44, 886 * 32, 4499 * 32);
+        let jin_pos = (44, 1585 * 32, 3215 * 32);
+        for (acct, pos, camp, rev) in [("sksa", song_pos, 3, (78, 33)), ("skjb", jin_pos, 4, (100, 45))] {
+            let id = with_role(&world, acct, |r| {
+                assert_eq!((r.world, r.x, r.y), pos, "{acct}");
+                assert_eq!(r.stats.cur_camp, camp, "{acct}");
+                assert_eq!(r.stats.rev_pos, rev, "{acct}");
+                assert_eq!(r.stats.task_temps.get(&200), Some(&0), "{acct}");
+                assert_eq!((r.stats.logout_rv, r.stats.fight_state), (0, 0), "{acct}");
+                r.character_id
+            });
+            let row = world.store.load_character(id).expect("load").expect("row");
+            assert_eq!((row.world, row.x, row.y), pos, "{acct} persisted");
+            assert_eq!((row.cur_camp, row.rev_world, row.rev_index), (camp, rev.0, rev.1));
+        }
+        assert_eq!(with_role(&world, "skoc", |r| (state_sig(r), r.stats.cur_camp)), outsider);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_system_time_tasks(&world, &mut accounts, now + 1);
+        }
+        assert!(
+            !world.missions.lock().expect("missions").contains_mission(44, 1),
+            "scheduler does not reopen after closing later in the day"
+        );
     }
 
 }

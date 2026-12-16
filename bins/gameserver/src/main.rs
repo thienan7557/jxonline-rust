@@ -7,6 +7,7 @@ mod objects;
 mod player;
 mod region;
 mod store;
+mod system_time_task;
 mod travel_tables;
 mod vi_overlay;
 mod world;

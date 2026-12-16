@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 jx-data = { path = "../../crates/jx-data" }
 jx-pak = { path = "../../crates/jx-pak" }
+libc = "0.2"
 libloading = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 argon2 = "0.5"
