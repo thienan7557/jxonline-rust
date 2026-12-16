@@ -7172,16 +7172,7 @@ end\n",
 
     #[test]
     fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
-        const NOT_YET_COVERED: &[(i32, &str)] = &[
-            (59, "Thiên Vương: file con Include còn thiếu"),
-            (61, "Thiên Vương đại điện: file con Include còn thiếu"),
-            (62, "Thiên Vương tẩm cung: file con Include còn thiếu"),
-            (81, "Võ Đang: file con Include còn thiếu"),
-            (85, "Võ Đang Thập Phương điện: file con Include còn thiếu"),
-            (86, "Võ Đang Phụ Mẫu điện: file con Include còn thiếu"),
-            (87, "Võ Đang Long Hổ điện: file con Include còn thiếu"),
-            (91, "động Kê Quán: file con Include còn thiếu"),
-        ];
+        const NOT_YET_COVERED: &[(i32, &str)] = &[];
         const NOT_YET_PORTED: &[(&str, &str)] = &[
             (r"\script\global\seasonnpc.lua", "Dã Tẩu: bản gốc là hệ quest daily 47KB/56 hàm, chờ lát riêng"),
             (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
@@ -7189,11 +7180,12 @@ end\n",
             (r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc08\trnpc08.lua", "Tả Hộ pháp Thiên Nhẫn: hệ nhiệm vụ mới (newtask/master/xiepai) + hội thoại 150 skill (G_TASK/DailogClass/GetLastDiagNpc/GetLocalDate) chưa cài"),
             (r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc09\trnpc09.lua", "Giáo chủ Thiên Nhẫn: hệ sự kiện lớn (LunarYear2011/teachersday06/lv120skill/daiyitoushi/MUA2) + GetLastFactionNumber/GetTong/Describe/Add120SkillExp chưa cài"),
             (r"\script\西南南区\翠烟门\翠烟门\npc\路人_郦秋水.lua", "Lệ Thu Thủy: hệ nhiệm vụ mới (newtask/master/zhonglitasknpc, nt_getTask/nt_setTask) chưa cài"),
+            (r"\script\两湖区\天王帮\寝宫\npc\twnpc10\twnpc10.lua", "Dương Anh (bang chủ Thiên Vương): hệ sự kiện/nhiệm vụ lớn teachersday06/lv120skill/daiyitoushi/g_task/g_dialog/MUA2 + DailogClass/G_TASK/GetLastDiagNpc/GetLocalDate/GetLastFactionNumber/GetTong/GetCamp/GetBit/SetBit/Msg2Faction chưa cài"),
         ];
         const EMPTY_SHOPS: &[(i32, &str)] = &[
             (97, "thiệp chúc: code chết trong BuyChristmasCard của 2 tạp hoá, không option nào của main dẫn tới; goods ngoài catalog trang bị"),
         ];
-        const CITIES: &[i32] = &[1, 11, 13, 20, 25, 37, 49, 54, 55, 78, 80, 101, 103, 115, 131, 154, 183];
+        const CITIES: &[i32] = &[1, 11, 13, 20, 25, 37, 49, 54, 55, 59, 61, 62, 78, 80, 81, 85, 86, 87, 91, 101, 103, 115, 131, 154, 183];
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let templates = NpcTemplateTable::load(&root);
@@ -7223,13 +7215,13 @@ end\n",
                 scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
             }
         }
-        assert_eq!(city_scripts.len(), 437, "distinct talker scripts in the loaded cities, towns and sect maps");
+        assert_eq!(city_scripts.len(), 463, "distinct talker scripts in all loaded worlds with talkers");
         for (path, reason) in NOT_YET_PORTED {
             assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
             let (script, _) = scripts.remove(*path).expect("excluded script is collected");
             assert!(root.read(&script).is_err(), "{path} ({reason}) now exists; drop it from the list");
         }
-        assert_eq!(city_scripts.len(), 431, "in-scope talker scripts that must run");
+        assert_eq!(city_scripts.len(), 456, "in-scope talker scripts that must run");
         let sales = sale_ids_reachable_from(&root, city_scripts.iter().map(|key| scripts[key].0.clone()));
         assert!(!sales.is_empty(), "no Sale(<id>) literal found in the in-scope scripts");
         let catalog = ItemCatalog::load(&root);

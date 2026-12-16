@@ -1,67 +1,59 @@
---Á½ºşÇø ÌìÍõ°ï ÂëÍ·°ïÖÚ¶Ô»°
+ï»¿--ä¸¤æ¹–åŒº å¤©ç‹å¸® ç å¤´å¸®ä¼—å¯¹è¯
 
 function main(sel)
-
-UTask_tw = GetTask(3);
-if (UTask_tw >= 62) then
-	Say("ÌìÍõ°ïÖÚ£ºÒª³öµºÈ¥ÄÄÀï£¿", 3, "°ÍÁêÏØ/yes", "ÇàÂİµº/yes1", "²»³öµº/no")
-else
-	Say("ÌìÍõ°ïÖÚ£ºÒª³öµºÈ¥ÄÄÀï£¿", 2, "°ÍÁêÏØ/yes", "²»³öµº/no")
-end
+	UTask_tw = GetTask(3);
+	if (UTask_tw >= 60*256+20) and (GetFaction() == "å¤©ç‹å¸®") then
+		Say("Muá»‘n rá»i Ä‘áº£o Ä‘i Ä‘Ã¢u?", 3, "Ba LÄƒng huyá»‡n/yes", "Thanh Loa Ä‘áº£o/yes1", "KhÃ´ng rá»i Ä‘áº£o /no")
+	else
+		Say("Muá»‘n rá»i Ä‘áº£o Ä‘i Ä‘Ã¢u?", 2, "Ba LÄƒng huyá»‡n/yes", "KhÃ´ng rá»i Ä‘áº£o /no")
+	end
 end;
-
 
 function yes()
-if (GetFaction() == "ÌìÍõ°ï") then						--Èç¹ûÍæ¼ÒÊÇÌìÍõ°ïµÜ×Ó£¬×ø´¬²»ÊÕÇ®
-	Say("ÌìÍõ°ïÖÚ£ºĞÖµÜ£¬×øºÃÁË£¡", 1, "ºÃàÏ/ok1")
-else	
-	Say("ÌìÍõ°ïÖÚ£º²»ÊÇ±¾°ïĞÖµÜ£¬×ø´¬¿É²»ÊÇÃâ·ÑµÄ¡£", 1, "ºÃ°É/ok2")
+	if (GetFaction() == "å¤©ç‹å¸®") then						--å¦‚æœç©å®¶æ˜¯å¤©ç‹å¸®å¼Ÿå­ï¼Œåèˆ¹ä¸æ”¶é’±
+		Say("Huynh Ä‘á»‡! Ngá»“i cháº¯c nhÃ©!", 2, "ÄÆ°á»£c rá»“i! /ok1","Äá»£i Ä‘Ã£, hÃ£y khoan Ä‘i! /no")
+	else
+		Say("KhÃ´ng pháº£i huynh Ä‘á»‡ bá»•n bang, ngá»“i thuyá»n khÃ´ng thá»ƒ miá»…n phÃ­.", 2, "ÄÆ°á»£c. /ok2","Äá»£i Ä‘Ã£, hÃ£y khoan Ä‘i! /no")
+	end
 end;
-end;
-
 
 function yes1()
-if (GetFaction() == "ÌìÍõ°ï") then						--Èç¹ûÍæ¼ÒÊÇÌìÍõ°ïµÜ×Ó£¬×ø´¬²»ÊÕÇ®
-	Say("ÌìÍõ°ïÖÚ£ºÇàÂİµº¿É²»ºÃ´³£¬Äã×¼±¸ºÃÁËÂğ£¿", 1, "×¼±¸ºÃÁË/ok3")
-else	
-	Say("ÌìÍõ°ïÖÚ£º²»ÊÇ±¾°ïĞÖµÜ£¬×ø´¬¿É²»ÊÇÃâ·ÑµÄ¡£", 1, "ºÃ°É/ok4")
+--	if (GetFaction() == "å¤©ç‹å¸®") then						--å¦‚æœç©å®¶æ˜¯å¤©ç‹å¸®å¼Ÿå­ï¼Œåèˆ¹ä¸æ”¶é’±
+		Say("Thanh La Äáº£o khÃ´ng pháº£i lÃ  nÆ¡i dá»… vÃ o! NgÆ°Æ¡i chuáº©n bá»‹ sáºµn sÃ ng chÆ°a?", 2, "Chuáº©n bá»‹ xong rá»“i /ok3","Chuáº©n bá»‹ láº¡i má»™t chÃºt /no")
+--	else
+--		Say("å¤©ç‹å¸®ä¼—ï¼šä¸æ˜¯æœ¬å¸®å…„å¼Ÿï¼Œåèˆ¹å¯ä¸æ˜¯å…è´¹çš„ã€‚", 2, "å¥½å§/ok4","ç­‰ç­‰ï¼Œå…ˆä¸å»äº†/no")
+--	end
 end;
-end;
-
 
 function no()
 end;
 
-
 function ok1()
-NewWorld(53, 1793, 3159)						--»Ø°ÍÁêÏØ
-SetFightState(1)							--×ª»»ÎªÕ½¶·×´Ì¬
+NewWorld(53, 1793, 3159)						--å›å·´é™µå¿
+SetFightState(1)							--è½¬æ¢ä¸ºæˆ˜æ–—çŠ¶æ€
 end;
-
 
 function ok2()
-if (GetCash() >= 100) then						--²Î¿¼Öµ
+if (GetCash() >= 100) then						--å‚è€ƒå€¼
 	Pay(100)
-	NewWorld(53, 1793, 3159)					--»Ø°ÍÁêÏØ
-	SetFightState(1)						--×ª»»ÎªÕ½¶·×´Ì¬
+	NewWorld(53, 1793, 3159)					--å›å·´é™µå¿
+	SetFightState(1)						--è½¬æ¢ä¸ºæˆ˜æ–—çŠ¶æ€
 else
-	Say("ÌìÍõ°ïÖÚ£ºÃ»Ç®»¹µ½´¦ÂÒ¹ä£¿ÄãÊÇ³õ½ø½­ºşµÄ°É£¿", 0)		
+	Say("KhÃ´ng tiá»n mÃ  Ä‘Ã²i Ä‘i lung tung! NgÆ°Æ¡i má»›i ra giang há»“ Ã ?", 0)		
 end;
 end;
-
 
 function ok3()
-NewWorld(68, 1634, 3242)						--È¥ÇàÂİµº
-SetFightState(1)							--×ª»»ÎªÕ½¶·×´Ì¬
+NewWorld(68, 1634, 3242)						--å»é’èºå²›
+SetFightState(1)							--è½¬æ¢ä¸ºæˆ˜æ–—çŠ¶æ€
 end;
 
-
 function ok4()
-if (GetCash() >= 500) then						--²Î¿¼Öµ
+if (GetCash() >= 500) then						--å‚è€ƒå€¼
 	Pay(500)
-	NewWorld(68, 1634, 3242)					--È¥ÇàÂİµº
-	SetFightState(1)						--×ª»»ÎªÕ½¶·×´Ì¬
+	NewWorld(68, 1634, 3242)					--å»é’èºå²›
+	SetFightState(1)						--è½¬æ¢ä¸ºæˆ˜æ–—çŠ¶æ€
 else
-	Say("ÌìÍõ°ïÖÚ£ºÃ»Ç®»¹µ½´¦ÂÒ¹ä£¿", 0)		
+	Say("KhÃ´ng tiá»n mÃ  Ä‘Ã²i Ä‘i lung tung!", 0)		
 end;
 end;

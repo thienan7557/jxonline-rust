@@ -1,18 +1,18 @@
---ÖĞÔ­ÄÏÇø Îäµ±ÅÉ Âô±øÆ÷µÄµÜ×Ó¶Ô»°
+ï»¿--ä¸­åŸå—åŒº æ­¦å½“æ´¾ å–å…µå™¨çš„å¼Ÿå­å¯¹è¯
+-- Update: Dan_Deng(2003-08-21) åŠ å…¥å–é“å…·åªå–ç»™æœ¬å¸®
 
 function main(sel)
-Say("»ªºâ£º±¾ÅÉµÜ×Ó½ÔÉÃ³¤Ê¹½££¬¿´¿´ÓĞÃ»ÓĞÊÊºÏÄãÓÃµÄ±¦½£¡ª¡ª", 2, "½»Ò×/yes", "²»½»Ò×/no");
+	Uworld31 = GetByte(GetTask(31),1)
+	if (GetFaction() == "æ­¦å½“æ´¾") or (Uworld31 == 127) then
+		Say("Äá»‡ tá»­ bá»•n phÃ¡i sá»Ÿ trÆ°á»ng lÃ  dÃ¹ng kiáº¿m, xem xem cÃ³ báº£o kiáº¿m thÃ­ch há»£p cho ngÆ°Æ¡i dÃ¹ng khÃ´ng?.....", 2, "Giao dá»‹ch/yes", "KhÃ´ng giao dá»‹ch/no")
+	else
+		Talk(1,"","ChÆ°á»Ÿng mÃ´n cÃ³ lá»‡nh, binh khÃ­ bá»•n giÃ¡o chá»‰ cÃ³ thá»ƒ bÃ¡n cho Ä‘á»‡ tá»­ VÃµ Äang.")
+	end
 end;
 
 function yes()
-Sale(63);  			
+Sale(63)
 end;
 
 function no()
 end;
-
-
-
-
-
-

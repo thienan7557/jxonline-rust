@@ -6795,6 +6795,96 @@ mod tests {
     }
 
     #[test]
+    fn t2_rest_tianwang_weapon_seller_talks_and_opens_shop_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[59]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let seller = r"\script\两湖区\天王帮\天王帮\npc\天王帮_卖兵器的对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 59, seller);
+        let mut s = enter_with(&world, "resttw", 0, 0);
+        with_role(&world, "resttw", |r| {
+            r.stats.faction = "天王帮".to_string();
+            r.stats.cash = 1234;
+            r.world = 59;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "resttw", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Xem binh khí Thiên Vương bang do chúng ta tự chế tạo đây!\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Không giao dịch\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "resttw", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 57 "), "{out}");
+        assert!(!world.item_catalog.shop_goods(57).is_empty(), "Sale(57) goods from buysell/goods.txt");
+        with_role(&world, "resttw", |r| {
+            assert_eq!(r.active_sale, Some(57));
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
+    fn t2_rest_wudang_medicine_seller_talks_and_opens_shop_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[81]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let seller = r"\script\中原南区\武当派\武当派\npc\武当派_卖药的对话.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 81, seller);
+        let mut s = enter_with(&world, "restwd", 4, 0);
+        with_role(&world, "restwd", |r| {
+            r.stats.faction = "武当派".to_string();
+            r.stats.cash = 4321;
+            r.world = 81;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "restwd", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Các lọai thuốc này đều dùng thảo dược sinh trưởng trên Võ Đang sơn chế thành, có thể cầm máu chữa thương, lại có thể tăng cường sức khỏe.\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Không giao dịch\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "restwd", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 65 "), "{out}");
+        assert!(!world.item_catalog.shop_goods(65).is_empty(), "Sale(65) goods from buysell/goods.txt");
+        with_role(&world, "restwd", |r| {
+            assert_eq!(r.active_sale, Some(65));
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
     fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[53, 115]);

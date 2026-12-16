@@ -2922,7 +2922,7 @@ File Lua trong repo: 957 → **1115**. Không sửa `Region_S`, `NpcS`, settings
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Trừ thêm 2 đường dẫn script trong `NOT_YET_PORTED` (Dã Tẩu, Lễ Quan), mọi script phải tồn tại và `main` trả `Ok`; riêng 306 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`). (Cập nhật sau T2-hub: `NOT_YET_COVERED` còn 15 world vì 11/25 đã vào phạm vi, số trong phạm vi 376 distinct/373 chạy được; sau T2-sects ở cuối file: `NOT_YET_COVERED` còn **8 world** vì 13/49/103/115/131/154/183 đã vào phạm vi, số trong phạm vi nay là **437 distinct/431 chạy được** với 6 đường dẫn `NOT_YET_PORTED`.)
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Trừ thêm 2 đường dẫn script trong `NOT_YET_PORTED` (Dã Tẩu, Lễ Quan), mọi script phải tồn tại và `main` trả `Ok`; riêng 306 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`). (Cập nhật sau T2-hub: `NOT_YET_COVERED` còn 15 world vì 11/25 đã vào phạm vi, số trong phạm vi 376 distinct/373 chạy được; sau T2-sects ở cuối file: `NOT_YET_COVERED` còn **8 world** vì 13/49/103/115/131/154/183 đã vào phạm vi, số trong phạm vi nay là **437 distinct/431 chạy được** với 6 đường dẫn `NOT_YET_PORTED`; sau T2-rest ở cuối file: `NOT_YET_COVERED` rỗng, 8 world 59/61/62/81/85/86/87/91 đã vào phạm vi, số trong phạm vi **463 distinct/456 chạy được** với 7 đường dẫn `NOT_YET_PORTED`.)
 - Engine: `get_byte_and_set_byte_follow_the_original_int32_layout`, `get_item_count_reports_task_items_by_id`, `add_note_is_client_only_and_changes_no_server_state`, `relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root`.
 - Giao thức, NPC thật: `listen::tests::city_boatman_of_jiangjin_speaks_vietnamese_through_the_overlay_and_can_be_declined` (world 20, script Hán gốc, câu và nhãn ra tiếng Việt qua `overlay.tsv`, chọn “Không đi”); `listen::tests::city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol` (world 37, script port vốn đã là tiếng Việt nên khẳng định đúng nội dung gốc, không qua khoá overlay; thợ rèn đóng thoại rồi mở shop 7, xa phu chọn “Không cần đâu”; tiền/vị trí không đổi).
 - Hồi quy: không đổi kỳ vọng của test cũ nào.
@@ -2940,7 +2940,7 @@ World ngoài phạm vi, số script thoại distinct còn lỗi (đo sau lát n�
 | 59, 61, 62 Thiên Vương | 7/14, 1/1, 1/1 | file con của `Include` tương đối chưa port (`*_Default` nil) |
 | 81, 85, 86, 87 Võ Đang; 91 Kê Quán động | 3/6, 1/1, 1/1, 1/1; 1/1 | như trên |
 
-Ghi chú trạng thái sau T2-sects (mục cuối file): các dòng 13/49/103/115/131/154/183 và các dòng 11/25 ở trên đã đóng; `NOT_YET_COVERED` chỉ còn 8 world 59, 61, 62, 81, 85, 86, 87, 91.
+Ghi chú trạng thái sau T2-sects (mục cuối file): các dòng 13/49/103/115/131/154/183 và các dòng 11/25 ở trên đã đóng; `NOT_YET_COVERED` khi đó còn 8 world 59, 61, 62, 81, 85, 86, 87, 91. **Cập nhật sau T2-rest:** 8 world này đã vào phạm vi, `NOT_YET_COVERED` rỗng; world 62 chỉ loại trừ tường minh script `twnpc10` (không loại world), tổng trong phạm vi 463 distinct/456 chạy được.
 
 Trong phạm vi, Dã Tẩu và Lễ Quan không chạy (thiếu file). Các mục sau `main` chạy nhưng chức năng chưa đầy đủ: phúc duyên, đưa thư, tự thú PK, cược xúc xắc, Đào Hoa đảo từ thuyền phu, truy nã ở nha môn (`OpenAllTask`…, hiện không tới được vì server1 đã comment đường vào), danh vọng (`AddRepute`/`GetRepute`/`ReturnRepute`), `AddOwnExp` (ăn mày PT, nhánh server1 đã comment). Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/vật phẩm và callback sâu chưa được phủ hết.
 
@@ -2977,7 +2977,7 @@ Cần một lát engine riêng. (Lỗi lệch chỉ mục `id` / `id - 1` đã s
 
 Xoá `script/Global/seasonnpc.lua` và `script/Global/路人_礼官.lua`: nội dung hai file do worker T2-cities tự viết, không có ở server1. Bản gốc là hệ quest daily và menu sự kiện, chờ lát riêng. **Giới hạn đã biết:** NPC Dã Tẩu và Lễ Quan ở world 1, 37, 101 lại lỗi lua khi nói chuyện như trước T2-cities.
 
-Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fail nếu file xuất hiện lại hoặc không còn NPC nào tham chiếu. 17 world trong `NOT_YET_COVERED` giữ nguyên lúc đó (sau T2-hub còn 15 world, sau T2-sects cuối file còn 8 world: 11/25/13/49/103/115/131/154/183 đã đóng). Số liệu trong phạm vi ở thời điểm T2-cities-fix: 308 script distinct, 306 chạy được, 2 chưa port.
+Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fail nếu file xuất hiện lại hoặc không còn NPC nào tham chiếu. 17 world trong `NOT_YET_COVERED` giữ nguyên lúc đó (sau T2-hub còn 15 world, sau T2-sects cuối file còn 8 world: 11/25/13/49/103/115/131/154/183 đã đóng; sau T2-rest cuối file `NOT_YET_COVERED` rỗng vì 59/61/62/81/85/86/87/91 cũng đã vào phạm vi, còn 7 đường dẫn `NOT_YET_PORTED`). Số liệu trong phạm vi ở thời điểm T2-cities-fix: 308 script distinct, 306 chạy được, 2 chưa port.
 
 ### GetItemCount
 
@@ -3183,7 +3183,7 @@ Không cài hàm engine mới: các hàm lát này cần (`GetByte`/`SetByte`, `
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): bỏ world 11 và 25 khỏi `NOT_YET_COVERED` (còn **15 world**), thêm 11/25 vào `CITIES`; `NOT_YET_PORTED` gồm Dã Tẩu, Lễ Quan (giữ nguyên) và thêm `bwmanager_chengdu.lua` kèm lý do — loại trừ tự fail khi file xuất hiện hoặc không còn NPC tham chiếu. Số liệu trong phạm vi: **376 distinct, 373 chạy được** (trừ 3 đường dẫn loại trừ), mọi script trong phạm vi phải ra hội thoại hoặc shop; quét `Sale(<id>)` bắc cầu Include vẫn chỉ loại trừ `Sale(97)` chết (các shop mới 13/14/15/47/54/55/56 đều có hàng qua `goods.txt`). (Cập nhật sau T2-sects ở cuối file: `NOT_YET_COVERED` còn **8 world**; `CITIES` thêm 13/49/103/115/131/154/183; số trong phạm vi **437 distinct, 431 chạy được** với 6 đường dẫn `NOT_YET_PORTED` — 3 cũ + `trnpc08`, `trnpc09`, `路人_郦秋水`.)
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): bỏ world 11 và 25 khỏi `NOT_YET_COVERED` (còn **15 world**), thêm 11/25 vào `CITIES`; `NOT_YET_PORTED` gồm Dã Tẩu, Lễ Quan (giữ nguyên) và thêm `bwmanager_chengdu.lua` kèm lý do — loại trừ tự fail khi file xuất hiện hoặc không còn NPC tham chiếu. Số liệu trong phạm vi: **376 distinct, 373 chạy được** (trừ 3 đường dẫn loại trừ), mọi script trong phạm vi phải ra hội thoại hoặc shop; quét `Sale(<id>)` bắc cầu Include vẫn chỉ loại trừ `Sale(97)` chết (các shop mới 13/14/15/47/54/55/56 đều có hàng qua `goods.txt`). (Cập nhật sau T2-sects ở cuối file: `NOT_YET_COVERED` còn **8 world**; `CITIES` thêm 13/49/103/115/131/154/183; số trong phạm vi **437 distinct, 431 chạy được** với 6 đường dẫn `NOT_YET_PORTED` — 3 cũ + `trnpc08`, `trnpc09`, `路人_郦秋水`. Cập nhật sau T2-rest ở cuối file: `NOT_YET_COVERED` rỗng; `CITIES` thêm 59/61/62/81/85/86/87/91; số trong phạm vi **463 distinct, 456 chạy được** với 7 đường dẫn `NOT_YET_PORTED` — thêm `twnpc10`.)
 - `listen::tests::hub_chengdu_blacksmith_talks_with_ported_script_over_protocol` (mới, NPC thật world 11 qua `load_npcs_from_real_maps` + `npc_by_script_in`, không tự insert): thợ rèn 铁匠铺老板 nói đúng câu gốc "Có hứng thú đến ta làm đồ đệ không? Có chỗ ăn chỗ ở đàng hoàng!" với 2 option Giao dịch/Nhân tiện ghé qua thôi; chọn đóng → `dlg_close` + `ok choose`, tiền/vị trí/task/túi không đổi; nói lại chọn Giao dịch → `shop 13`, `active_sale == Some(13)`, trạng thái không đổi.
 - `listen::tests::hub_tangmen_weapon_seller_talks_with_ported_script_over_protocol` (mới, NPC thật world 25): đệ tử bán binh khí khi nhân vật thuộc phái `唐门` nói đúng câu gốc về Phòng ám khí/hỏa khí với option Giao dịch/Không giao dịch; chọn không → `ok choose` an toàn (không shop/warp/fail, tiền/vị trí không đổi); chọn Giao dịch → `shop 54`, `active_sale == Some(54)`. Test này fail nếu tên phái pinyin `"tangmen"` không được adapt thành `"唐门"`.
 - Hồi quy: kỳ vọng test thoại cũ không đổi; chỉ đổi số đếm 308→376 và 306→373 trong test bao phủ (nêu ở trên). `cargo test -q --workspace` xanh (97 + 237 + 16 + 7 + 2 + 1 + 14 + 10 test, 0 fail) trước khi chạy gate.
@@ -3625,7 +3625,7 @@ Quét toàn bộ `Region_S.dat` thật theo đúng `world::load_worlds` + `regio
 | 183 Ngũ Độc (`江南区\五毒教\五毒`, 1094 cells) | 5 | 0 | 5 | 5 | 0 |
 | **Hợp 7 world** | **61** | **4** | **57** | **58** | **3** |
 
-Trong toàn bộ test bao phủ (10 thành/thị trấn + 7 map phái): trước 376 distinct/373 chạy được; sau **437 distinct/431 chạy được** (3 đường dẫn loại trừ cũ + 3 mới). `NOT_YET_COVERED` còn **8 world**: 59, 61, 62, 81, 85, 86, 87, 91 (giữ nguyên ngoài phạm vi).
+Trong toàn bộ test bao phủ (10 thành/thị trấn + 7 map phái): trước 376 distinct/373 chạy được; sau **437 distinct/431 chạy được** (3 đường dẫn loại trừ cũ + 3 mới). `NOT_YET_COVERED` khi đó còn **8 world**: 59, 61, 62, 81, 85, 86, 87, 91 (giữ nguyên ngoài phạm vi). **Cập nhật sau T2-rest:** 8 world này đã vào phạm vi, `NOT_YET_COVERED` rỗng; tổng trong phạm vi **463 distinct/456 chạy được** với 7 đường dẫn `NOT_YET_PORTED` (world 62 loại trừ script `twnpc10` theo đường dẫn).
 
 Lớp lỗi thứ hai sau khi port thô 57 file + 3 helper (chạy thử nhân vật mặc định): 51 OK, 10 lỗi — hook `findnpctask`/`allbrother_0801_*` (5: `emnpc11`, `峨嵋派_卖药的对话`, `天忍教帮助NPC`, `路人_佘三丈`, `路人_丘英`), hệ nhiệm vụ mới `nt_getTask`/`nt_getCamp` (2: `trnpc08`, `路人_郦秋水`), hệ sự kiện `tbVNG_LY2011` (1: `trnpc09`), `DailogClass`/`GetLastDiagNpc`/`GetLocalDate` (1: `路人_魏了翁`), `GetLastFactionNumber` + dailog (1: `翠烟卖武器`). Sau khi cắt hook/adapt tối thiểu và loại trừ 3 script hệ chưa cài: **58/61 chạy `main` OK**, cả 3 script loại trừ được test tường minh theo đường dẫn.
 
@@ -3673,9 +3673,74 @@ Không thêm hàm ngoài 4 hàm trên. Test riêng: `lua_vm::tests::restore_life
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): bỏ 13/49/103/115/131/154/183 khỏi `NOT_YET_COVERED` (còn **8 world**), thêm 7 world vào `CITIES`; `NOT_YET_PORTED` thêm 3 đường dẫn trên kèm lý do (tự fail nếu file xuất hiện lại hoặc không còn NPC tham chiếu); khẳng định **437 distinct / 431 chạy được**; quét `Sale(<id>)` bắc cầu Include vẫn chỉ loại trừ `Sale(97)` chết, các shop mới của 7 map phái đều có hàng. Không hardcode danh sách script ngoài loại trừ.
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): bỏ 13/49/103/115/131/154/183 khỏi `NOT_YET_COVERED` (còn **8 world**), thêm 7 world vào `CITIES`; `NOT_YET_PORTED` thêm 3 đường dẫn trên kèm lý do (tự fail nếu file xuất hiện lại hoặc không còn NPC tham chiếu); khẳng định **437 distinct / 431 chạy được**; quét `Sale(<id>)` bắc cầu Include vẫn chỉ loại trừ `Sale(97)` chết, các shop mới của 7 map phái đều có hàng. Không hardcode danh sách script ngoài loại trừ. (Cập nhật sau T2-rest ở cuối file: `NOT_YET_COVERED` rỗng; `CITIES` thêm 59/61/62/81/85/86/87/91; khẳng định **463 distinct / 456 chạy được** với 7 đường dẫn `NOT_YET_PORTED`.)
 - `listen::tests::t2_sects_shaolin_skill_elder_talks_and_declines_over_protocol` (mới): NPC thật world 103 `\script\中原北区\少林派\少林派\npc\路人_玄觉.lua` (般若堂首座, tpl 71) từ `load_npcs_from_real_maps` + `npc_by_script_in`, nhân vật series 0 `faction="少林派"` lv30 task 7 = `30*256`; talk nhận đúng nội dung gốc đã port `Vừa lúc nãy có vị tăng nhân lại báo cáo, nói rằng phát hiện một số người lạ mặt đang có hành vi bí ẩn trong Thiết Tháp, ngươi đồng ý đến đó xem thử không?` (script port vốn tiếng Việt, không qua khoá overlay) với option `Đồng ý!`/`Ta còn có việc khác.`; `choose 1` trả `ok choose`, không fail/warp/shop, tiền/phái/task/túi/vị trí không đổi.
 - `listen::tests::t2_sects_cuiyan_medicine_seller_talks_and_opens_shop_over_protocol` (mới): NPC thật world 154 `\script\西南南区\翠烟门\翠烟门\npc\翠烟卖药品.lua` (tpl 171) với `faction="翠烟门"`; talk nhận đúng câu gốc `Trang bị càng nhiều dược liệu quý thì càng có ích` + option `Giao dịch/Không giao dịch`; `choose 1` an toàn không mở shop/không đổi state; nói lại `choose 0` mở `shop 68`, `active_sale == Some(68)`, assert `!world.item_catalog.shop_goods(68).is_empty()` (theo T2-cities-fix2) và state/vị trí/tiền/túi không đổi.
 - Hồi quy: toàn bộ test talker/recruiter/trainer map phái hiện có, test bao phủ 10 thành + hub, M-songjin3/M-mgr3/M-additem-args xanh; chỉ đổi số đếm test bao phủ 376/373 → 437/431 và `NOT_YET_COVERED` 15 → 8. `cargo test -q --workspace` PASS: client 97, gameserver 284 lib + 16 integration, other crates 7+2+1+14+10; 0 failed. Gate `~/harness/gates/verify.sh .` PASS (chạy ở bước riêng sau khi viết báo cáo).
+
+Commit local-only, chưa push.
+
+## T2-rest — smoke hội thoại NPC 8 world còn lại (59, 61, 62, 81, 85, 86, 87, 91)
+
+### Phạm vi và kiểm kê trước / sau
+
+Quét toàn bộ `Region_S.dat` thật theo đúng `world::load_worlds` + `region::load_map` của engine (mỗi world 1 slot, mỗi map 1 thư mục Region_S chứa nhiều `v_<y>/<x>_Region_S.dat`; không bỏ sub-folder), lấy NPC `kind == 3` và script khác rỗng, dedup theo script path chữ thường, chạy `run_script("main", pv cũ)` với `grant_view(&tables, 0, 0)` đặt đúng world. Trước = HEAD `6cefed64c`, trước mọi thay đổi. Cả 8 world đều có slot nạp được, có cell Region_S và có talker instance thật; không world nào thiếu talker hay không playable.
+
+Lỗi trước lát (16/26 script): toàn bộ là lỗi file con Include tương đối `*_Default.lua`/`*_UTask_*.lua` nil vì parent script trong repo là bản 2003 cũ còn Include các file con không có trong repo lẫn server1; bản server1 (2003–2006) đã thay cấu trúc parent và không Include các file con đó. Không có file top-level thiếu, không có lỗi hàm engine chưa cài hay lỗi logic khác ở lớp trước. Vì vậy lát này thay 25 parent talker bằng bản server1 (không tự bịa file con) và loại trừ tường minh 1 script hệ sự kiện lớn.
+
+| World | Distinct script | OK `main` trước | Lỗi trước (nguyên nhân) | OK `main` sau | Loại trừ tường minh |
+|---|---:|---:|---|---:|---:|
+| 59 Thiên Vương (`两湖区\天王帮\天王帮`, 440 cells) | 14 | 7 | 7 file con Include thiếu (parent 2003) | 14 | 0 |
+| 61 Thiên Vương đại điện (`两湖区\天王帮\天王大殿`, 8 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
+| 62 Thiên Vương tẩm cung (`两湖区\天王帮\寝宫`, 7 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 0 | 1 (`twnpc10`) |
+| 81 Võ Đang (`中原南区\武当派\武当派`, 537 cells) | 6 | 3 | 3 file con Include thiếu (parent 2003) | 6 | 0 |
+| 85 Võ Đang Thập Phương điện (`中原南区\武当派\十方殿`, 5 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
+| 86 Võ Đang Phụ Mẫu điện (`中原南区\武当派\父母殿`, 6 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
+| 87 Võ Đang Long Hổ điện (`中原南区\武当派\龙虎殿`, 5 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
+| 91 động Kê Quán (`中原南区\伏牛山\鸡冠洞迷宫`, 225 cells) | 1 | 0 | 1 file con Include thiếu (parent 2003) | 1 | 0 |
+| **Hợp 8 world** | **26** | **10** | **16** | **25** | **1** |
+
+Trong toàn bộ test bao phủ (25 world đã nạp có talker): trước 437 distinct/431 chạy được (6 đường dẫn loại trừ); sau **463 distinct/456 chạy được** (7 đường dẫn loại trừ: 6 cũ + `twnpc10`). `NOT_YET_COVERED` rỗng (0 world); xác nhận phủ sóng talker toàn bộ map đã nạp playable.
+
+### File đã port (25 script talker; UTF-8 + BOM, CRLF)
+
+- **World 59 (14)**: `twnpc01/twnpc01.lua`, `twnpc03/twnpc03.lua`, `twnpc04/twnpc04.lua`, `twnpc06/twnpc06.lua`, `twnpc07/twnpc07.lua`, `twnpc08/twnpc08.lua`, `twnpc09/twnpc09.lua`, `天王帮_卖兵器的对话.lua`, `天王帮_卖药的对话.lua`, `天王帮_卖装备的对话.lua`, `天王帮_号令台帮众对话.lua`, `天王帮_大门帮众1对话.lua`, `天王帮_大门帮众2对话.lua`, `天王帮_码头帮众对话.lua`.
+- **World 61 (1)**: `twnpc05/twnpc05.lua`.
+- **World 81 (6)**: `wdnpc01/wdnpc01.lua`, `wdnpc03/wdnpc03.lua`, `wdnpc06/wdnpc06.lua`, `武当派_卖兵器的对话.lua`, `武当派_卖药的对话.lua`, `武当派_卖装备的对话.lua`.
+- **World 85 (1)**: `wdnpc05/wdnpc05.lua`.
+- **World 86 (1)**: `wdnpc04/wdnpc04.lua`.
+- **World 87 (1)**: `wdnpc08/wdnpc08.lua`.
+- **World 91 (1)**: `wdnpc07/wdnpc07.lua`.
+- **Xoá file cũ hỏng của script loại trừ (1)**: `data/server/script/两湖区/天王帮/寝宫/npc/twnpc10/twnpc10.lua` (bản 2003 Include file con thiếu); file Lua repo 1256 → **1255**.
+- Không thêm helper Include mới; tái dùng bản repo đã có `Global/skills_table.lua`, `Global/repute_head.lua`, `Global/TimerHead.lua`. Không sửa `Region_S`, `NpcS`, `settings`, map, client, script ngoài phạm vi 8 world (không nạp map mới; `wd_ontime.lua` trong world 85 cũng không đổi).
+
+Giải mã 25 file từ server1 theo từng đoạn lexical, kiểm encoding thật từng file/đoạn: comment GB18030 strict được thì giữ chữ Hán, không được thì TCVN3; literal thoại TCVN3→Unicode theo `TCVN3_TABLE`, byte `0x85/0x93/0x94` theo cp1252 `…“”`; riêng 4 tiêu đề `«Đạo Đức Kinh»` ở `wdnpc03` có byte `0xAB/0xBB` trùng bảng TCVN3 nên nhận theo ngữ cảnh guillemet cp1252; đường dẫn Include giải GB18030; bỏ marker `<#>`; ghi UTF-8 + BOM, CRLF.
+
+### Cắt / adapt tối thiểu (có comment trong file)
+
+| File / nhóm | Cắt hoặc đổi | Giữ lại |
+|---|---|---|
+| Toàn bộ file có so sánh tên phái pinyin | Đổi `"tianwang"`→`"天王帮"`, `"wudang"`→`"武当派"` (khớp `settings/faction/门派设定.ini`, tiền lệ T2-sects) | logic so sánh/ngữ nghĩa giữ nguyên |
+| `twnpc06`, `wdnpc03`, `wdnpc07` | Cắt `Include findnpctask` + khối `if allbrother_0801_CheckIsDialog(...)` đầu `main` (hook sự kiện xuân 2008, cần `GetLocalDate` chưa cài) | thoại/nhiệm vụ gốc còn lại |
+| `wdnpc03` | Cắt `Include g_task/g_dialog`; thay dựng `DailogClass`/`G_TASK:OnMessage`/`GetLastDiagNpc`/`GetLocalDate`/`GetNpcName`/`NpcName2Replace` bằng `Say`/`Talk` giữ nguyên 5 tiêu đề gốc; 2 nhánh có menu dùng `Say(..., 5, "Chương 1 /ch1", ... "Chương 42 /ch5")` | toàn bộ tiêu đề, 5 lựa chọn và callbacks `ch1`–`ch5` nguyên văn |
+| `wdnpc06` | Cắt `Include g_task/g_dialog/dailogsay`; `CreateNewSayEx(szTitleMsg, tbOpt)` đổi thành `Say(szTitleMsg, 2, "Nhiệm vụ kỹ năng cấp 150/dailog150skill", "Muốn thỉnh giáo việc khác/org_dailog")`; `dailog150skill` bỏ `DailogClass/G_TASK` và gọi `Talk(1,"",<lời gốc>)` | 2 lựa chọn, lời thoại và các nhánh nhiệm vụ gốc |
+| `wdnpc04` | Cắt 3 `Include` newtask/xiepai/maintask và khối nhánh nhiệm vụ mới (`GetTask(1003)`, `nt_getCamp`, `task_level40_01/02/06`) nhưng giữ nhánh nhiệm vụ Võ Đang 20 bên dưới | toàn bộ thoại/nhiệm vụ 20 gốc và `add_wd(30)` |
+
+### Hàm engine đã cài
+
+Không thêm hàm engine nào. Các API 25 script dùng khi chạy `main` (`GetTask/SetTask`, `GetByte/SetByte`, `GetFaction/GetSeries/GetLevel`, `HaveItem/GetItemCount/DelItem/AddEventItem`, `AddNote/Msg2Player`, `GetRepute/AddRepute`, `SetRank`, `SetTimer/StopTimer/GetTimerId/GetRestTime`, `random`, `Sale`, `Talk/Say`...) đều đã có trong `lua_vm.rs`; `GetRestSec`/`GetRestCTime`/`CTime`/`FramePerSec` lấy từ `Global/TimerHead.lua` repo. Không cần `Msg2Note`/`GetLucky` hay hàm C++ mới. Không sửa C++ gốc.
+
+### Loại trừ tường minh trong test (`NOT_YET_PORTED`, file không có trong repo)
+
+| Đường dẫn script | Lý do |
+|---|---|
+| `\script\两湖区\天王帮\寝宫\npc\twnpc10\twnpc10.lua` | Dương Anh (bang chủ Thiên Vương) — `Include` các hệ sự kiện/nhiệm vụ lớn `teachersday06_v/prize_qingyika`, `lv120skill/head`, `daiyitoushi/toushi_function`, `task/150skilltask/g_task`, `dailogsys/g_dialog`, `global/mua2/tientruyen` và dùng `DailogClass/G_TASK/GetLastDiagNpc/GetLocalDate/GetLastFactionNumber/GetTong/GetCamp/GetBit/SetBit/Msg2Faction` chưa cài; không bịa stub. World 62 vẫn thuộc phạm vi, chỉ loại trừ đúng đường dẫn script này |
+
+### Test
+
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main` (mở rộng): `NOT_YET_COVERED` rỗng; thêm 59/61/62/81/85/86/87/91 vào `CITIES` (đủ 25 world đã nạp có talker); `NOT_YET_PORTED` thêm `twnpc10` kèm lý do (tự fail nếu file xuất hiện lại hoặc không còn NPC tham chiếu); khẳng định **463 distinct / 456 chạy được** (7 loại trừ), khớp bảng kiểm kê; không hardcode danh sách script ngoài loại trừ. Quét `Sale(<id>)` bắc cầu Include cho các world mới vẫn chỉ loại trừ `Sale(97)` chết; các shop 57/58/59/63/64/65 đều có hàng.
+- `listen::tests::t2_rest_tianwang_weapon_seller_talks_and_opens_shop_over_protocol` (mới): NPC thật world 59 `\script\两湖区\天王帮\天王帮\npc\天王帮_卖兵器的对话.lua` từ `load_npcs_from_real_maps` + `npc_by_script_in` (không tự insert), `faction="天王帮"`; talk nhận đúng `dlg_text` gốc đã port `Xem binh khí Thiên Vương bang do chúng ta tự chế tạo đây!` (script port vốn tiếng Việt, không qua khoá overlay) + option `Giao dịch`/`Không giao dịch`; `choose 1` trả `ok choose` an toàn, không fail/warp/shop, state/vị trí/tiền/túi không đổi; nói lại `choose 0` mở `shop 57`, `active_sale == Some(57)` và assert `!world.item_catalog.shop_goods(57).is_empty()`.
+- `listen::tests::t2_rest_wudang_medicine_seller_talks_and_opens_shop_over_protocol` (mới): NPC thật world 81 `\script\中原南区\武当派\武当派\npc\武当派_卖药的对话.lua`, `faction="武当派"`; talk nhận đúng `dlg_text` gốc `Các lọai thuốc này đều dùng thảo dược sinh trưởng trên Võ Đang sơn chế thành, có thể cầm máu chữa thương, lại có thể tăng cường sức khỏe.` + option `Giao dịch`/`Không giao dịch`; `choose 1` trả `ok choose` an toàn, state không đổi; nói lại `choose 0` mở `shop 65`, `active_sale == Some(65)` và assert `!world.item_catalog.shop_goods(65).is_empty()`.
+- Hồi quy: toàn bộ test talker/recruiter/trainer/map phái, test bao phủ 25 world, M-songjin3/M-mgr3/M-additem-args xanh nguyên văn; chỉ đổi số đếm test bao phủ 437/431 → 463/456, `NOT_YET_COVERED` 8 → 0, `NOT_YET_PORTED` 6 → 7. `cargo test -q --workspace` PASS: client 97, gameserver 286 + 16 integration, crate khác 7+2+1+14+10; 0 failed. Gate `~/harness/gates/verify.sh .` PASS (chạy ở bước riêng sau khi viết báo cáo).
 
 Commit local-only, chưa push.

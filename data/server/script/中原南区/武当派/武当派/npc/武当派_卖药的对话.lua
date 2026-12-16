@@ -1,7 +1,13 @@
---ÖĞÔ­ÄÏÇø Îäµ±ÅÉ ÂôÒ©µÄµÜ×Ó¶Ô»°
+ï»¿--ä¸­åŸå—åŒº æ­¦å½“æ´¾ å–è¯çš„å¼Ÿå­å¯¹è¯
+-- Update: Dan_Deng(2003-08-21) åŠ å…¥å–é“å…·åªå–ç»™æœ¬å¸®
 
 function main(sel)
-Say("Ã÷ÔÂ£ºÕâĞ©Ò©Íè¶¼ÊÇÓÃÎäµ±É½ÉÏÍÁÉúÍÁ³¤µÄ²İÒ©ÖÆ³ÉµÄ£¬¼ÈÄÜÖ¹ÑªÁÆÉË£¬ÓÖÄÜÇ¿Éí½¡Ìå¡£", 2, "½»Ò×/yes", "²»½»Ò×/no");
+	Uworld31 = GetByte(GetTask(31),1)
+	if (GetFaction() == "æ­¦å½“æ´¾") or (Uworld31 == 127) then
+		Say("CÃ¡c lá»ai thuá»‘c nÃ y Ä‘á»u dÃ¹ng tháº£o dÆ°á»£c sinh trÆ°á»Ÿng trÃªn VÃµ Äang sÆ¡n cháº¿ thÃ nh, cÃ³ thá»ƒ cáº§m mÃ¡u chá»¯a thÆ°Æ¡ng, láº¡i cÃ³ thá»ƒ tÄƒng cÆ°á»ng sá»©c khá»e.", 2, "Giao dá»‹ch/yes", "KhÃ´ng giao dá»‹ch/no")
+	else
+		Talk(1,"","ChÆ°á»Ÿng mÃ´n cÃ³ lá»‡nh,dÆ°á»£c pháº©m bá»•n giÃ¡o chá»‰ cÃ³ thá»ƒ bÃ¡n cho mÃ´n háº¡ VÃµ Äang.")
+	end
 end;
 
 function yes()
