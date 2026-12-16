@@ -188,6 +188,8 @@ fn player_resist(role: &Role, tables: &PlayerTables) -> ElementResist {
 }
 
 pub const NPC_AI_PERIOD: u64 = 25;
+const NPC_MELEE_REACH: i32 = 112;
+const MINI_ATTACK_RANGE: i32 = 32;
 const NPC_SKILL_MAX_LEVEL: i32 = 64;
 
 #[derive(Clone, Debug)]
@@ -273,6 +275,7 @@ pub struct NpcCastSkill {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NpcSlot {
     Idle,
+    Empty,
     Physical,
     Cast(NpcCastSkill),
 }
@@ -282,6 +285,7 @@ pub struct NpcCaster {
     pub choices: Vec<(i32, NpcSlot)>,
     pub vision: i32,
     pub max_radius: i32,
+    pub ranged: bool,
 }
 
 impl NpcCaster {
@@ -301,10 +305,17 @@ pub fn npc_ai_roll(now: u64, npc_id: u32) -> i32 {
     rng_percent(now ^ ((npc_id as u64) << 16) ^ 0xA1C4_57)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NpcPlan {
+    Stand,
+    Chase,
+    Walk,
+}
+
 #[derive(Clone, Debug)]
 pub struct NpcCastAi {
     pub caster: Arc<NpcCaster>,
-    pub planned: NpcSlot,
+    pub plan: NpcPlan,
     pub next_ai_tick: u64,
 }
 
@@ -312,33 +323,48 @@ enum CastStep {
     Physical,
     Idle,
     Approach,
+    KeepRange,
+    Wander,
+    Walk,
     Cast(NpcCastSkill),
 }
 
 impl NpcCastAi {
     fn new(caster: Arc<NpcCaster>) -> Self {
-        Self { caster, planned: NpcSlot::Idle, next_ai_tick: 0 }
+        Self { caster, plan: NpcPlan::Stand, next_ai_tick: 0 }
     }
 
     fn step(&mut self, now: u64, npc_id: u32, dist: f64) -> CastStep {
-        if dist > f64::from(self.caster.max_radius) {
-            return CastStep::Approach;
+        if now < self.next_ai_tick {
+            return match self.plan {
+                NpcPlan::Stand => CastStep::Idle,
+                NpcPlan::Chase => CastStep::Approach,
+                NpcPlan::Walk => CastStep::Walk,
+            };
         }
-        if now >= self.next_ai_tick {
-            self.planned = self.caster.choose(npc_ai_roll(now, npc_id)).clone();
-            self.next_ai_tick = now + NPC_AI_PERIOD;
-        }
-        match &self.planned {
-            NpcSlot::Idle => CastStep::Idle,
-            NpcSlot::Physical => CastStep::Physical,
-            NpcSlot::Cast(skill) => {
-                if dist <= f64::from(skill.radius) && dist < f64::from(self.caster.vision) {
+        self.next_ai_tick = now + NPC_AI_PERIOD;
+        let step = if dist > f64::from(self.caster.max_radius) {
+            CastStep::Approach
+        } else {
+            match self.caster.choose(npc_ai_roll(now, npc_id)) {
+                NpcSlot::Idle => CastStep::Idle,
+                NpcSlot::Empty => CastStep::Wander,
+                _ if self.caster.ranged && dist as i32 <= MINI_ATTACK_RANGE => CastStep::KeepRange,
+                NpcSlot::Physical if dist <= f64::from(NPC_MELEE_REACH) => CastStep::Physical,
+                NpcSlot::Cast(skill)
+                    if dist <= f64::from(skill.radius) && dist < f64::from(self.caster.vision) =>
+                {
                     CastStep::Cast(skill.clone())
-                } else {
-                    CastStep::Approach
                 }
+                NpcSlot::Physical | NpcSlot::Cast(_) => CastStep::Approach,
             }
-        }
+        };
+        self.plan = match step {
+            CastStep::Approach => NpcPlan::Chase,
+            CastStep::KeepRange | CastStep::Wander => NpcPlan::Walk,
+            _ => NpcPlan::Stand,
+        };
+        step
     }
 }
 
@@ -558,11 +584,14 @@ impl NpcTemplateTable {
         let mut max_radius = 0;
         let slots: [NpcSlot; 4] = std::array::from_fn(|k| {
             let Some(def) = defs[k] else {
-                return NpcSlot::Idle;
+                return NpcSlot::Empty;
             };
             let style = format!("Level{}", k + 1);
             let lv = eval.eval_level_data(&tpl.level_script, i32::from(level), &style, &s.slots[k].1);
-            if !(1..=NPC_SKILL_MAX_LEVEL).contains(&lv) {
+            if lv <= 0 {
+                return NpcSlot::Empty;
+            }
+            if lv > NPC_SKILL_MAX_LEVEL {
                 return NpcSlot::Idle;
             }
             max_radius = max_radius.max(def.radius);
@@ -589,10 +618,15 @@ impl NpcTemplateTable {
             2 | 3 | 5 | 6 => vec![(p[4], s2), (p[5], s3), (p[6], s4)],
             _ => return None,
         };
-        choices
-            .iter()
-            .any(|(percent, slot)| *percent > 0 && matches!(slot, NpcSlot::Cast(_)))
-            .then(|| Arc::new(NpcCaster { choices, vision: s.vision, max_radius }))
+        let casts = || {
+            choices.iter().filter_map(|(percent, slot)| match slot {
+                NpcSlot::Cast(skill) if *percent > 0 => Some(skill),
+                _ => None,
+            })
+        };
+        casts().next()?;
+        let ranged = casts().any(|skill| skill.radius > NPC_MELEE_REACH);
+        Some(Arc::new(NpcCaster { choices, vision: s.vision, max_radius, ranged }))
     }
 
     pub fn get(&self, template_id: i32) -> Option<&NpcTemplate> {
@@ -981,6 +1015,71 @@ fn walkable(obstacles: &HashMap<(i32, i32, i32), Obstacles>, world: i32, x: i32,
         .is_some_and(|g| !is_blocked(g, cell))
 }
 
+fn in_safe_zone(safe_zones: &HashMap<i32, HashSet<(i32, i32)>>, world: i32, x: i32, y: i32) -> bool {
+    safe_zones
+        .get(&world)
+        .is_some_and(|s| s.contains(&(x.div_euclid(32), y.div_euclid(32))))
+}
+
+fn keep_range_point(
+    npc: &NpcInstance,
+    tx: i32,
+    ty: i32,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
+) -> Option<(i32, i32)> {
+    let dist = scene_dist(npc.x, npc.y, tx, ty);
+    let (ux, uy) = if dist < 1.0 {
+        (1.0, 0.0)
+    } else {
+        (f64::from(npc.x - tx) / dist, f64::from(npc.y - ty) / dist)
+    };
+    let range = f64::from(MINI_ATTACK_RANGE + 2);
+    let (px, py) = (tx + (ux * range).round() as i32, ty + (uy * range).round() as i32);
+    (walkable(obstacles, npc.world, px, py) && !in_safe_zone(safe_zones, npc.world, px, py)).then_some((px, py))
+}
+
+fn wander_point(
+    now: u64,
+    npc: &NpcInstance,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
+) -> Option<(i32, i32)> {
+    let s = now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9));
+    let ox = (rng_percent(s) * 256 / 100) - 128;
+    let oy = (rng_percent(s ^ 0x5A5A_A5A5) * 256 / 100) - 128;
+    let (px, py) = (npc.x + ox, npc.y + oy);
+    (ox.abs().max(oy.abs()) >= 32
+        && walkable(obstacles, npc.world, px, py)
+        && !in_safe_zone(safe_zones, npc.world, px, py))
+    .then_some((px, py))
+}
+
+fn walk_to_plan_target(
+    npc: &mut NpcInstance,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
+) {
+    let next = npc
+        .patrol_target
+        .and_then(|(gx, gy)| step_toward(npc.x, npc.y, gx, gy, npc.walk_speed.max(5), npc.world, obstacles, false))
+        .filter(|&(nx, ny)| !in_safe_zone(safe_zones, npc.world, nx, ny));
+    match next {
+        Some((nx, ny)) => {
+            npc.x = nx;
+            npc.y = ny;
+            npc.state = NpcState::Walk;
+            if npc.patrol_target == Some((nx, ny)) {
+                npc.patrol_target = None;
+            }
+        }
+        None => {
+            npc.patrol_target = None;
+            npc.state = NpcState::Stand;
+        }
+    }
+}
+
 fn step_toward(
     x: i32,
     y: i32,
@@ -1044,6 +1143,7 @@ pub fn tick_npcs(
                     npc.patrol_target = None;
                     npc.poison = None;
                     if let Some(ai) = npc.cast_ai.as_mut() {
+                        ai.plan = NpcPlan::Stand;
                         ai.next_ai_tick = 0;
                     }
                     npc.next_patrol_tick = now + 54;
@@ -1065,8 +1165,17 @@ pub fn tick_npcs(
             continue;
         }
 
+        if npc.aggro.is_none() {
+            if let Some(ai) = npc.cast_ai.as_mut().filter(|ai| now >= ai.next_ai_tick) {
+                ai.plan = NpcPlan::Stand;
+                ai.next_ai_tick = now + NPC_AI_PERIOD;
+            }
+        }
+
         if let Some(ref acct) = npc.aggro.clone() {
-            npc.patrol_target = None;
+            if !npc.cast_ai.as_ref().is_some_and(|ai| ai.plan == NpcPlan::Walk) {
+                npc.patrol_target = None;
+            }
             if npc.max_dmg <= 0 {
                 npc.aggro = None;
                 continue;
@@ -1090,10 +1199,26 @@ pub fn tick_npcs(
                 .map_or(CastStep::Physical, |ai| ai.step(now, npc.id, dist));
             match step {
                 CastStep::Idle => {
+                    npc.patrol_target = None;
                     npc.state = NpcState::Stand;
                     continue;
                 }
+                CastStep::KeepRange => {
+                    npc.patrol_target = keep_range_point(npc, role.x, role.y, obstacles, safe_zones);
+                    walk_to_plan_target(npc, obstacles, safe_zones);
+                    continue;
+                }
+                CastStep::Wander => {
+                    npc.patrol_target = wander_point(now, npc, obstacles, safe_zones);
+                    walk_to_plan_target(npc, obstacles, safe_zones);
+                    continue;
+                }
+                CastStep::Walk => {
+                    walk_to_plan_target(npc, obstacles, safe_zones);
+                    continue;
+                }
                 CastStep::Cast(skill) => {
+                    npc.patrol_target = None;
                     if now < npc.next_attack_tick {
                         npc.state = NpcState::Stand;
                         continue;
@@ -1128,11 +1253,13 @@ pub fn tick_npcs(
                 }
                 CastStep::Physical | CastStep::Approach => {}
             }
-            if dist <= 112.0 && !matches!(step, CastStep::Approach) {
+            npc.patrol_target = None;
+            if dist <= f64::from(NPC_MELEE_REACH) && !matches!(step, CastStep::Approach) {
                 if now >= npc.next_attack_tick {
-                    npc.next_attack_tick = now + 22;
+                    let period = if npc.cast_ai.is_some() { NPC_AI_PERIOD } else { 22 };
+                    npc.next_attack_tick = now + period;
                     if let Some(ai) = npc.cast_ai.as_mut() {
-                        ai.next_ai_tick = now + 22;
+                        ai.next_ai_tick = now + period;
                     }
                     npc.state = NpcState::Attack { until: now + 10 };
                     role.last_combat_tick = now;
@@ -1643,7 +1770,10 @@ mod tests {
         let idle_frame = (0u64..).find(|&f| npc_ai_roll(f, 1) >= 60).unwrap();
         let mut ai = NpcCastAi::new(bandit.clone());
         assert!(matches!(ai.step(cast_frame, 1, 270.0), CastStep::Cast(s) if s.id == 233));
+        assert!(matches!(ai.step(cast_frame + 1, 1, 270.0), CastStep::Idle));
+        let mut ai = NpcCastAi::new(bandit.clone());
         assert!(matches!(ai.step(cast_frame, 1, 270.5), CastStep::Approach));
+        assert!(matches!(ai.step(cast_frame + 24, 1, 100.0), CastStep::Approach));
         let mut ai = NpcCastAi::new(bandit);
         assert!(matches!(ai.step(idle_frame, 1, 100.0), CastStep::Idle));
         assert_eq!(ai.next_ai_tick, idle_frame + 25);
@@ -1682,6 +1812,225 @@ mod tests {
         let mixed = at(149, 38).expect("西北山贼1 casts");
         assert_eq!(mixed.choices[0], (60, NpcSlot::Physical));
         assert_eq!((mixed.choices[1].0, slot(&mixed, 1).id), (20, 233));
+    }
+
+    struct AiRig {
+        tables: PlayerTables,
+        loaded: HashMap<i32, (i32, i32)>,
+        obstacles: HashMap<(i32, i32, i32), Obstacles>,
+        accounts: HashMap<String, Account>,
+        npcs: Vec<NpcInstance>,
+    }
+
+    impl AiRig {
+        fn new(root: &DataRoot, caster: Option<Arc<NpcCaster>>, dist: i32) -> Self {
+            let tables = PlayerTables::load(root);
+            let mut role = make_role(&tables, (-1, -1));
+            role.x = 2000 + dist;
+            role.stats.life_max = 1_000_000;
+            role.stats.life = 500_000;
+            let mut npc = make_npc(0);
+            npc.y = 2000;
+            npc.min_dmg = 10;
+            npc.max_dmg = 10;
+            npc.cast_ai = caster.map(NpcCastAi::new);
+            let mut obstacles = HashMap::new();
+            for x in (1500..=2800).step_by(32) {
+                for y in (1500..=2500).step_by(32) {
+                    grid_for(&mut obstacles, TRAIN, x, y);
+                }
+            }
+            Self {
+                tables,
+                loaded: HashMap::from([(TRAIN, TRAIN_SPAWN)]),
+                obstacles,
+                accounts: account_with(role),
+                npcs: vec![npc],
+            }
+        }
+
+        fn tick(&mut self, now: u64) -> Vec<String> {
+            tick_npcs(now, &mut self.accounts, &mut self.npcs, &self.obstacles, &self.loaded, &HashMap::new(), &self.tables);
+            self.role().pending_events.drain(..).collect()
+        }
+
+        fn role(&mut self) -> &mut Role {
+            self.accounts.get_mut("acct").unwrap().role.as_mut().unwrap()
+        }
+
+        fn dist(&mut self) -> f64 {
+            let (x, y) = (self.role().x, self.role().y);
+            scene_dist(self.npcs[0].x, self.npcs[0].y, x, y)
+        }
+    }
+
+    fn is_attack(events: &[String]) -> bool {
+        events.len() == 1 && (events[0] == "pmiss 1" || events[0].starts_with("phit 1 "))
+    }
+
+    #[test]
+    fn caster_entering_range_mid_window_waits_for_the_next_ai_mark() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let caster = table.caster(&mut NpcLevelScriptEvaluator::new(&root), 163, 20).unwrap();
+        let start = (100u64..)
+            .find(|&f| npc_ai_roll(f, 1) < 60 && npc_ai_roll(f + 25, 1) < 60)
+            .unwrap();
+        let mut rig = AiRig::new(&root, Some(caster), 300);
+        let mut entered = None;
+        for now in start..start + 25 {
+            assert!(rig.tick(now).is_empty(), "acted at +{}", now - start);
+            assert_eq!(rig.role().stats.life, 500_000);
+            assert_eq!(rig.npcs[0].cast_ai.as_ref().unwrap().next_ai_tick, start + 25);
+            if entered.is_none() && rig.dist() <= 270.0 {
+                entered = Some(now);
+            }
+        }
+        assert_eq!(entered, Some(start + 5));
+        assert_eq!(rig.dist(), 175.0);
+        let events = rig.tick(start + 25);
+        assert!(is_attack(&events) && events[0].starts_with("phit "), "{events:?}");
+        assert!(rig.role().stats.life < 500_000);
+        assert_eq!(rig.dist(), 175.0);
+    }
+
+    #[test]
+    fn idle_caster_keeps_its_ai_phase_until_it_gets_a_target() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let caster = table.caster(&mut NpcLevelScriptEvaluator::new(&root), 163, 20).unwrap();
+        let start = (100u64..).find(|&f| npc_ai_roll(f + 25, 1) < 60).unwrap();
+        let mut rig = AiRig::new(&root, Some(caster), 200);
+        rig.npcs[0].aggro = None;
+        assert!(rig.tick(start).is_empty());
+        assert_eq!(rig.npcs[0].cast_ai.as_ref().unwrap().next_ai_tick, start + 25);
+        rig.npcs[0].aggro = Some("acct".into());
+        for now in start + 1..start + 25 {
+            assert!(rig.tick(now).is_empty(), "acted at +{}", now - start);
+        }
+        assert!(is_attack(&rig.tick(start + 25)));
+    }
+
+    #[test]
+    fn caster_physical_slot_repeats_every_25_frames_and_plain_melee_keeps_22() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let caster = table.caster(&mut NpcLevelScriptEvaluator::new(&root), 149, 38).unwrap();
+        assert_eq!(caster.choices[0], (60, NpcSlot::Physical));
+        let start = (100u64..)
+            .find(|&f| [0, 22, 25].into_iter().all(|d| npc_ai_roll(f + d, 1) < 60))
+            .unwrap();
+        let mut rig = AiRig::new(&root, Some(caster.clone()), 60);
+        assert!(is_attack(&rig.tick(start)));
+        for now in start + 1..start + 25 {
+            assert!(rig.tick(now).is_empty(), "acted at +{}", now - start);
+        }
+        assert!(is_attack(&rig.tick(start + 25)));
+
+        let mut rig = AiRig::new(&root, Some(caster), 200);
+        for now in start..start + 25 {
+            assert!(rig.tick(now).is_empty(), "approach acted at +{}", now - start);
+        }
+        assert_eq!(rig.dist(), 75.0);
+        assert!(is_attack(&rig.tick(start + 25)));
+
+        let mut rig = AiRig::new(&root, None, 60);
+        assert!(is_attack(&rig.tick(start)));
+        for now in start + 1..start + 22 {
+            assert!(rig.tick(now).is_empty(), "melee acted at +{}", now - start);
+        }
+        assert!(is_attack(&rig.tick(start + 22)));
+    }
+
+    #[test]
+    fn ranged_caster_steps_back_when_too_close_instead_of_attacking() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let caster = table.caster(&mut NpcLevelScriptEvaluator::new(&root), 163, 20).unwrap();
+        assert!(caster.ranged);
+        let start = (100u64..)
+            .find(|&f| npc_ai_roll(f, 1) < 60 && npc_ai_roll(f + 25, 1) < 60)
+            .unwrap();
+        for dist in [0, 20, 32] {
+            let mut rig = AiRig::new(&root, Some(caster.clone()), dist);
+            assert!(rig.tick(start).is_empty(), "dist {dist}");
+            assert_eq!(rig.role().stats.life, 500_000);
+            assert!(rig.dist() > f64::from(dist), "dist {dist} -> {}", rig.dist());
+            for now in start + 1..start + 25 {
+                assert!(rig.tick(now).is_empty(), "dist {dist} acted at +{}", now - start);
+            }
+            assert_eq!(rig.dist(), 34.0);
+            assert_eq!(rig.npcs[0].patrol_target, None);
+            assert!(is_attack(&rig.tick(start + 25)));
+        }
+
+        let mut rig = AiRig::new(&root, Some(caster.clone()), 33);
+        assert!(is_attack(&rig.tick(start)));
+
+        let mut rig = AiRig::new(&root, Some(caster), 20);
+        for grid in rig.obstacles.values_mut() {
+            grid.fill(1);
+        }
+        for now in start..start + 25 {
+            assert!(rig.tick(now).is_empty());
+            assert_eq!((rig.npcs[0].x, rig.npcs[0].y), (2000, 2000));
+        }
+    }
+
+    #[test]
+    fn melee_only_caster_does_not_keep_attack_range() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let mut eval = NpcLevelScriptEvaluator::new(&root);
+        for (id, level, ranged) in [
+            (20, 15, true), (21, 15, true), (22, 25, true), (23, 18, true), (141, 68, true),
+            (142, 29, true), (146, 28, true), (149, 38, true), (155, 91, true), (156, 93, true),
+            (157, 94, false), (158, 38, false), (159, 72, false), (160, 39, false), (161, 62, true),
+            (163, 22, true), (164, 25, true), (166, 27, false), (168, 65, false), (412, 15, true),
+        ] {
+            let caster = table.caster(&mut eval, id, level).unwrap();
+            assert_eq!(caster.ranged, ranged, "template {id}");
+            assert!(
+                caster.choices.iter().all(|(percent, slot)| *percent <= 0 || *slot != NpcSlot::Empty),
+                "template {id} rolls an empty slot"
+            );
+        }
+        let caster = table.caster(&mut eval, 158, 40).unwrap();
+        let start = (100u64..).find(|&f| npc_ai_roll(f, 1) < 60).unwrap();
+        let mut rig = AiRig::new(&root, Some(caster), 20);
+        assert!(is_attack(&rig.tick(start)));
+        assert_eq!(rig.dist(), 20.0);
+    }
+
+    #[test]
+    fn rolled_empty_slot_wanders_to_a_walkable_point_near_the_monster() {
+        let Some(root) = open_root() else { return };
+        let mut table = NpcTemplateTable::load(&root);
+        let skills = &mut table.rows[163].skills;
+        assert_eq!(skills.ai_mode, 3);
+        skills.slots[2] = (String::new(), String::new());
+        skills.ai_params[4] = 60;
+        skills.ai_params[5] = 40;
+        skills.ai_params[6] = 0;
+        let caster = table.caster(&mut NpcLevelScriptEvaluator::new(&root), 163, 20).unwrap();
+        assert_eq!(caster.choices[1], (40, NpcSlot::Empty));
+        let mut rig = AiRig::new(&root, Some(caster), 200);
+        let start = (100u64..)
+            .find(|&f| npc_ai_roll(f, 1) >= 60 && wander_point(f, &rig.npcs[0], &rig.obstacles, &HashMap::new()).is_some())
+            .unwrap();
+        let goal = wander_point(start, &rig.npcs[0], &rig.obstacles, &HashMap::new()).unwrap();
+        assert!((goal.0 - 2000).abs() <= 128 && (goal.1 - 2000).abs() <= 128);
+        assert!(walkable(&rig.obstacles, TRAIN, goal.0, goal.1));
+        let before = scene_dist(2000, 2000, goal.0, goal.1);
+        assert!(rig.tick(start).is_empty());
+        assert_eq!(rig.npcs[0].state, NpcState::Walk);
+        assert_eq!(rig.npcs[0].patrol_target, Some(goal));
+        assert_eq!(rig.npcs[0].cast_ai.as_ref().unwrap().plan, NpcPlan::Walk);
+        assert!(scene_dist(rig.npcs[0].x, rig.npcs[0].y, goal.0, goal.1) < before);
+        let first = (rig.npcs[0].x, rig.npcs[0].y);
+        assert!(rig.tick(start + 1).is_empty());
+        assert_ne!((rig.npcs[0].x, rig.npcs[0].y), first);
+        assert_eq!(rig.role().stats.life, 500_000);
     }
 
     #[test]

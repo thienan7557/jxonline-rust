@@ -2708,3 +2708,45 @@ Nhân vật mẫu: Mộc cấp 20 trần trụi, kháng (vật lý, băng, lôi,
 - Độc trên người chơi không lưu DB: thoát ra vào lại là hết.
 
 Commit local-only, chưa push.
+
+## M-combat5-fix — nhịp AI, KeepAttackRange, slot rỗng của quái có chiêu
+
+Đóng 4 MINOR của verifier M-combat5. Chỉ áp cho quái có `cast_ai`; quái không có `cast_ai` giữ nguyên đường cũ (tầm 112, +22 frame).
+
+### Cơ chế mốc AI đã chốt
+
+Trích `original-jxonline-minhphung/server/LINUX/Core/`:
+
+- Mốc là mốc **riêng từng NPC**, không phải pha chung server và không tính từ spawn frame: `KNpc.cpp:215` khởi tạo `m_NextAITime = 0`; `KNpcAI.cpp:40-42` `if (m_NextAITime <= nCurTime) { m_NextAITime = nCurTime + m_AIMAXTime; switch (m_AiMode) ... }`; `m_AIMAXTime` = 25 (`KNpc.cpp:214`, `KNpcTemplate.cpp:140`).
+- Mốc chạy cả khi chưa có địch (nhánh tuần tra nằm trong cùng `ProcessAIType0x`), và trượt tới frame đầu tiên có `m_ProcessAI = 1` nếu NPC đang ra chiêu / bị đánh / chết (`KNpc.cpp:407-410`, `:1799`, `:1935`).
+- `do_skill` chỉ phát từ `FollowAttack` (`KNpcAI.cpp:1019-1045`), tức chỉ tại mốc. Nếu lúc mốc còn ngoài tầm thì lệnh là `do_walk`; vào tầm giữa cửa sổ vẫn phải đợi mốc sau. Đòn thường của quái cũng là một `Skill` trong slot nên cùng nhịp 25.
+- `KeepAttackRange` (`KNpcAI.cpp:1005-1017`) gọi từ đúng một chỗ: đầu `FollowAttack`, `if (distance <= 32) { KeepAttackRange(i, 32); return; }` (`:1028-1032`), chung cho AI 01–06; `distance` là `(int)sqrt`.
+- Roll trúng slot mà `SetActiveSkill` trả FALSE (không có skill id hoặc cấp 0, `KNpc.cpp:3194`) ⇒ `CommonAction()`. Phần dư của roll (ngoài mọi `AIParam`) là `return` = chờ, không phải `CommonAction`.
+
+Trong Rust mốc lưu ở trường runtime sẵn có `NpcCastAi.next_ai_tick` (không persist); trường `planned` cũ thay bằng `plan` (đứng / đuổi / đi tới `patrol_target`) cho các frame giữa hai mốc.
+
+### Đã đóng
+
+1. **Cast giữa cửa sổ**: `combat.rs::NpcCastAi::step` chỉ roll và chỉ trả `Cast`/`Physical` khi `now >= next_ai_tick`, kể cả khi ngoài `max_radius`; giữa hai mốc chỉ đứng hoặc đi. Quái chưa aggro vẫn đẩy mốc mỗi 25 frame.
+2. **+22 → +25**: nhánh đòn thường trong `combat.rs::tick_npcs` dùng `NPC_AI_PERIOD` khi có `cast_ai`.
+3. **KeepAttackRange**: quái có ít nhất một slot cast xác suất > 0 với `AttackRadius` > 112 (`NpcCaster.ranged`), tại mốc có `(int)dist <= 32` và roll ra chiêu hoặc đòn thường ⇒ đi lùi qua `keep_range_point` + `step_toward` (không `allow_unblock`), không gây damage. Điểm lùi bị chắn ⇒ đứng. 157/158/159/160/166/168 (chỉ có 238/242 tầm 72) không áp.
+4. **Slot rỗng**: `NpcSlot::Empty` tách khỏi `Idle`; roll trúng ⇒ `wander_point` (±128 quanh vị trí hiện tại, ô đi được, ngoài safe zone, seed `now`/id như patrol sẵn có). **Cả 20 template đang cast đều không có slot rỗng với xác suất > 0**, nên nhánh này chỉ khớp cơ chế, hôm nay không quan sát được.
+
+### Test
+
+- `caster_entering_range_mid_window_waits_for_the_next_ai_mark`: 233 (tầm 270), bắt đầu ở 300, vào tầm ở +5, không sự kiện nào tới +24, cast đúng +25.
+- `idle_caster_keeps_its_ai_phase_until_it_gets_a_target`: mốc chạy lúc chưa aggro, aggro ở +1 vẫn cast ở +25.
+- `caster_physical_slot_repeats_every_25_frames_and_plain_melee_keeps_22`: 149 đánh ở +0, không đánh ở +22, đánh ở +25; vào tầm 112 giữa cửa sổ cũng đợi +25; quái không `cast_ai` vẫn +22.
+- `ranged_caster_steps_back_when_too_close_instead_of_attacking`: dist 0/20/32 lùi về 34 không damage, cast ở +25; dist 33 cast ngay tại mốc; bị chắn thì đứng yên.
+- `melee_only_caster_does_not_keep_attack_range`: cờ `ranged` của đủ 20 template, và 158 ở dist 20 vẫn ra đòn.
+- `rolled_empty_slot_wanders_to_a_walkable_point_near_the_monster`: template 163 thật với slot 3 xoá trong bộ nhớ và gán 40%.
+- Hồi quy: kỳ vọng cũ duy nhất phải sửa nằm trong `monster_skill_slots_radius_period_and_formulas_come_from_real_data` (hai lần gọi `step` ngoài/trong tầm trước đây dùng chung một `ai` ở cùng frame; nay lần gọi giữa hai mốc trả kế hoạch của mốc trước). Không sửa test nào trong `listen.rs`.
+
+### Lệch còn lại đã biết
+
+- Backlog giữ nguyên: nhánh máu thấp (tự hồi máu / bỏ chạy), tuần tra/chờ theo `AIParam` khi ngoài tầm (hiện luôn tiến lại), missile và né.
+- Gốc lùi tới đúng 32, mà 32 lại thoả `distance <= 32` nên có thể kẹt không bao giờ đánh; Rust lùi tới 34.
+- Gốc áp `KeepAttackRange` và nhịp 25 cho mọi quái AI 01–06, kể cả cận chiến; Rust chỉ áp lùi cho quái có chiêu tầm xa và giữ +22 cho quái không có `cast_ai`.
+- `CommonAction` gốc đi quanh `m_Origin` (80% về đúng điểm gốc, 20% lệch `g_Random(ActiveRadius/2)`); Rust lang thang quanh vị trí hiện tại.
+
+Commit local-only, chưa push.
