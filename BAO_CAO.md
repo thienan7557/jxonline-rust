@@ -3887,8 +3887,8 @@ Tất cả 9 script được đưa vào hằng `NO_DIALOG_OR_SHOP_EXCEPTIONS` c�
 
 | Đường dẫn script | NPC instance (`kind=3`) | Bằng chứng server1 | Phán quyết |
 |---|---|---|---|
-| `\script\missions\宋金战场pk战\宋兵死亡.lua` | world 44, template 60 `南宋刀兵` ×33 | Server1 chỉ có `function OnDeath(Launcher)` + `GetMissionV/SetTask/Msg2Player/CheckShowKing`, không có `function main` | Script xử lý chết NPC, không phải talker; ngoại lệ |
-| `\script\missions\宋金战场pk战\金兵死亡.lua` | world 44, template 63 `金国枪兵` ×33 | Server1 chỉ có `function OnDeath(Launcher)`, không có `function main` | Như trên; ngoại lệ |
+| `\script\missions\宋金战场pk战\宋兵死亡.lua` | world 44, 33 instance trải nhiều template (60, 62, 58, 54, 55) | Server1 chỉ có `function OnDeath(Launcher)` + `GetMissionV/SetTask/Msg2Player/CheckShowKing`, không có `function main` | Script xử lý chết NPC, không phải talker; ngoại lệ |
+| `\script\missions\宋金战场pk战\金兵死亡.lua` | world 44, 33 instance trải nhiều template (63, 61, 59, 56, 57) | Server1 chỉ có `function OnDeath(Launcher)`, không có `function main` | Như trên; ngoại lệ |
 | `\script\missions\宋金战场pk战\宋方大将死亡.lua` | world 44, template 48 `南宋将军` ×1 | Server1 chỉ có `function OnDeath()`, không có `function main` | Như trên; ngoại lệ |
 | `\script\missions\宋金战场pk战\金方大将死亡.lua` | world 44, template 50 `金国大将` ×1 | Server1 chỉ có `function OnDeath()`, không có `function main` | Như trên; ngoại lệ |
 | `\script\两湖区\衡山派\衡山大厅\npc\衡山派_张琳心对话.lua` | world 57, template 139 `张琳心` ×1 | Server1 69 byte: `function main(sel) end;` (comment `世界任务`) | Bản gốc rỗng, không thoại; ngoại lệ |
