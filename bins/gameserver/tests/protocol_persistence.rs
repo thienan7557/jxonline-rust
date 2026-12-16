@@ -627,13 +627,19 @@ fn baling_smith_sale_via_real_npc_talk_without_jx_dev() -> Result<(), String> {
     );
     assert_eq!(a.command("buy 37 375")?, ["fail no_shop"]);
     let opened = a.command("choose 0")?;
-    assert!(opened.iter().any(|l| l.starts_with("shop 37 ")), "{opened:?}");
+    assert!(opened.iter().any(|l| l == "shop 37 6"), "{opened:?}");
+    let goods: Vec<&str> = opened
+        .iter()
+        .filter_map(|l| l.strip_prefix("goods ")?.split_whitespace().next())
+        .collect();
+    assert_eq!(goods, ["25", "35", "45", "55", "65", "75"], "{opened:?}");
     assert_eq!(opened.last().unwrap(), "ok choose");
+    assert_eq!(a.command("buy 37 375")?, ["fail no_goods"]);
 
     let cash_before = cash_of(&a.command("stats")?).ok_or("cash before")?;
     assert_eq!(cash_before, 100000);
-    let bought = a.command("buy 37 375")?;
-    assert_eq!(bought.last().unwrap(), "ok buy 375", "{bought:?}");
+    let bought = a.command("buy 37 25")?;
+    assert_eq!(bought.last().unwrap(), "ok buy 25", "{bought:?}");
     let cash_after = cash_of(&bought).ok_or("cash after buy")?;
     assert!(cash_after < cash_before, "{cash_before} -> {cash_after}");
     let uid = bought

@@ -6081,6 +6081,7 @@ mod tests {
         command(&format!("talk {id}"), &mut s, &world);
         let out = command("choose 0", &mut s, &world);
         assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 7 20\n"), "{out}");
         with_role(&world, "citysmith", |r| {
             assert_eq!(r.active_sale, Some(7));
             assert_eq!((r.world, r.x, r.y, r.stats.cash, r.stats.tasks.clone(), r.stats.bag.len()), before);

@@ -2887,7 +2887,7 @@ File Lua trong repo: 957 → **1115**. Không sửa `Region_S`, `NpcS`, settings
 | `map_helper.lua` (8 script, lính cổng thành PT + BK) | Phong Vân Luận Kiếm, thủ thành, `skill_help` (`GetLastFactionNumber`), activity | câu chào, `map_help` nguyên bảng khu luyện công, `Tán gẫu` → `default_talk` của từng lính |
 | `dicegame.lua` (2 chủ sòng) | đặt cược (`AskClientForNumber`, `OpenDice`) | câu chào, `help` |
 | `路人_衙门卫兵.lua` (3 script) | nhánh sự kiện xuân | gọi `main_former` của từng NPC |
-| `零贩功能.lua` (2 dược phiến) | `dofile`, `DailogClass`, mọi món theo sự kiện/đổi đồ | `Sale(151)`, đóng |
+| `零贩功能.lua` (2 dược phiến) | `dofile`, `DailogClass`, mọi món theo sự kiện/đổi đồ | câu chào, đóng (option mua `Sale(151)` đã cắt ở T2-cities-fix2) |
 | `钱庄功能.lua` (2 tiền trang) | `dofile`, hồng bao | thoại `main_proc` theo giới tính, đóng |
 | `送信任务.lua` (2 dịch quan) | Tín sứ, đồng hành, **nhiệm vụ đưa thư** (cần `GetGameTime` cho thời gian chờ 2 giờ; bỏ riêng cooldown sẽ thành vòng farm 500 lượng) | câu chào, đóng |
 | `洗pk的衙役.lua` (nha dịch BK) | tự thú/thăm tù (`GetPK`, `DisabledTeam`, `FuYuan_*`, map 208), `LeaveTeam` | câu chào, `SetFightState(0)`, đóng |
@@ -2950,31 +2950,24 @@ Ghi nhận dữ liệu nguồn: các dược điếm ở server1 đã bị chủ
 
 ### buysell.txt
 
-Nối 61 dòng vào cuối `data/server/settings/buysell.txt` (index engine 91..151), lấy từ `server1/settings/buysell.txt`, đổi LF → CRLF, giữ GBK. 92 dòng cũ giữ nguyên từng byte.
+Nối 61 dòng vào cuối `data/server/settings/buysell.txt` (dòng file 93..153), lấy từ `server1/settings/buysell.txt`, đổi LF → CRLF, giữ GBK. 92 dòng cũ giữ nguyên từng byte.
 
-| Index engine (`shop_goods`) | Dòng server1 |
-|---|---|
-| 91..98 | 93..100, cùng vị trí |
-| **99** | **100** (không phải 101) |
-| 100..151 | 102..153, cùng vị trí |
-
-Index 99 dùng dòng 100 vì `LuaSale` gốc gọi `OpenSale(id - 1)` (`ScriptFuns.cpp:1065`): dòng 100 là shop dược điếm mà server1 thật sự mở cho `Sale(99)`. Dòng 101 (cùng vị trí) chỉ có code 683..686, ngoài catalog, sẽ ra shop rỗng.
+Trạng thái hiện tại (sau T2-cities-fix2): dòng file 93..153 của repo bằng nguyên văn dòng 93..153 của server1, và `Sale(N)` mở dòng file N+1 như bản gốc. `Sale(99)` mở dòng 100 (shop dược điếm của server1); `Sale(100)` mở dòng 101, chỉ có code 683..686, ngoài catalog.
 
 Kết quả: `Sale(99)` từ 0 lên 20 goods tra được template.
 
 Chưa thông, giữ script nguyên và loại trừ tường minh trong test (`EMPTY_SHOPS`):
 
-- `Sale(97)` (thiệp chúc, 2 tạp hoá PT/BK, hiện không tới được qua `main`): goods server1 là 687, 2092, 2110..2112; dòng mà bản gốc mở (index 96) là 648..654.
-- `Sale(151)` (mặt nạ, option mua ở 2 dược phiến, **tới được và vẫn mở shop rỗng**): goods server1 từ 1523 trở lên.
+- `Sale(97)` (thiệp chúc, 2 tạp hoá PT/BK, code chết không tới được qua `main`): dòng 98 chỉ có code 648..654, ngoài catalog.
+- `Sale(151)` (option mua ở 2 dược phiến) không còn: option đã cắt ở T2-cities-fix2 và 151 không còn trong `EMPTY_SHOPS`.
 
 Catalog repo có 500 template trang bị, không có thiệp hay mặt nạ. Port template cần sửa `ItemCatalog` (ngoài phạm vi), và không có shop repo tương đương về goods.
 
 ### Lỗi sẵn có của shop, chưa sửa
 
 - `ItemCatalog::shop_goods` map code trong `buysell.txt` thẳng thành `templates[code - 1]`, không qua `goods.txt`. Vì vậy `Sale(99)` **có hàng nhưng là vũ khí** (铁匕首, 钢剑, 青峰剑…), không phải thuốc. Test ở đây chỉ chứng minh shop không rỗng, không chứng minh đúng mặt hàng.
-- `shop_goods` dùng id làm index 0-based trong khi bản gốc là `id - 1`, nên các id khác đang mở lệch một dòng so với server1.
 
-Cả hai cần một lát engine riêng.
+Cần một lát engine riêng. (Lỗi lệch chỉ mục `id` / `id - 1` đã sửa ở T2-cities-fix2.)
 
 ### Bỏ 2 stub
 
@@ -2984,11 +2977,54 @@ Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fa
 
 ### GetItemCount
 
-Bảng tên ↔ id có trong repo: `data/server/settings/item/questkey.txt` (`QUESTITEM_TABFILE`, cột `名称` → `具体类别`, chỉ đọc). Callback riêng `cb_get_item_count`: đối số chuỗi tên → đếm khoá tên cộng khoá id tra từ bảng; đối số số hoặc tên không có trong bảng → đếm khoá nguyên văn như trước. `HaveItem` không đổi.
+Bảng tên ↔ id có trong repo: `data/server/settings/item/questkey.txt` (`QUESTITEM_TABFILE`, cột `名称` → `具体类别`, chỉ đọc). Callback riêng `cb_get_item_count`: đối số chuỗi tên → đếm khoá tên cộng khoá id tra từ bảng, chuỗi không có trong bảng → 0 (từ T2-cities-fix2); đối số số → đếm khoá id. `HaveItem` không đổi.
 
 ### Test
 
-- `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: thêm quét literal `Sale(<id>)` (bỏ comment `--`) trong 306 script và Include bắc cầu của chúng, khẳng định `shop_goods(id)` không rỗng trừ 97 và 151; loại trừ tự fail khi id có hàng hoặc không còn được gọi.
+- `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: thêm quét literal `Sale(<id>)` (bỏ comment `--`) trong 306 script và Include bắc cầu của chúng, khẳng định `shop_goods(id)` không rỗng trừ 97 (code chết); loại trừ tự fail khi id có hàng hoặc không còn được gọi.
 - `get_item_count_by_name_counts_the_questkey_id_as_well`: dùng `questkey.txt` thật, `AddEventItem(1)` rồi đếm bằng `大曼陀罗花`, cộng với khoá tên, và trường hợp tên không tồn tại.
+
+Commit local-only, chưa push.
+
+## T2-cities-fix2 — chỉ mục shop theo bản gốc, cắt option buyMTT, GetItemCount chuỗi
+
+### Chỉ mục shop
+
+Bản gốc: `LuaSale(N)` gọi `OpenSale(N - 1)` (`ScriptFuns.cpp:1065`) và `m_SellItem[i]` đọc dòng file `i + 2` (`KBuySell.cpp`), tức `Sale(N)` mở dòng file N+1. `ItemCatalog::shop_goods` trước lấy `buy_rows[N]` (dòng N+2), nay lấy `buy_rows[N - 1]`; `N <= 0` hoặc `N` quá số dòng trả rỗng.
+
+| Shop mẫu | Trước (dòng file → template) | Sau (dòng file → template) |
+|---|---|---|
+| `Sale(37)` thợ rèn Ba Lăng | 39 → 17 món: 155, 156, 185, … 445 | 38 → 6 vũ khí: 25, 35, 45, 55, 65, 75 |
+| `Sale(38)` | 40 → 7 món | 39 → 17 món: 155, 156, 185, … 445 |
+| `Sale(39)` | 41 → 6 món | 40 → 7 món: 0, 1, 5, 6, 15, 20, 21 |
+| `Sale(7)` thợ rèn Biện Kinh | 9 → 19 món | 8 → 20 món |
+| `Sale(10)` | 12 → 17 món | 11 → 8 món |
+| `Sale(90)` tạp hoá Đạo Hương | 92 → 7 món | 91 → 17 món |
+| `Sale(99)` dược điếm PT, BK | 101 (bản trùng của server1 dòng 100) → 20 món | 100 → 20 món |
+
+### buysell.txt
+
+Dòng file 101 trước là bản trùng của server1 dòng 100 (bù tay cho chỉ mục lệch), nay thay bằng nguyên văn server1 dòng 101. So byte (bỏ ký tự xuống dòng) với `server1/settings/buysell.txt`: dòng 93..153 khớp toàn bộ. Không sửa dòng nào khác.
+
+### Option buyMTT
+
+Bỏ option `Mua Mảnh Thiên Thạch Toái Phiến./buyMTT` khỏi `main` của `script/Global/零贩功能.lua` và bỏ handler `buyMTT` (chỉ chứa `Sale(151)`). Lý do: goods của shop này không có trong catalog repo và không có shop thật tương đương. `Sale(97)` vẫn ở `EMPTY_SHOPS`: nó nằm trong `BuyChristmasCard` của 2 tạp hoá, không option nào của `main` dẫn tới, là code chết chứ không phải ngoại lệ che lỗi tới được.
+
+### GetItemCount
+
+Đối số chuỗi chỉ đếm khi tra được id trong `questkey.txt` (khoá tên + khoá id); không tra được → 0, kể cả khi đang giữ vật phẩm dưới đúng khoá tên đó. Đối số số không đổi. Kiểu đối số được đọc trước `read_str`, vì `lua_tolstring` đổi số trên stack thành chuỗi. `HaveItem` không đổi.
+
+Khác bản gốc đã biết: chuỗi số như `"351"` ở đây trả 0 theo spec của lát này, nhưng bản gốc rẽ nhánh bằng `lua_isnumber` (Lua 4 chuyển chuỗi số thành số) nên sẽ đếm id 351. Chưa có script nào trong repo gọi `GetItemCount` với literal chuỗi số.
+
+### Backlog đã biết, không sửa ở lát này
+
+`shop_goods` map code buysell thẳng thành `templates[code - 1]`, không qua `goods.txt` (lỗi engine có từ trước M1), nên dược điếm bán dao kiếm. Test `Sale(99)` chỉ khẳng định không rỗng.
+
+### Test
+
+- `item::tests::shop_goods_opens_the_same_buysell_row_as_the_original_sale` (mới): goods của 37/38/39, dòng 100 và 101, các id ngoài khoảng.
+- `baling_smith_sale_via_real_npc_talk_without_jx_dev`: khẳng định đúng 6 vũ khí, template 375 (của dòng lệch cũ) bị `no_goods`, mua template 25.
+- `city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol`: thêm `shop 7 20`.
+- `get_item_count_by_name_counts_the_questkey_id_as_well`: thêm tên ngoài bảng đang được giữ (0, `HaveItem` 1), `"351"` (0) và `351` (1).
 
 Commit local-only, chưa push.

@@ -459,7 +459,8 @@ impl ItemCatalog {
     }
 
     pub fn shop_goods(&self, sale_id: i32) -> Vec<usize> {
-        let Some(row) = self.buy_rows.get(sale_id.max(0) as usize) else {
+        let row = usize::try_from(sale_id).ok().and_then(|id| self.buy_rows.get(id.checked_sub(1)?));
+        let Some(row) = row else {
             return Vec::new();
         };
         row.iter()
@@ -664,6 +665,26 @@ mod tests {
             for other in 0..5u8 {
                 assert_eq!(accrues(other, s), other == src);
             }
+        }
+    }
+
+    #[test]
+    fn shop_goods_opens_the_same_buysell_row_as_the_original_sale() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        assert_eq!(cat.buy_rows.len(), 152);
+        assert_eq!(cat.shop_goods(37), [25, 35, 45, 55, 65, 75]);
+        assert_eq!(
+            cat.shop_goods(38),
+            [155, 156, 185, 186, 255, 256, 275, 276, 305, 306, 315, 316, 345, 355, 365, 375, 445]
+        );
+        assert_eq!(cat.shop_goods(39), [0, 1, 5, 6, 15, 20, 21]);
+        assert_eq!(cat.buy_rows[98].first(), Some(&656));
+        assert!(!cat.shop_goods(99).is_empty());
+        assert_eq!(cat.buy_rows[99], [683, 684, 685, 686]);
+        assert!(cat.shop_goods(100).is_empty());
+        for id in [i32::MIN, -1, 0, 153, i32::MAX] {
+            assert!(cat.shop_goods(id).is_empty(), "Sale({id})");
         }
     }
 

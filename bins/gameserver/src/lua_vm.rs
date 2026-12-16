@@ -1855,24 +1855,26 @@ lua_cb!(cb_have_item, |ctx, lib, l| {
 });
 
 lua_cb!(cb_get_item_count, |ctx, lib, l| {
+    let is_name = (lib.lua_type)(l, 1) == LUA_TSTRING;
     let Some(key) = read_str(lib, l, 1) else {
         (lib.pushinteger)(l, 0);
         return 1;
     };
     let held = |k: &str| i64::from(ctx.player.stats.event_items.get(k).copied().unwrap_or(0));
-    let mut cnt = held(&key);
-    if (lib.lua_type)(l, 1) == LUA_TSTRING {
-        if let Ok(txt) = ctx.root.read_text(r"\settings\item\questkey.txt") {
+    let cnt = if is_name {
+        let id = ctx.root.read_text(r"\settings\item\questkey.txt").ok().and_then(|txt| {
             let tab = jx_data::TabFile::parse(&txt);
-            let id = (2..=tab.height())
-                .find(|&row| tab.get(row, "名称") == Some(key.as_str()))
-                .and_then(|row| tab.get(row, "具体类别")?.trim().parse::<i32>().ok())
-                .map(|id| id.to_string());
-            if let Some(id) = id.filter(|id| *id != key) {
-                cnt += held(&id);
-            }
+            let row = (2..=tab.height()).find(|&row| tab.get(row, "名称") == Some(key.as_str()))?;
+            Some(tab.get(row, "具体类别")?.trim().parse::<i32>().ok()?.to_string())
+        });
+        match id {
+            Some(id) if id != key => held(&key) + held(&id),
+            Some(_) => held(&key),
+            None => 0,
         }
-    }
+    } else {
+        held(&key)
+    };
     (lib.pushinteger)(l, cnt);
     1
 });
@@ -6086,15 +6088,16 @@ mod tests {
                      local before = GetItemCount(name)\n\
                      AddEventItem(1) AddEventItem(1) AddEventItem(2)\n\
                      local by_id = GetItemCount(name)\n\
-                     AddEventItem(name)\n\
+                     AddEventItem(name) AddEventItem('no such item') AddEventItem(351)\n\
                      Say(table.concat({before, by_id, GetItemCount(name), GetItemCount(1), HaveItem(name),\n\
-                       GetItemCount('银雪鱼'), GetItemCount('no such item')}, ','), 0)\n\
+                       GetItemCount('银雪鱼'), GetItemCount('no such item'), HaveItem('no such item'),\n\
+                       GetItemCount('351'), GetItemCount(351)}, ','), 0)\n\
                      end\n",
                 ),
             ],
         );
         let mut pv = grant_view(&tables, 0, 0);
-        assert_eq!(says(&root, &tables, r"\script\count.lua", &mut pv), "0,2,3,2,1,1,0");
+        assert_eq!(says(&root, &tables, r"\script\count.lua", &mut pv), "0,2,3,2,1,1,0,1,0,1");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6156,8 +6159,7 @@ mod tests {
             (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
         ];
         const EMPTY_SHOPS: &[(i32, &str)] = &[
-            (97, "thiệp chúc: goods server1 đều ngoài catalog trang bị của repo"),
-            (151, "mặt nạ: goods server1 đều ngoài catalog trang bị của repo"),
+            (97, "thiệp chúc: code chết trong BuyChristmasCard của 2 tạp hoá, không option nào của main dẫn tới; goods ngoài catalog trang bị"),
         ];
         const CITIES: &[i32] = &[1, 20, 37, 54, 55, 78, 80, 101];
         let Some(root) = server_data() else { return };
