@@ -76,6 +76,7 @@ for i = 1 , 500 do
 		SetCurCamp(camp);
 		SetTaskTemp(200,0);
 		SetLogoutRV(0);
+		SetDeathScript("");
 		SetRevPos(100,45)
 --		SetFightState(1)
 		SetFightState(0)		-- 打完仗后改为非战斗状态（by Dan_Deng）
@@ -86,6 +87,7 @@ for i = 1 , 500 do
 		SetCurCamp(camp);
 		SetTaskTemp(200,0)
 		SetLogoutRV(0);
+		SetDeathScript("");
 		SetRevPos(78,33)
 --		SetFightState(1)
 		SetFightState(0)		-- 打完仗后改为非战斗状态（by Dan_Deng）
@@ -110,6 +112,7 @@ SetTask(SJTASKKEY, GetMissionV(MS_KEY));
 SetTask(SJTASKVLAUE, 2);
 str = GetName().."<#> Gia nhập phe Kim";
 Msg2MSAll(1,str);
+SetDeathScript("\\script\\missions\\宋金战场pk战\\主角死亡1.lua");
 
 --此为玩家交了报名费，正式加入队伍是提示对话
 
@@ -124,6 +127,7 @@ SetTaskTemp(200,1);
 SetFightState(0);
 str = GetName().."<#> Gia nhập phe Tống";
 SetLogoutRV(1);
+SetDeathScript("\\script\\missions\\宋金战场pk战\\主角死亡.lua");
 --SetRevPos(78,33)
 SetRevPos(44,49)
 SetPos(31168/32, 133472/32);

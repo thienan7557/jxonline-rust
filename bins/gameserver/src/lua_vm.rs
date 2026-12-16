@@ -576,6 +576,7 @@ pub enum LuaDialog {
 
 pub const MAX_MISSION_VALUE_COUNT: i32 = 100;
 pub const MAX_PLAYER_SLOTS: i32 = 1200;
+pub const MAX_NPC: i32 = 16384;
 pub const TASK_GLOBAL_VALUE_COUNT: i32 = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -692,6 +693,7 @@ pub struct TargetView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TargetOp {
     CurCamp(i32),
+    Task(i32, i32),
     TaskTemp(i32, i32),
     LogoutRv(i32),
     RevPos(i32, i32),
@@ -702,6 +704,7 @@ pub enum TargetOp {
     LeadExp(i32),
     Repute(i32),
     AddItem(Box<crate::item::ItemInstance>),
+    DeathScript(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -718,6 +721,7 @@ pub struct MissionState {
     target_views: HashMap<i64, TargetView>,
     target_writes: Vec<TargetWrite>,
     global_values: HashMap<i32, i32>,
+    player_npc_owners: HashMap<i32, i64>,
 }
 
 impl MissionState {
@@ -777,6 +781,27 @@ impl MissionState {
             return;
         }
         self.global_values.insert(index, value);
+    }
+
+    /// Engine-side mirror of `Npc[npc_index].IsPlayer()` / `GetPlayerIdx()` used by
+    /// `NpcIdx2PIdx` (`ScriptFuns.cpp:4322-4344`). Online roles in this engine are not
+    /// stored in the NPC array; callers can register a player-backed NPC slot explicitly.
+    pub fn set_player_npc_owner(&mut self, npc_index: i32, player_index: i64) {
+        if (1..MAX_NPC).contains(&npc_index) && player_index > 0 {
+            self.player_npc_owners.insert(npc_index, player_index);
+        }
+    }
+
+    pub fn npc_player_index(&self, npc_index: i32) -> i64 {
+        if !(1..MAX_NPC).contains(&npc_index) {
+            return 0;
+        }
+        let player_index = self.player_npc_owners.get(&npc_index).copied().unwrap_or(0);
+        if player_index > 0 && self.directory.get(player_index).is_some() {
+            player_index
+        } else {
+            0
+        }
     }
 
     pub fn get_player_param(
@@ -1507,7 +1532,17 @@ lua_cb!(cb_set_rank, |ctx, lib, l| {
 
 lua_cb!(cb_get_task, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
-    let val = ctx.player.stats.tasks.get(&id).copied().unwrap_or(0);
+    let val = match script_target(ctx, l) {
+        ScriptTarget::Caller => ctx.player.stats.tasks.get(&id).copied().unwrap_or(0),
+        ScriptTarget::Other { index, .. } => ctx
+            .missions
+            .target_views
+            .get(&index)
+            .and_then(|view| view.tasks.get(&id))
+            .copied()
+            .unwrap_or(0),
+        ScriptTarget::Nobody => 0,
+    };
     (lib.pushinteger)(l, val as i64);
     1
 });
@@ -1515,7 +1550,18 @@ lua_cb!(cb_get_task, |ctx, lib, l| {
 lua_cb!(cb_set_task, |ctx, lib, l| {
     let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     let val = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
-    ctx.player.stats.tasks.insert(id, val);
+    match script_target(ctx, l) {
+        ScriptTarget::Caller => {
+            ctx.player.stats.tasks.insert(id, val);
+        }
+        ScriptTarget::Other { index, account, character_id } => {
+            if let Some(view) = ctx.missions.target_views.get_mut(&index) {
+                view.tasks.insert(id, val);
+            }
+            write_target(ctx, account, character_id, TargetOp::Task(id, val));
+        }
+        ScriptTarget::Nobody => {}
+    }
     0
 });
 
@@ -2568,6 +2614,36 @@ lua_cb!(cb_get_name, |ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_set_death_script, |ctx, lib, l| {
+    let index = match global_player_index(lib, l) {
+        Some(index) => index,
+        None => return 0,
+    };
+    let raw = read_str(lib, l, 1).unwrap_or_default();
+    let script = if raw.trim().is_empty() { String::new() } else { raw };
+    if Some(index) == ctx.self_index {
+        ctx.player.stats.death_script = script;
+    } else if let Some(player) = ctx.missions.directory.get(index).cloned() {
+        write_target(ctx, player.account, player.character_id, TargetOp::DeathScript(script));
+    }
+    0
+});
+
+lua_cb!(cb_npc_idx_to_pidx, |ctx, lib, l| {
+    let mut result = 0i64;
+    if (lib.gettop)(l) >= 1 {
+        let raw = (lib.tonumberx)(l, 1, ptr::null_mut());
+        if raw.is_finite() && raw > 0.0 && raw < f64::from(MAX_NPC) {
+            let idx = raw as i32;
+            if idx > 0 {
+                result = ctx.missions.npc_player_index(idx);
+            }
+        }
+    }
+    (lib.pushinteger)(l, result);
+    1
+});
+
 lua_cb!(cb_set_logout_rv, |ctx, lib, l| {
     if global_player_index(lib, l).is_none() {
         return 0;
@@ -3171,6 +3247,8 @@ fn register_jx_api(st: &LuaState) {
         ("PutMessage", cb_put_message),
         ("GetName", cb_get_name),
         ("SetLogoutRV", cb_set_logout_rv),
+        ("SetDeathScript", cb_set_death_script),
+        ("NpcIdx2PIdx", cb_npc_idx_to_pidx),
         ("Msg2MSGroup", cb_msg2ms_group),
         ("AddGlobalCountNews", cb_add_global_count_news),
         ("AddLeadExp", cb_add_lead_exp),
@@ -6983,6 +7061,7 @@ end\n",
         a.stats.cur_camp = 1;
         a.stats.fight_state = 1;
         a.stats.task_temps.insert(200, 1);
+        a.stats.death_script = r"\script\missions\宋金战场pk战\主角死亡.lua".into();
 
         let out = mgr_run(&root, &tables, &mut missions, &mut a, schedule, "OnTimer", None);
         assert!(!missions.contains_mission(53, 1));
@@ -6991,6 +7070,7 @@ end\n",
         assert_eq!((a.stats.cur_camp, a.stats.camp), (3, 3), "caller gets its own camp, not Beta's");
         assert_eq!(a.stats.task_temps.get(&200), Some(&0));
         assert_eq!((a.stats.logout_rv, a.stats.fight_state), (0, 0));
+        assert_eq!(a.stats.death_script, "", "GameOver clears SetDeathScript on the caller");
         assert_eq!(a.stats.rev_pos, (78, 33), "Song branch");
         assert_eq!((a.world, a.x, a.y), (44, 886 * 32, 4499 * 32));
         assert_eq!(out.warped, Some((44, 886 * 32, 4499 * 32)));
@@ -7001,6 +7081,7 @@ end\n",
             vec![
                 mgr3_write(TargetOp::CurCamp(4)),
                 mgr3_write(TargetOp::TaskTemp(200, 0)),
+                mgr3_write(TargetOp::DeathScript(String::new())),
                 mgr3_write(TargetOp::RevPos(100, 45)),
                 mgr3_write(TargetOp::FightState(0)),
                 mgr3_write(TargetOp::Warp(44, 1585 * 32, 3215 * 32)),
@@ -8268,4 +8349,253 @@ end\n",
         let _ = std::fs::remove_dir_all(dir);
     }
 
+
+    #[test]
+    fn set_death_script_stores_on_player_index_clears_on_empty_and_skips_unknown_targets() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "deathscript",
+            &[(
+                "script/d.lua",
+                r#"function setSelf() SetDeathScript('\\script\\death.lua') end
+                   function clearSelf() SetDeathScript('') end
+                   function blank() SetDeathScript('   ') end
+                   function setOther() PlayerIndex = 2; SetDeathScript('\\script\\other.lua') end
+                   function setUnknown() PlayerIndex = 99; SetDeathScript('\\script\\bad.lua') end
+                   function setNil() PlayerIndex = nil; SetDeathScript('\\script\\nil.lua') end
+                   function missing() SetDeathScript() end
+                "#,
+            )],
+        );
+        let script = r"\script\d.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        let mut a = mgr_view(&tables, "Alpha");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setSelf", None);
+        assert_eq!(a.stats.death_script, r"\script\death.lua");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "clearSelf", None);
+        assert_eq!(a.stats.death_script, "");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setSelf", None);
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "blank", None);
+        assert_eq!(a.stats.death_script, "", "blank string disables like empty in C++ (g_GetScript miss)");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setSelf", None);
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "missing", None);
+        assert_eq!(a.stats.death_script, "", "missing arg disables");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setSelf", None);
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setOther", None);
+        assert_eq!(a.stats.death_script, r"\script\death.lua", "caller untouched when PlayerIndex is other");
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![mgr3_write(TargetOp::DeathScript(r"\script\other.lua".into()))],
+            "other online role receives the death script"
+        );
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setUnknown", None);
+        assert_eq!(a.stats.death_script, r"\script\death.lua");
+        assert!(missions.take_target_writes().is_empty(), "unknown PlayerIndex is a no-op");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "setNil", None);
+        assert_eq!(a.stats.death_script, r"\script\death.lua");
+        assert!(missions.take_target_writes().is_empty(), "nil PlayerIndex is a no-op");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn npc_idx_to_pidx_reads_engine_player_npc_owners_and_checks_bounds() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "npc2pidx",
+            &[(
+                "script/n.lua",
+                "function probe(v) Msg2Player(NpcIdx2PIdx(v)) end\n\
+                 function none() Msg2Player(NpcIdx2PIdx()) end\n",
+            )],
+        );
+        let script = r"\script\n.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        let mut a = mgr_view(&tables, "Alpha");
+        for (arg, label) in [(-1, "negative"), (0, "zero"), (1, "unmapped"), (16383, "max"), (16384, "max+1"), (99_999, "huge")] {
+            let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", Some(arg));
+            assert_eq!(out.messages, vec!["0"], "{label} maps to 0");
+        }
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "none", None);
+        assert_eq!(out.messages, vec!["0"]);
+        missions.set_player_npc_owner(7, 2);
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", Some(7));
+        assert_eq!(out.messages, vec!["2"], "registered player-backed Npc slot maps to PlayerIndex");
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", Some(8));
+        assert_eq!(out.messages, vec!["0"]);
+        missions.set_player_npc_owner(0, 2);
+        missions.set_player_npc_owner(16384, 2);
+        missions.set_player_npc_owner(9, -1);
+        for arg in [0, 16384, 9] {
+            let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", Some(arg));
+            assert_eq!(out.messages, vec!["0"], "bad owner registration ignored for {arg}");
+        }
+        missions.release_player("acc-b");
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", Some(7));
+        assert_eq!(out.messages, vec!["0"], "released player's Npc slot is no longer a player");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn get_task_and_set_task_follow_player_index_and_emit_target_task_writes() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "task-target",
+            &[(
+                "script/t.lua",
+                "function run()\n\
+                   PlayerIndex = 2\n\
+                   Msg2Player(GetTask(10)..','..GetTask(11))\n\
+                   SetTask(11, GetTask(10) + 2)\n\
+                   SetTask(12, 9)\n\
+                   Msg2Player(GetTask(12))\n\
+                   PlayerIndex = 1\n\
+                   Msg2Player(GetTask(10)..','..GetTask(11))\n\
+                   SetTask(10, 7)\n\
+                 end\n",
+            )],
+        );
+        let script = r"\script\t.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        missions.set_target_views(HashMap::from([(
+            2,
+            TargetView {
+                world: 53,
+                camp: 4,
+                cur_camp: 4,
+                sex: 0,
+                tasks: HashMap::from([(10, 5), (250, 2)]),
+            },
+        )]));
+        let mut a = mgr_view(&tables, "Alpha");
+        a.stats.tasks.insert(10, 1);
+        a.stats.tasks.insert(11, 2);
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "run", None);
+        assert_eq!(out.messages, vec!["5,0", "9", "1,2"]);
+        assert_eq!(a.stats.tasks.get(&10), Some(&7), "caller SetTask after restoring PlayerIndex");
+        assert_eq!(a.stats.tasks.get(&11), Some(&2), "other target SetTask did not touch caller");
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![
+                mgr3_write(TargetOp::Task(11, 7)),
+                mgr3_write(TargetOp::Task(12, 9)),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_songjin_player_death_scripts_count_both_camps_and_killer_branch() {
+        let Some((dir, root, tables, _catalog)) =
+            songjin_fixture("playerdeath", &["主角死亡.lua", "主角死亡1.lua"])
+        else {
+            return;
+        };
+        let worlds = HashMap::from([(44, (0, 0)), (53, (0, 0))]);
+        let run_death = |missions: &mut MissionState,
+                         pv: &mut ScriptPlayerView,
+                         script: &str,
+                         launcher: Option<i32>| {
+            run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                script,
+                "OnDeath",
+                launcher,
+                pv,
+                None,
+                ScriptWorldEnv {
+                    missions,
+                    mission_id: 1,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{script}: {e}"))
+        };
+
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-dead", 11, "SongDead"), 1);
+        assert_eq!(missions.bind_player("acc-killer", 22, "JinKiller"), 2);
+        missions.set_value(44, 1, 1, 2);
+        missions.set_value(44, 1, 8, 100);
+        missions.set_value(44, 1, 4, 49);
+        missions.add_online_player(44, 1, 1, 1);
+        missions.add_online_player(44, 1, 2, 2);
+        missions.set_target_views(HashMap::from([(
+            2,
+            TargetView {
+                world: 44,
+                camp: 2,
+                cur_camp: 2,
+                sex: 0,
+                tasks: HashMap::from([(234, 1), (250, 2)]),
+            },
+        )]));
+        missions.set_player_npc_owner(700, 2);
+        let mut pv = mgr_view(&tables, "SongDead");
+        pv.world = 44;
+        pv.stats.tasks.insert(251, 0);
+        let out = run_death(&mut missions, &mut pv, r"\script\missions\宋金战场pk战\主角死亡.lua", Some(700));
+        assert_eq!(missions.get_value(44, 1, 4), 50, "Song death count increments");
+        assert_eq!(missions.get_value(44, 1, 11), 1, "CheckShowKing(1) at 50 player deaths + 100 npc deaths");
+        assert_eq!(pv.stats.tasks.get(&251), Some(&1), "dead Song player MS_TOTALKO increments");
+        assert_eq!(missions.get_player_param(44, 1, 2, 1), 1, "killer data index param1 increments");
+        assert_eq!(missions.get_player_param(44, 1, 0, 1), 0, "no slot 0 when killer player resolved");
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![
+                TargetWrite {
+                    account: "acc-killer".into(),
+                    character_id: 22,
+                    op: TargetOp::Task(234, 2),
+                },
+                TargetWrite {
+                    account: "acc-killer".into(),
+                    character_id: 22,
+                    op: TargetOp::Task(250, 3),
+                },
+            ],
+            "killer SJKILLPK/MS_TOTALPK updated through PlayerIndex"
+        );
+        assert_eq!(out.mission_messages.len(), 1);
+        assert_eq!(out.mission_messages[0].2, "<#>Quân Kim JinKiller<#>Đánh trọng thương quân Tống SongDead<#>, tổng PK là 2");
+        assert_eq!(out.mission_message_targets, vec![vec![1, 2]]);
+
+        missions.set_value(44, 1, 1, 1);
+        let before = pv.stats.tasks.get(&251).copied();
+        let out = run_death(&mut missions, &mut pv, r"\script\missions\宋金战场pk战\主角死亡.lua", Some(700));
+        assert_eq!(missions.get_value(44, 1, 4), 50, "State ~= 2 returns without counting");
+        assert_eq!(pv.stats.tasks.get(&251).copied(), before);
+        assert!(out.mission_messages.is_empty());
+        assert!(missions.take_target_writes().is_empty());
+
+        let mut jm = MissionState::default();
+        assert_eq!(jm.bind_player("acc-jdead", 33, "JinDead"), 1);
+        jm.set_value(44, 1, 1, 2);
+        jm.set_value(44, 1, 9, 100);
+        jm.set_value(44, 1, 3, 49);
+        jm.add_online_player(44, 1, 1, 2);
+        let mut jp = mgr_view(&tables, "JinDead");
+        jp.world = 44;
+        jp.stats.tasks.insert(251, 0);
+        let out = run_death(&mut jm, &mut jp, r"\script\missions\宋金战场pk战\主角死亡1.lua", Some(999));
+        assert_eq!(jm.get_value(44, 1, 3), 50, "Jin death count increments");
+        assert_eq!(jm.get_value(44, 1, 12), 1, "CheckShowKing(2) at 50 player deaths + 100 npc deaths");
+        assert_eq!(jp.stats.tasks.get(&251), Some(&1), "dead Jin player MS_TOTALKO increments");
+        assert_eq!(jm.get_player_param(44, 1, 0, 1), 1, "unknown/non-player killer maps data index 0");
+        assert_eq!(jm.get_player_param(44, 1, 1, 1), 0);
+        assert_eq!(jp.stats.tasks.get(&234), None, "killer branch skipped for non-player launcher");
+        assert!(out.mission_messages.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

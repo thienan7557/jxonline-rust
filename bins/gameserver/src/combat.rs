@@ -99,7 +99,7 @@ pub struct PlayerPoison {
     pub npc_id: u32,
 }
 
-fn revive_role(
+pub(crate) fn revive_role(
     role: &mut Role,
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     obstacles: &HashMap<(i32, i32, i32), Obstacles>,
@@ -127,42 +127,31 @@ fn revive_role(
     role.save_pending = true;
 }
 
-fn hit_role(
-    role: &mut Role,
-    npc_id: u32,
-    dmg: i32,
-    loaded_worlds: &HashMap<i32, (i32, i32)>,
-    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
-) -> bool {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerDeath {
+    pub account: String,
+    pub character_id: i64,
+    pub killer_npc_id: u32,
+}
+
+fn hit_role(role: &mut Role, npc_id: u32, dmg: i32) -> bool {
     role.stats.life = (role.stats.life - dmg).max(0);
     if role.stats.move_state == crate::player::MoveState::Sit {
         role.stats.move_state = crate::player::MoveState::Stand;
     }
     role.pending_events.push(format!("phit {npc_id} {dmg}"));
     role.stat_dirty = true;
-    let died = role.stats.life <= 0;
-    if died {
-        revive_role(role, loaded_worlds, obstacles);
-    }
-    died
+    role.stats.life <= 0
 }
 
-fn tick_role_poison(
-    role: &mut Role,
-    now: u64,
-    tables: &PlayerTables,
-    loaded_worlds: &HashMap<i32, (i32, i32)>,
-    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
-) {
-    let Some(poison) = role.poison.as_ref() else {
-        return;
-    };
+fn tick_role_poison(role: &mut Role, now: u64, tables: &PlayerTables) -> Option<u32> {
+    let poison = role.poison.as_ref()?;
     if now <= poison.state.applied_at {
-        return;
+        return None;
     }
     let Some(remaining) = poison.state.expires_at.checked_sub(now) else {
         role.poison = None;
-        return;
+        return None;
     };
     let due = remaining % poison.state.interval.max(1) as u64 == 0;
     let (raw, npc_id) = (poison.state.damage, poison.npc_id);
@@ -170,17 +159,34 @@ fn tick_role_poison(
         role.poison = None;
     }
     if !due {
-        return;
+        return None;
     }
     let damage = apply_resist(raw, player_resist(role, tables).poison);
     if damage <= 0 {
-        return;
+        return None;
     }
     role.stats.life = (role.stats.life - damage).max(0);
     role.pending_events.push(format!("phit {npc_id} {damage}"));
     role.stat_dirty = true;
-    if role.stats.life <= 0 {
+    (role.stats.life <= 0).then_some(npc_id)
+}
+
+fn resolve_role_death(
+    role: &mut Role,
+    account: &str,
+    killer_npc_id: u32,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    deaths: &mut Vec<PlayerDeath>,
+) {
+    if role.stats.death_script.trim().is_empty() {
         revive_role(role, loaded_worlds, obstacles);
+    } else {
+        deaths.push(PlayerDeath {
+            account: account.to_string(),
+            character_id: role.character_id,
+            killer_npc_id,
+        });
     }
 }
 
@@ -1114,8 +1120,10 @@ fn step_toward(
     }
 }
 
-/// Advances all NPC state machines at 18 FPS. Lock order caller MUST keep: `accounts` before `npcs`.
-pub fn tick_npcs(
+/// Advances NPC state machines and returns both NPC poison kills and player deaths deferred
+/// to the caller because the dying player has a death script. Lock order caller MUST keep:
+/// `accounts` before `npcs`.
+pub fn tick_npcs_with_deaths(
     now: u64,
     accounts: &mut HashMap<String, Account>,
     npcs: &mut [NpcInstance],
@@ -1123,10 +1131,25 @@ pub fn tick_npcs(
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
     tables: &PlayerTables,
-) -> Vec<PoisonKill> {
+) -> (Vec<PoisonKill>, Vec<PlayerDeath>) {
     let mut poison_kills = Vec::new();
-    for role in accounts.values_mut().filter_map(|a| a.role.as_mut()) {
-        tick_role_poison(role, now, tables, loaded_worlds, obstacles);
+    let mut player_deaths = Vec::new();
+    let mut dying_accounts: HashSet<String> = HashSet::new();
+    for (acct_name, account) in accounts.iter_mut() {
+        let Some(role) = account.role.as_mut() else {
+            continue;
+        };
+        if let Some(killer_npc_id) = tick_role_poison(role, now, tables) {
+            resolve_role_death(
+                role,
+                acct_name,
+                killer_npc_id,
+                loaded_worlds,
+                obstacles,
+                &mut player_deaths,
+            );
+            dying_accounts.insert(acct_name.clone());
+        }
     }
     for npc in npcs.iter_mut() {
         if !npc.state.is_dead() {
@@ -1174,7 +1197,7 @@ pub fn tick_npcs(
             }
         }
 
-        if let Some(ref acct) = npc.aggro.clone() {
+        if let Some(acct) = npc.aggro.clone() {
             if !npc.cast_ai.as_ref().is_some_and(|ai| ai.plan == NpcPlan::Walk) {
                 npc.patrol_target = None;
             }
@@ -1183,11 +1206,12 @@ pub fn tick_npcs(
                 continue;
             }
             let target = accounts
-                .get_mut(acct)
+                .get_mut(&acct)
                 .and_then(|a| a.role.as_mut())
                 .filter(|r| {
                     r.world == npc.world
                         && r.stats.fight_state != 0
+                        && !dying_accounts.contains(&acct)
                         && scene_dist(r.x, r.y, npc.spawn_x, npc.spawn_y) <= 550.0
                 });
             let Some(role) = target else {
@@ -1245,8 +1269,17 @@ pub fn tick_npcs(
                             role.poison = receive_poison(current, packet, now, "", 0)
                                 .map(|state| PlayerPoison { state, npc_id: npc.id });
                         }
-                        if hit_role(role, npc.id, dmg, loaded_worlds, obstacles) {
+                        if hit_role(role, npc.id, dmg) {
                             npc.aggro = None;
+                            resolve_role_death(
+                                role,
+                                &acct,
+                                npc.id,
+                                loaded_worlds,
+                                obstacles,
+                                &mut player_deaths,
+                            );
+                            dying_accounts.insert(acct.clone());
                         }
                     } else {
                         role.pending_events.push(format!("pmiss {}", npc.id));
@@ -1271,8 +1304,17 @@ pub fn tick_npcs(
                             damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA),
                             role.stats.resistances(tables).0,
                         );
-                        if hit_role(role, npc.id, dmg, loaded_worlds, obstacles) {
+                        if hit_role(role, npc.id, dmg) {
                             npc.aggro = None;
+                            resolve_role_death(
+                                role,
+                                &acct,
+                                npc.id,
+                                loaded_worlds,
+                                obstacles,
+                                &mut player_deaths,
+                            );
+                            dying_accounts.insert(acct.clone());
                         }
                     } else {
                         role.pending_events.push(format!("pmiss {}", npc.id));
@@ -1364,7 +1406,40 @@ pub fn tick_npcs(
             }
         }
     }
-    poison_kills
+    (poison_kills, player_deaths)
+}
+
+/// Compatibility entry point used by tests/older callers: revives any deferred deaths
+/// immediately without running their death scripts. The server loop uses
+/// `tick_npcs_with_deaths` so `listen::settle_player_deaths` can run `OnDeath` before revive.
+pub fn tick_npcs(
+    now: u64,
+    accounts: &mut HashMap<String, Account>,
+    npcs: &mut [NpcInstance],
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
+    tables: &PlayerTables,
+) -> Vec<PoisonKill> {
+    let (kills, deaths) = tick_npcs_with_deaths(
+        now,
+        accounts,
+        npcs,
+        obstacles,
+        loaded_worlds,
+        safe_zones,
+        tables,
+    );
+    for death in deaths {
+        if let Some(role) = accounts
+            .get_mut(&death.account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == death.character_id && r.stats.life <= 0)
+        {
+            revive_role(role, loaded_worlds, obstacles);
+        }
+    }
+    kills
 }
 
 #[cfg(test)]

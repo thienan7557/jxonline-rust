@@ -608,6 +608,7 @@ pub struct CharacterStats {
     pub equip_speed_bonus: i32,
     pub life_potion: PotionOverTime,
     pub mana_potion: PotionOverTime,
+    pub death_script: String,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -692,6 +693,7 @@ impl CharacterStats {
             equip_speed_bonus: 0,
             life_potion: PotionOverTime::default(),
             mana_potion: PotionOverTime::default(),
+            death_script: String::new(),
         }
     }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use jx_data::DataRoot;
 
 use crate::combat::{
-    apply_resist, build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, scene_dist, skill_formula_damage, tick_npcs, PoisonKill,
+    apply_resist, build_dynamic_npc, build_npcs, check_hit_target, damage_roll, receive_poison, revive_role, scene_dist, skill_formula_damage, tick_npcs, tick_npcs_with_deaths, PoisonKill, PlayerDeath,
     NpcInstance, NpcState, NpcTemplateTable,
 };
 use crate::item::{GroundItem, GroundKind, ItemCatalog, ItemInstance, BAG_CAPACITY};
@@ -436,19 +436,23 @@ pub fn serve(
             tick_system_time_tasks(&world, &mut accounts, now);
             tick_role_timers(&world, &mut accounts, now);
             tick_mission_timers(&world, &mut accounts, now);
-            let poison_kills = tick_world_npcs(&world, &mut accounts, now);
-            for acc in accounts.values_mut() {
-                if let Some(role) = acc.role.as_mut() {
-                    if role.save_pending {
-                        match world.store.save_core(&snapshot(role, now)) {
-                            Ok(()) => role.save_pending = false,
-                            Err(e) => eprintln!("save character {}: {e}", role.name),
+            let (poison_kills, player_deaths) = tick_world_npcs_with_deaths(&world, &mut accounts, now);
+            drop(accounts);
+            settle_player_deaths(&world, player_deaths, now);
+            settle_poison_kills(&world, poison_kills, now);
+            {
+                let mut accounts = world.accounts.lock().expect("accounts");
+                for acc in accounts.values_mut() {
+                    if let Some(role) = acc.role.as_mut() {
+                        if role.save_pending {
+                            match world.store.save_core(&snapshot(role, now)) {
+                                Ok(()) => role.save_pending = false,
+                                Err(e) => eprintln!("save character {}: {e}", role.name),
+                            }
                         }
                     }
                 }
             }
-            drop(accounts);
-            settle_poison_kills(&world, poison_kills, now);
             if now % 90 == 0 {
                 let mut ground = world.ground_items.lock().expect("ground_items");
                 ground.retain(|g| now.saturating_sub(g.spawned_tick) <= 18 * 180);
@@ -541,6 +545,32 @@ fn tick_system_time_tasks(
     }
 }
 
+fn tick_world_npcs_with_deaths(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    now: u64,
+) -> (Vec<PoisonKill>, Vec<PlayerDeath>) {
+    let mut npcs = world.npcs.lock().expect("npcs");
+    let (kills, deaths) = tick_npcs_with_deaths(
+        now,
+        accounts,
+        &mut npcs,
+        &world.obstacles,
+        &world.loaded_worlds,
+        &world.safe_zones,
+        &world.player_tables,
+    );
+    if now % 10 == 0 {
+        for acc in accounts.values_mut() {
+            if let Some(role) = acc.role.as_mut() {
+                role.stats.tick_potion_over_time();
+                role.stat_dirty = true;
+            }
+        }
+    }
+    (kills, deaths)
+}
+
 fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: u64) -> Vec<PoisonKill> {
     let mut npcs = world.npcs.lock().expect("npcs");
     let kills = tick_npcs(
@@ -561,6 +591,67 @@ fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: 
         }
     }
     kills
+}
+
+/// Runs each dying player's persisted `OnDeath` script while the role is still dead at its
+/// death position/state, then performs the normal revive warp. Mirrors `KNpc::OnDeath`
+/// (`shared/Core/Src/KNpc.cpp:1026-1085`): `ExecuteScript(deathScript, "OnDeath", launcher)`
+/// runs before `DoRevive()`.
+fn settle_player_deaths(world: &World, deaths: Vec<PlayerDeath>, now: u64) {
+    for death in deaths {
+        let script = {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts
+                .get(&death.account)
+                .and_then(|a| a.role.as_ref())
+                .filter(|r| r.character_id == death.character_id)
+                .map(|r| r.stats.death_script.clone())
+                .unwrap_or_default()
+        };
+        let mut script_result = None;
+        if !script.trim().is_empty() {
+            match run_role_script(
+                world,
+                &death.account,
+                &script,
+                "OnDeath",
+                Some(death.killer_npc_id as i32),
+            ) {
+                Ok(result) => script_result = Some(result),
+                Err(e) => eprintln!(
+                    "OnDeath {} for {} after death (npc {}): {e}",
+                    script, death.account, death.killer_npc_id
+                ),
+            }
+        }
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let Some(role) = accounts
+            .get_mut(&death.account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == death.character_id)
+        else {
+            continue;
+        };
+        if let Some((outcome, snap)) = script_result {
+            role.stats = snap.stats;
+            role.pending_msgs.extend(outcome.messages);
+            if outcome.skills_changed {
+                let mut lines = role.stats.skill_lines(&world.player_tables);
+                lines.push_str("skills_end");
+                role.pending_events.push(lines);
+            }
+            if outcome.bag_changed {
+                role.pending_events
+                    .push(role.stats.inv_lines().trim_end().to_string());
+            }
+            role.stat_dirty = true;
+            role.save_pending = true;
+        }
+        if role.stats.life <= 0 {
+            revive_role(role, &world.loaded_worlds, &world.obstacles);
+        }
+        let _ = now;
+    }
 }
 
 fn kill_temps(stats: &CharacterStats) -> [i32; 3] {
@@ -1274,6 +1365,10 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
                 role.stats.cur_camp = value;
                 to_save.insert(write.account);
             }
+            TargetOp::Task(id, value) => {
+                role.stats.tasks.insert(id, value);
+                to_save.insert(write.account);
+            }
             TargetOp::RevPos(rev_world, index) => {
                 role.stats.rev_pos = (rev_world, index);
                 to_save.insert(write.account);
@@ -1316,6 +1411,9 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
                     role.pending_events.push(role.stats.inv_lines().trim_end().to_string());
                     to_save.insert(write.account);
                 }
+            }
+            TargetOp::DeathScript(script) => {
+                role.stats.death_script = script;
             }
         }
         role.stat_dirty = true;
@@ -9898,7 +9996,10 @@ end\n",
             });
         }
         let outsider = with_role(&world, "skoc", |r| (state_sig(r), r.stats.cur_camp));
-        for (acct, func) in [("sksa", "SJ_JoinS"), ("skjb", "SJ_JoinJ")] {
+        for (acct, func, path) in [
+            ("sksa", "SJ_JoinS", r"\script\missions\宋金战场pk战\主角死亡.lua"),
+            ("skjb", "SJ_JoinJ", r"\script\missions\宋金战场pk战\主角死亡1.lua"),
+        ] {
             let (_, snap) = run_role_script(&world, acct, r"\宋金战场头文件.lua", func, None)
                 .unwrap_or_else(|e| panic!("{func}: {e}"));
             with_role(&world, acct, |r| {
@@ -9906,6 +10007,7 @@ end\n",
                 r.x = snap.x;
                 r.y = snap.y;
                 r.stats = snap.stats;
+                assert_eq!(r.stats.death_script, path, "{func} registers death script for the battle");
             });
         }
         {
@@ -9962,6 +10064,7 @@ end\n",
                 assert_eq!(r.stats.rev_pos, rev, "{acct}");
                 assert_eq!(r.stats.task_temps.get(&200), Some(&0), "{acct}");
                 assert_eq!((r.stats.logout_rv, r.stats.fight_state), (0, 0), "{acct}");
+                assert_eq!(r.stats.death_script, "", "{acct}: GameOver clears death script");
                 r.character_id
             });
             let row = world.store.load_character(id).expect("load").expect("row");
@@ -9979,4 +10082,336 @@ end\n",
         );
     }
 
+
+    #[test]
+    fn songjin_player_death_scripts_run_before_revive_for_both_camps_and_outsider_unchanged() {
+        const HEADER: &str = r"\宋金战场头文件.lua";
+        const PK: &str = r"\script\missions\宋金战场pk战\宋金战场pk大战.lua";
+        const SONG_DEATH: &str = r"\script\missions\宋金战场pk战\主角死亡.lua";
+        const JIN_DEATH: &str = r"\script\missions\宋金战场pk战\主角死亡1.lua";
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        {
+            let root = world.root.lock().expect("root");
+            let txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+            crate::combat::register_revive_points(crate::combat::parse_revive_points(&txt));
+        }
+        let mut song_session = enter_role(&world, "sjsong", "SJSong");
+        let mut jin_session = enter_role(&world, "sjjin", "SJJin");
+        let mut out_session = enter_role(&world, "sjout", "SJOut");
+        for acct in ["sjsong", "sjjin", "sjout"] {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.level = 40;
+                r.stats.fight_state = 1;
+                r.stats.life = r.stats.life_max;
+            });
+        }
+        with_role(&world, "sjout", |r| {
+            r.stats.rev_pos = (44, 50);
+            r.stats.death_script.clear();
+        });
+        let (_, _) = run_role_script(&world, "sjsong", PK, "InitMission", None).expect("real InitMission");
+        assert_eq!(world.missions.lock().expect("missions").get_value(44, 1, 1), 1);
+
+        for (acct, func, path) in [
+            ("sjsong", "SJ_JoinS", SONG_DEATH),
+            ("sjjin", "SJ_JoinJ", JIN_DEATH),
+        ] {
+            let (_, snap) = run_role_script(&world, acct, HEADER, func, None)
+                .unwrap_or_else(|e| panic!("{func}: {e}"));
+            with_role(&world, acct, |r| {
+                r.world = snap.world;
+                r.x = snap.x;
+                r.y = snap.y;
+                r.stats = snap.stats;
+                assert_eq!(r.stats.death_script, path, "{func} registers server1 death script");
+                assert_eq!(r.stats.fight_state, 0, "signup leaves fight state 0");
+            });
+        }
+        assert!(with_role(&world, "sjout", |r| r.stats.death_script.is_empty()));
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.player_count(44, 1, 1), 1);
+            assert_eq!(missions.player_count(44, 1, 2), 1);
+            assert_eq!(missions.get_value(44, 1, 1), 1);
+        }
+        let (_, run_snap) = run_role_script(&world, "sjsong", PK, "RunMission", None).expect("real RunMission");
+        with_role(&world, "sjsong", |r| r.stats = run_snap.stats);
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(44, 1, 1), 2, "RunMission starts battle");
+            assert!(missions.has_timer(44, 1, 4), "battle start leaves timer 4 armed");
+            assert!(missions.has_timer(44, 1, 5), "RunMission arms battle timer 5");
+        }
+        for acct in ["sjsong", "sjjin"] {
+            with_role(&world, acct, |r| {
+                assert_eq!(r.stats.fight_state, 1, "RunMission SetFightState(1) reached {acct}");
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.life = 1;
+            });
+        }
+        with_role(&world, "sjout", |r| {
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.fight_state = 1;
+            r.stats.life = 1;
+        });
+
+        let killer_npc = |id: u32, acct: &str| NpcInstance {
+            id,
+            world: 44,
+            template: 0,
+            name: format!("killer{id}"),
+            script: String::new(),
+            kind: 0,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 31168,
+            spawn_y: 133472,
+            x: 31168,
+            y: 133512,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 4,
+            revive_ticks: 360,
+            has_drops: false,
+            state: NpcState::Stand,
+            aggro: Some(acct.into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+            resist: Default::default(),
+            poison: None,
+            cast_ai: None,
+        };
+        world.npcs.lock().expect("npcs").extend([
+            killer_npc(201, "sjsong"),
+            killer_npc(202, "sjjin"),
+            killer_npc(203, "sjout"),
+        ]);
+
+        let mut kills = Vec::new();
+        let mut deaths = Vec::new();
+        for frame in 1000..1400u64 {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let (step_kills, step_deaths) = tick_world_npcs_with_deaths(&world, &mut accounts, frame);
+            kills.extend(step_kills);
+            deaths.extend(step_deaths);
+            if deaths.len() >= 2 {
+                break;
+            }
+        }
+        assert!(kills.is_empty());
+        let mut death_accounts: Vec<&str> = deaths.iter().map(|d| d.account.as_str()).collect();
+        death_accounts.sort_unstable();
+        assert_eq!(death_accounts, vec!["sjjin", "sjsong"], "only scripted mission roles defer death");
+        let song_death = deaths.iter().find(|d| d.account == "sjsong").expect("Song death");
+        let jin_death = deaths.iter().find(|d| d.account == "sjjin").expect("Jin death");
+        assert_eq!((song_death.killer_npc_id, jin_death.killer_npc_id), (201, 202));
+        with_role(&world, "sjsong", |r| {
+            assert_eq!(r.stats.life, 0, "death script runs while still dead");
+            assert_eq!((r.world, r.x, r.y), (44, 31168, 133472), "still at death spot before revive");
+        });
+        with_role(&world, "sjjin", |r| assert_eq!(r.stats.life, 0));
+        with_role(&world, "sjout", |r| {
+            assert_eq!(r.stats.life, r.stats.life_max, "unscripted death revives immediately like before");
+            assert_eq!(r.pending_warp, Some((44, 50720, 102880)));
+            assert_eq!(r.stats.tasks.get(&251), None, "outsider death script did not run");
+        });
+
+        settle_player_deaths(&world, deaths, 1000);
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(44, 1, 1), 2, "mission state remains battle");
+            assert_eq!(missions.get_value(44, 1, 4), 1, "Song player death count");
+            assert_eq!(missions.get_value(44, 1, 3), 1, "Jin player death count");
+            assert_eq!(missions.get_value(44, 1, 11), 0);
+            assert_eq!(missions.get_value(44, 1, 12), 0);
+            assert_eq!(missions.get_player_param(44, 1, 0, 1), 2, "both NPC kills use unknown killer data index 0");
+            assert_eq!(missions.get_player_param(44, 1, 1, 1), 0);
+            assert_eq!(missions.get_player_param(44, 1, 2, 1), 0);
+            assert!(missions.has_timer(44, 1, 4), "death script leaves timer 4 untouched");
+        }
+        for (acct, script, warp, rev) in [
+            ("sjsong", SONG_DEATH, (44, 28352, 143968), (44, 49)),
+            ("sjjin", JIN_DEATH, (44, 50720, 102880), (44, 50)),
+        ] {
+            with_role(&world, acct, |r| {
+                assert_eq!(r.stats.death_script, script, "death script stays registered after death");
+                assert_eq!(r.stats.tasks.get(&251), Some(&1), "{acct} MS_TOTALKO");
+                assert_eq!(r.stats.tasks.get(&234), None, "killer branch skipped for monster launcher");
+                assert_eq!(r.pending_warp, Some(warp), "{acct} revived at its camp point");
+                assert_eq!((r.world, r.x, r.y), warp);
+                assert_eq!(r.stats.rev_pos, rev);
+                assert_eq!(r.stats.life, r.stats.life_max);
+                assert_eq!(r.stats.fight_state, 0);
+                assert!(r.poison.is_none());
+                assert!(r.pending_msgs.iter().any(|m| m == "Bạn bị trọng thương và đã hồi thành!"));
+                assert!(r.pending_msgs.iter().all(|m| !m.contains("tổng PK")), "no PK message without player killer");
+            });
+        }
+        with_role(&world, "sjout", |r| {
+            assert!(r.stats.death_script.is_empty());
+            assert_eq!(r.stats.tasks.get(&251), None);
+            assert_eq!(r.stats.rev_pos, (44, 50));
+        });
+
+        let out = command("npcs 28352 143968 600", &mut song_session, &world);
+        assert!(out.contains("warp 44 28352 143968\n"), "{out}");
+        assert!(out.contains("msg Bạn bị trọng thương và đã hồi thành!"), "{out}");
+        let out = command("npcs 50720 102880 600", &mut jin_session, &world);
+        assert!(out.contains("warp 44 50720 102880\n"), "{out}");
+        let _ = command("npcs 50720 102880 600", &mut out_session, &world);
+
+        let jin_pidx = world
+            .missions
+            .lock()
+            .expect("missions")
+            .directory
+            .index_of_account("sjjin")
+            .expect("Jin PlayerIndex");
+        world
+            .missions
+            .lock()
+            .expect("missions")
+            .set_player_npc_owner(201, jin_pidx);
+        with_role(&world, "sjsong", |r| {
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.life = 1;
+            r.stats.fight_state = 1;
+        });
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            for npc in npcs.iter_mut() {
+                if npc.id == 201 {
+                    npc.state = NpcState::Stand;
+                    npc.aggro = Some("sjsong".into());
+                    npc.next_attack_tick = 0;
+                    npc.x = 31168;
+                    npc.y = 133512;
+                } else {
+                    npc.aggro = None;
+                }
+            }
+        }
+        let mut deaths = Vec::new();
+        for frame in 1100..1500u64 {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let (_, step_deaths) = tick_world_npcs_with_deaths(&world, &mut accounts, frame);
+            deaths.extend(step_deaths);
+            if !deaths.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(deaths.len(), 1);
+        assert_eq!(deaths[0].account, "sjsong");
+        assert_eq!(deaths[0].killer_npc_id, 201);
+        settle_player_deaths(&world, deaths, 1100);
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(44, 1, 4), 2, "second Song death increments");
+            assert_eq!(missions.get_value(44, 1, 3), 1, "Jin count untouched");
+            assert_eq!(missions.get_player_param(44, 1, 0, 1), 2, "slot 0 stays from first round");
+            let jin_data = missions.player_data_index(44, 1, jin_pidx as i64);
+            assert_eq!(jin_data, 2, "Jin mission data index");
+            assert_eq!(missions.get_player_param(44, 1, 2, 1), 1, "killer Jin data index param1 increments");
+        }
+        with_role(&world, "sjsong", |r| {
+            assert_eq!(r.stats.tasks.get(&251), Some(&2), "Song MS_TOTALKO increments again");
+            assert!(
+                r.pending_msgs.iter().any(|m| m == "<#>Quân Kim SJJin<#>Đánh trọng thương quân Tống SJSong<#>, tổng PK là 1"),
+                "killer-branch Msg2MSAll reaches Song: {:?}",
+                r.pending_msgs
+            );
+        });
+        with_role(&world, "sjjin", |r| {
+            assert_eq!(r.stats.tasks.get(&234), Some(&1), "killer SJKILLPK via TargetOp::Task");
+            assert_eq!(r.stats.tasks.get(&250), Some(&1), "killer MS_TOTALPK via TargetOp::Task");
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("Quân Kim SJJin") && m.contains("SJSong")),
+                "killer-branch Msg2MSAll reaches Jin: {:?}",
+                r.pending_msgs
+            );
+        });
+    }
+
+    #[test]
+    fn songjin_timer4_early_cancel_game_over_clears_death_scripts_for_mission_players_only() {
+        const HEADER: &str = r"\宋金战场头文件.lua";
+        const PK: &str = r"\script\missions\宋金战场pk战\宋金战场pk大战.lua";
+        const SONG_DEATH: &str = r"\script\missions\宋金战场pk战\主角死亡.lua";
+        const JIN_DEATH: &str = r"\script\missions\宋金战场pk战\主角死亡1.lua";
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        {
+            let root = world.root.lock().expect("root");
+            let txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+            crate::combat::register_revive_points(crate::combat::parse_revive_points(&txt));
+        }
+        let _s1 = enter_role(&world, "sjt4a", "SJT4A");
+        let _s2 = enter_role(&world, "sjt4b", "SJT4B");
+        let _s3 = enter_role(&world, "sjt4out", "SJT4Out");
+        for acct in ["sjt4a", "sjt4b", "sjt4out"] {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.level = 40;
+                r.stats.cash = 10_000;
+            });
+        }
+        with_role(&world, "sjt4out", |r| r.stats.death_script = SONG_DEATH.into());
+        let (_, _) = run_role_script(&world, "sjt4a", PK, "InitMission", None).expect("real InitMission");
+        for (acct, func, path) in [
+            ("sjt4a", "SJ_JoinS", SONG_DEATH),
+            ("sjt4b", "SJ_JoinJ", JIN_DEATH),
+        ] {
+            let (_, snap) = run_role_script(&world, acct, HEADER, func, None)
+                .unwrap_or_else(|e| panic!("{func}: {e}"));
+            with_role(&world, acct, |r| {
+                r.world = snap.world;
+                r.x = snap.x;
+                r.y = snap.y;
+                r.stats = snap.stats;
+                assert_eq!(r.stats.death_script, path, "{func} registered death script");
+            });
+        }
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(44, 1, 1), 1);
+            assert_eq!(missions.player_count(44, 1, 1), 1);
+            assert_eq!(missions.player_count(44, 1, 2), 1);
+            assert!(missions.has_timer(44, 1, 4));
+        }
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let mut closed = false;
+        for step in 1..=91u64 {
+            let now = 360 * step;
+            world.frames.store(now, Ordering::Relaxed);
+            tick_mission_timers(&world, &mut accounts, now);
+            if !world.missions.lock().expect("missions").contains_mission(44, 1) {
+                closed = true;
+                assert_eq!(step, 91, "GO_TIME cancel closes at callback 91");
+                break;
+            }
+        }
+        drop(accounts);
+        assert!(closed, "timer 4 GO_TIME <=10 branch called CloseMission");
+        assert!(!world.missions.lock().expect("missions").contains_mission(44, 1));
+        with_role(&world, "sjt4a", |r| assert_eq!(r.stats.death_script, "", "GameOver cleared Song death script"));
+        with_role(&world, "sjt4b", |r| assert_eq!(r.stats.death_script, "", "GameOver cleared Jin death script"));
+        with_role(&world, "sjt4out", |r| {
+            assert_eq!(r.stats.death_script, SONG_DEATH, "outside mission player untouched by GameOver loop")
+        });
+    }
 }
