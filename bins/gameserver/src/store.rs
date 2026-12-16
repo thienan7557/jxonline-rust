@@ -1762,6 +1762,232 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_migration_v5_to_v6_adds_lead_and_repute_columns_with_defaults() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-migrate-v5-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "V5Hero");
+        expected.series = 2;
+        expected.level = 22;
+        expected.exp = 1234;
+        expected.cash = 9001;
+        expected.world = 44;
+        expected.x = 31168;
+        expected.y = 133472;
+        expected.created_at = 1_700_000_000;
+        expected.updated_at = 1_700_000_500;
+        expected.skills = vec![PlayerSkill { id: 53, level: 2 }];
+        expected.bag = vec![sample_item(3301, "V5 Armor", Vec::new())];
+        expected.tasks = HashMap::from([(233, 4)]);
+        expected.event_items = HashMap::from([("key".to_string(), 1)]);
+        expected.faction = "宋".to_string();
+        expected.camp = 1;
+        expected.cur_camp = 1;
+        expected.rank = 7;
+        expected.sex = 1;
+        expected.rev_world = 44;
+        expected.rev_index = 49;
+        expected.return_world = 44;
+        expected.return_x = 28352;
+        expected.return_y = 143968;
+
+        let (account_id, character_id) = {
+            let conn = Connection::open(&path).expect("open raw connection");
+            conn.execute_batch(SCHEMA_V2).expect("create v2 base schema");
+            for (name, def) in [
+                ("faction", "TEXT NOT NULL DEFAULT ''"),
+                ("camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("cur_camp", "INTEGER NOT NULL DEFAULT 0"),
+                ("rank", "INTEGER NOT NULL DEFAULT 0"),
+                ("sex", "INTEGER NOT NULL DEFAULT 0"),
+                ("rev_world", "INTEGER NOT NULL DEFAULT 53"),
+                ("rev_index", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_world", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_x", "INTEGER NOT NULL DEFAULT 0"),
+                ("return_y", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                conn.execute(
+                    &format!("ALTER TABLE characters ADD COLUMN {name} {def}"),
+                    [],
+                )
+                .expect("add v5 column");
+            }
+            conn.execute_batch(SCHEMA_V4_NOTES).expect("create notes table");
+            conn.execute_batch("PRAGMA user_version = 5;")
+                .expect("set user_version 5");
+            let hash = hash_password("pw").expect("hash password");
+            conn.execute(
+                "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+                params!["v5tester", hash, 1_700_000_000i64],
+            )
+            .expect("insert account");
+            let account_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO characters (account_id, name, series, level, exp, life, life_max, \
+                 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
+                 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
+                 skills, bag, equipped, tasks, event_items, \
+                 faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
+                 return_world, return_x, return_y) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
+                 ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
+                params![
+                    account_id,
+                    expected.name,
+                    expected.series,
+                    expected.level,
+                    expected.exp,
+                    expected.life,
+                    expected.life_max,
+                    expected.mana,
+                    expected.mana_max,
+                    expected.stamina,
+                    expected.stamina_max,
+                    expected.strength,
+                    expected.dexterity,
+                    expected.vitality,
+                    expected.energy,
+                    expected.attr_points,
+                    expected.skill_points,
+                    expected.cash,
+                    expected.world,
+                    expected.x,
+                    expected.y,
+                    expected.created_at,
+                    expected.updated_at,
+                    to_json(&expected.skills).expect("skills json"),
+                    to_json(&expected.bag).expect("bag json"),
+                    to_json(&expected.equipped).expect("equipped json"),
+                    to_json(&expected.tasks).expect("tasks json"),
+                    to_json(&expected.event_items).expect("event_items json"),
+                    expected.faction,
+                    expected.camp,
+                    expected.cur_camp,
+                    expected.rank,
+                    expected.sex,
+                    expected.rev_world,
+                    expected.rev_index,
+                    expected.return_world,
+                    expected.return_x,
+                    expected.return_y,
+                ],
+            )
+            .expect("insert character");
+            for missing in ["lead_exp", "lead_level", "repute"] {
+                let count: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('characters') WHERE name = ?1",
+                        params![missing],
+                        |row| row.get(0),
+                    )
+                    .expect("probe v6 column");
+                assert_eq!(count, 0, "{missing} must not exist before migration");
+            }
+            let id: i64 = conn
+                .query_row("SELECT id FROM characters", [], |row| row.get(0))
+                .expect("character id");
+            (account_id, id)
+        };
+        expected.id = character_id;
+        expected.account_id = account_id;
+
+        let store = SqliteStore::open(&path).expect("open migrates v5 to v6");
+        let version: i64 = {
+            let conn = store.conn.lock().expect("lock conn");
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("read user_version")
+        };
+        assert_eq!(version, 6);
+        let loaded = store
+            .load_character(character_id)
+            .expect("load migrated")
+            .expect("character exists");
+        assert_eq!(loaded, expected);
+        assert_eq!(
+            (loaded.lead_exp, loaded.lead_level, loaded.repute),
+            (0, 1, 0),
+            "v6 columns take their SQL defaults on existing rows"
+        );
+        assert_eq!(loaded.bag, expected.bag);
+        assert_eq!(loaded.tasks, expected.tasks);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn sqlite_file_reopen_persists_non_default_lead_exp_level_repute_and_item() {
+        let path = std::env::temp_dir().join(format!(
+            "jx-store-v6-fields-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &Path| {
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(format!("{}-wal", path.display()));
+            let _ = fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+
+        let mut expected = sample_character(0, "V6Fields");
+        let item = sample_item(
+            7788,
+            "V6 Armor",
+            vec![crate::item::MagicLine {
+                attr_id: 85,
+                val: 12,
+            }],
+        );
+        expected.bag = vec![item.clone()];
+
+        let character_id = {
+            let store = SqliteStore::open(&path).expect("open file store");
+            let account_id = store.create_account("v6fields", "pw").expect("account");
+            expected.account_id = account_id;
+            let character_id = store
+                .create_character(account_id, &expected)
+                .expect("create character");
+            expected.id = character_id;
+            let mut saved = expected.clone();
+            saved.lead_exp = 4321;
+            saved.lead_level = 7;
+            saved.repute = 88;
+            store.save_core(&saved).expect("save v6 fields");
+            let loaded = store
+                .load_character(character_id)
+                .expect("load saved")
+                .expect("row exists");
+            assert_eq!(
+                (loaded.lead_exp, loaded.lead_level, loaded.repute),
+                (4321, 7, 88)
+            );
+            assert_eq!(loaded.bag, vec![item.clone()]);
+            character_id
+        };
+
+        let store = SqliteStore::open(&path).expect("reopen file store");
+        let loaded = store
+            .load_character(character_id)
+            .expect("load after reopen")
+            .expect("row exists");
+        assert_eq!(
+            (loaded.lead_exp, loaded.lead_level, loaded.repute),
+            (4321, 7, 88)
+        );
+        assert_eq!(loaded.bag, vec![item]);
+        assert_eq!(loaded.name, "V6Fields");
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
     fn personal_notes_roundtrip_and_delete_cascade() {
         let store = SqliteStore::open_in_memory().unwrap();
         let account = store.create_account("notes", "pw").unwrap();

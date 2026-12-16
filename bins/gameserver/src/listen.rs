@@ -9146,16 +9146,103 @@ end\n",
             assert_eq!(r.stats.fight_state, 0);
             assert!(r.stats.bag.iter().all(|i| i.uid != 4001));
         });
+
+        let mut s3 = enter_role(&world, "sjrevjin", "SJRevJin");
+        let (_, snap) = run_role_script(&world, "sjrevjin", r"\宋金战场头文件.lua", "SJ_JoinJ", None)
+            .expect("real header SJ_JoinJ");
+        with_role(&world, "sjrevjin", |r| {
+            r.stats = snap.stats;
+            assert_eq!(r.stats.rev_pos, (44, 50), "SJ_JoinJ sets Jin revive point via SetRevPos");
+            r.world = 44;
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.fight_state = 1;
+            r.stats.life = 1;
+        });
+        npcs[0].aggro = Some("sjrevjin".into());
+        npcs[0].state = NpcState::Stand;
+        npcs[0].hp = npcs[0].hp_max;
+        npcs[0].next_attack_tick = 0;
+        let mut accounts = world.accounts.lock().expect("accounts");
+        for now in 1..=400u64 {
+            crate::combat::tick_npcs(
+                now,
+                &mut accounts,
+                &mut npcs,
+                &world.obstacles,
+                &world.loaded_worlds,
+                &world.safe_zones,
+                &world.player_tables,
+            );
+            if accounts
+                .get("sjrevjin")
+                .and_then(|a| a.role.as_ref())
+                .is_some_and(|r| r.pending_warp.is_some())
+            {
+                break;
+            }
+        }
+        let role = accounts["sjrevjin"].role.as_ref().expect("role");
+        assert_eq!(role.pending_warp, Some((44, 50720, 102880)), "death revives at [44] 50");
+        assert_eq!((role.world, role.x, role.y), (44, 50720, 102880));
+        assert_eq!(role.stats.rev_pos, (44, 50));
+        assert_eq!(role.stats.fight_state, 0);
+        assert_eq!(role.stats.life, role.stats.life_max);
+        assert!(role.save_pending);
+        drop(accounts);
+        let reply = command("npcs 50720 102880 600", &mut s3, &world);
+        assert!(reply.contains("warp 44 50720 102880\n"), "{reply}");
+        assert!(reply.contains("msg Bạn bị trọng thương và đã hồi thành!"), "{reply}");
+
+        let mut s4 = enter_role(&world, "sjportal49", "SJPortal49");
+        let (_, snap) = run_role_script(&world, "sjportal49", r"\宋金战场头文件.lua", "SJ_JoinS", None)
+            .expect("real header SJ_JoinS");
+        let portal = world
+            .item_catalog
+            .make_town_portal(0, 4002)
+            .expect("TownPortal.txt row 0");
+        with_role(&world, "sjportal49", |r| {
+            r.stats = snap.stats;
+            assert_eq!(r.stats.rev_pos, (44, 49), "SJ_JoinS sets Song revive point via SetRevPos");
+            r.world = 44;
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.fight_state = 1;
+            r.stats.bag.clear();
+            r.stats.bag.push(portal);
+        });
+        let out = command("use 4002", &mut s4, &world);
+        assert!(out.contains("warp 44 28352 143968\n"), "{out}");
+        assert!(out.ends_with("ok use 4002\n"), "{out}");
+        with_role(&world, "sjportal49", |r| {
+            assert_eq!((r.world, r.x, r.y), (44, 28352, 143968), "[44] 49");
+            assert_eq!(r.stats.return_pos, (44, 31168, 133472));
+            assert_eq!(r.stats.fight_state, 0);
+            assert!(r.stats.bag.iter().all(|i| i.uid != 4002));
+        });
     }
 
     #[test]
     fn songjin_general_death_rewards_both_winning_players_over_real_scripts() {
         const DEATH: &str = r"\script\missions\宋金战场pk战\宋方大将死亡.lua";
         let Some(mut world) = test_world() else { return };
+        let path = std::env::temp_dir().join(format!(
+            "jx-songjin-rewards-{}.sqlite",
+            std::process::id()
+        ));
+        let cleanup = |path: &std::path::Path| {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+        };
+        cleanup(&path);
+        world.store = Arc::new(
+            crate::store::SqliteStore::open(&path).expect("sqlite file store for rewards test"),
+        );
         load_real_worlds(&mut world, &[44]);
-        let _s1 = enter_role(&world, "wj1", "JinOne");
-        let _s2 = enter_role(&world, "wj2", "JinTwo");
-        let _s3 = enter_role(&world, "sl", "SongLoser");
+        let mut s1 = enter_role(&world, "wj1", "JinOne");
+        let mut s2 = enter_role(&world, "wj2", "JinTwo");
+        let mut s3 = enter_role(&world, "sl", "SongLoser");
         for acct in ["wj1", "wj2", "sl"] {
             with_role(&world, acct, |r| {
                 r.world = 44;
@@ -9266,6 +9353,185 @@ end\n",
         };
         assert_eq!((row.cash, row.lead_exp, row.lead_level, row.repute), (5700, 500, 2, 33));
         assert_eq!(row.bag.len(), 1, "WinBonus rewards are persisted");
+
+        for (session, acct) in [(&mut s1, "wj1"), (&mut s2, "wj2"), (&mut s3, "sl")] {
+            assert_eq!(
+                command("logout", session, &world),
+                "ok logout\n",
+                "{acct} logout"
+            );
+        }
+        world.store = Arc::new(
+            crate::store::SqliteStore::open(&path).expect("reopen sqlite file store"),
+        );
+        let _r1 = relog(&world, "wj1", "JinOne");
+        let _r2 = relog(&world, "wj2", "JinTwo");
+        let _r3 = relog(&world, "sl", "SongLoser");
+        with_role(&world, "wj1", |r| {
+            assert_eq!(
+                (r.stats.cash, r.stats.lead_exp, r.stats.lead_level, r.stats.repute),
+                (5700, 500, 2, 3)
+            );
+            assert!(r.stats.bag.is_empty());
+        });
+        with_role(&world, "wj2", |r| {
+            assert_eq!(
+                (r.stats.cash, r.stats.lead_exp, r.stats.lead_level, r.stats.repute),
+                (5700, 500, 2, 33)
+            );
+            assert_eq!(r.stats.bag.len(), 1);
+            assert_eq!(r.stats.bag[0].detail, 2);
+        });
+        with_role(&world, "sl", |r| {
+            assert_eq!(
+                (r.stats.cash, r.stats.lead_exp, r.stats.lead_level, r.stats.repute),
+                (0, 0, 1, 0)
+            );
+            assert!(r.stats.bag.is_empty());
+        });
+        drop(_r1);
+        drop(_r2);
+        drop(_r3);
+        drop(world);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn songjin_general_death_skips_lead_exp_for_dead_winner_and_rewards_living_one() {
+        const DEATH: &str = r"\script\missions\宋金战场pk战\宋方大将死亡.lua";
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        let _s_dead = enter_role(&world, "wd", "DeadWinner");
+        let _s_alive = enter_role(&world, "wa", "AliveWinner");
+        for acct in ["wd", "wa"] {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.cash = 0;
+                r.stats.lead_exp = 0;
+                r.stats.lead_level = 1;
+                r.stats.repute = 0;
+                r.stats.bag.clear();
+                r.stats.tasks.insert(234, 0);
+            });
+        }
+        with_role(&world, "wd", |r| {
+            r.stats.life = 0;
+            r.stats.tasks.insert(233, 0);
+        });
+        with_role(&world, "wa", |r| {
+            r.stats.life = r.stats.life_max;
+            r.stats.tasks.insert(233, 5);
+        });
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(44, 1, 1, 2);
+            missions.set_value(44, 1, 5, 1);
+            missions.set_value(44, 1, 6, 1);
+            let a = missions.directory.index_of_account("wd").expect("wd index");
+            let b = missions.directory.index_of_account("wa").expect("wa index");
+            missions.add_online_player(44, 1, a, 2);
+            missions.add_online_player(44, 1, b, 2);
+        }
+        let (outcome, snap) = run_role_script(&world, "wd", DEATH, "OnDeath", None)
+            .expect("general death script");
+        with_role(&world, "wd", |r| {
+            r.world = snap.world;
+            r.x = snap.x;
+            r.y = snap.y;
+            r.stats = snap.stats;
+            assert_eq!(r.stats.life, 0, "caller is still dead");
+            assert!(persist(&world, r));
+        });
+        assert!(!world.missions.lock().expect("missions").contains_mission(44, 1));
+        assert_eq!(outcome.mission_group_messages.len(), 1);
+        with_role(&world, "wd", |r| {
+            assert_eq!(r.stats.cash, 5700, "dead winner still gets WinBonus cash");
+            assert_eq!(r.stats.lead_exp, 0, "dead winner gets no AddLeadExp(500)");
+            assert_eq!(r.stats.lead_level, 1);
+            assert_eq!(r.stats.repute, 3, "dead winner still gets AddRepute(3)");
+            assert!(r.stats.bag.is_empty());
+        });
+        with_role(&world, "wa", |r| {
+            assert_eq!(r.stats.cash, 5700);
+            assert_eq!(r.stats.lead_exp, 500, "living winner gets AddLeadExp(500) via TargetOp");
+            assert_eq!(r.stats.lead_level, 2);
+            assert_eq!(r.stats.repute, 33, "living top NPC killer gets +30 repute");
+            assert_eq!(r.stats.bag.len(), 1, "living top NPC killer gets armor");
+            assert_eq!(r.stats.bag[0].detail, 2);
+        });
+    }
+
+    #[test]
+    fn songjin_winbonus_tie_picks_newest_added_top_killer_like_cpp_get_next_player() {
+        const DEATH: &str = r"\script\missions\宋金战场pk战\宋方大将死亡.lua";
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        let _s1 = enter_role(&world, "wj1", "JinOne");
+        let _s2 = enter_role(&world, "wj2", "JinTwo");
+        for acct in ["wj1", "wj2"] {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.cash = 0;
+                r.stats.lead_exp = 0;
+                r.stats.lead_level = 1;
+                r.stats.repute = 0;
+                r.stats.bag.clear();
+                r.stats.tasks.insert(233, 5);
+                r.stats.tasks.insert(234, 0);
+            });
+        }
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(44, 1, 1, 2);
+            missions.set_value(44, 1, 5, 1);
+            missions.set_value(44, 1, 6, 1);
+            let a = missions.directory.index_of_account("wj1").expect("wj1 index");
+            let b = missions.directory.index_of_account("wj2").expect("wj2 index");
+            assert!(a < b, "directory slots: wj1=1, wj2=2");
+            missions.add_online_player(44, 1, a, 2);
+            missions.add_online_player(44, 1, b, 2);
+            assert_eq!(
+                missions.next_player(44, 1, 0, 2),
+                (2, b as u64),
+                "C++ m_UseIdx.Insert puts newest-added record at the head"
+            );
+            assert_eq!(missions.next_player(44, 1, 2, 2), (1, a as u64));
+        }
+        let (outcome, snap) = run_role_script(&world, "wj1", DEATH, "OnDeath", None)
+            .expect("general death script");
+        with_role(&world, "wj1", |r| {
+            r.world = snap.world;
+            r.x = snap.x;
+            r.y = snap.y;
+            r.stats = snap.stats;
+            assert!(persist(&world, r));
+        });
+        assert!(!world.missions.lock().expect("missions").contains_mission(44, 1));
+        assert!(
+            outcome
+                .global_news
+                .iter()
+                .any(|m| m.contains("giết địch NPC cao nhất") && m.contains("JinTwo")),
+            "newest added JinTwo wins tie: {:?}",
+            outcome.global_news
+        );
+        with_role(&world, "wj1", |r| {
+            assert_eq!(r.stats.cash, 5700);
+            assert_eq!(r.stats.lead_exp, 500);
+            assert_eq!(r.stats.repute, 3, "oldest added loser of strict > tie gets no +30");
+            assert!(r.stats.bag.is_empty(), "oldest added gets no armor");
+        });
+        with_role(&world, "wj2", |r| {
+            assert_eq!(r.stats.cash, 5700);
+            assert_eq!(r.stats.lead_exp, 500);
+            assert_eq!(r.stats.repute, 33, "newest added gets +30 repute");
+            assert_eq!(r.stats.bag.len(), 1, "newest added gets armor");
+            assert_eq!(r.stats.bag[0].detail, 2);
+        });
     }
 
 }

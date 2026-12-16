@@ -672,6 +672,9 @@ impl CharacterStats {
         if self.lead_level >= 100 {
             return;
         }
+        if self.life <= 0 {
+            return;
+        }
         self.lead_exp = self.lead_exp.saturating_add(n).max(0);
         if self.lead_level <= 0 {
             self.lead_level = 1;
@@ -1232,6 +1235,18 @@ mod tests {
         assert_eq!(stats.damage_max(), 5);
         assert_eq!(stats.attack_rating(), 112);
         assert_eq!(stats.defense(), 8);
+    }
+
+    #[test]
+    fn add_lead_exp_skips_dead_character_and_rewards_living() {
+        let Some(tables) = load_tables() else { return };
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.life = 0;
+        stats.add_lead_exp(500, &tables);
+        assert_eq!((stats.lead_exp, stats.lead_level), (0, 1), "dead role gains no lead exp");
+        stats.life = stats.life_max;
+        stats.add_lead_exp(500, &tables);
+        assert_eq!((stats.lead_exp, stats.lead_level), (500, 2), "living role gains 500 lead exp");
     }
 
     #[test]
