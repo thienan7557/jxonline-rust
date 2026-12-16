@@ -1347,6 +1347,17 @@ fn split_opt(raw: &str) -> (String, String) {
     }
 }
 
+fn item_display_name(tables: &PlayerTables, name: &str) -> String {
+    let translated = tables.vi.translate(name);
+    if translated.chars().any(|c| {
+        ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+    }) {
+        tables.item_names.display(name)
+    } else {
+        translated
+    }
+}
+
 fn translate_option(vi: &ViOverlay, raw: &str) -> (String, String) {
     let (label, callback) = split_opt(raw);
     if let Some(full) = vi.get(raw.trim()) {
@@ -2059,7 +2070,7 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
             level,
         )?;
         if ctx.player.stats.bag.len() >= BAG_CAPACITY {
-            let name = env.catalog.templates[tpl_idx].name.clone();
+            let name = item_display_name(ctx.tables, &env.catalog.templates[tpl_idx].name);
             let msg = format!("Hành trang đã đầy, không nhận được [{name}].");
             ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
             return None;
@@ -2073,7 +2084,8 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
             item_levels,
             random_pick() as u64,
         )?;
-        let msg = format!("Bạn nhận được [{}].", item.name);
+        let shown = item_display_name(ctx.tables, &item.name);
+        let msg = format!("Bạn nhận được [{shown}].");
         ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
         ctx.player.stats.bag.push(item);
         ctx.outcome.bag_changed = true;
@@ -4856,6 +4868,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    #[test]
+    fn add_item_message_uses_vietnamese_item_name_without_han() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(1);
+        let dir = std::env::temp_dir().join(format!("jx_add_item_vi_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join("t.lua"),
+            "function main()\nAddItem(0,0,0,1,0,0)\nend\n",
+        )
+        .unwrap();
+        let troot = DataRoot::open(&dir).unwrap();
+        let script = r"\script\t.lua";
+        let is_han = |c: char| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        };
+
+        let mut pv = grant_view(&tables, 0, 0);
+        let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut pv);
+        assert_eq!(pv.stats.bag.len(), 1);
+        assert_eq!(pv.stats.bag[0].name, "铁匕首");
+        assert_eq!(out.messages, vec!["Bạn nhận được [Thiết Trủy thủ].".to_string()]);
+        assert!(!out.messages.iter().any(|m| m.chars().any(is_han)), "{:?}", out.messages);
+
+        let mut full = grant_view(&tables, 0, 0);
+        let filler = pv.stats.bag[0].clone();
+        full.stats.bag = vec![filler; BAG_CAPACITY];
+        let out = run_with_items(&troot, &tables, &cat, &uid, script, "main", &mut full);
+        assert_eq!(full.stats.bag.len(), BAG_CAPACITY);
+        assert_eq!(
+            out.messages,
+            vec!["Hành trang đã đầy, không nhận được [Thiết Trủy thủ].".to_string()]
+        );
+        assert!(!out.messages.iter().any(|m| m.chars().any(is_han)), "{:?}", out.messages);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn assert_add_item_magic(cat: &ItemCatalog, line: &crate::item::MagicLine, slot: usize, detail: u8, series: u8, max_level: i32) {
         let want_prefix = slot % 2 == 0;

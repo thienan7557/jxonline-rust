@@ -7,7 +7,7 @@ use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::item::{accrues, equip_slots_for_detail, ItemCatalog, ItemInstance, ACTIVATED_BY, BAG_CAPACITY, EQUIP_SLOT_COUNT};
 use crate::travel_tables::TravelTables;
-use crate::vi_overlay::{NpcNames, ObjNames, StringIds, ViOverlay};
+use crate::vi_overlay::{ItemNames, NpcNames, ObjNames, StringIds, ViOverlay};
 
 #[derive(Clone, Debug)]
 pub struct SeriesGrowth {
@@ -268,6 +268,7 @@ pub struct PlayerTables {
     pub string_ids: Arc<StringIds>,
     pub npc_names: Arc<NpcNames>,
     pub obj_names: Arc<ObjNames>,
+    pub item_names: Arc<ItemNames>,
     pub timer_scripts: Arc<HashMap<i32, String>>,
     pub mission_scripts: Arc<HashMap<i32, String>>,
     pub world_slot_by_id: Arc<HashMap<i32, i32>>,
@@ -436,6 +437,7 @@ impl PlayerTables {
             string_ids: Arc::new(StringIds::load(root)),
             npc_names: Arc::new(NpcNames::load(root)),
             obj_names: Arc::new(ObjNames::load(root)),
+            item_names: Arc::new(ItemNames::load(root)),
             timer_scripts: Arc::new(load_timer_scripts(root)),
             mission_scripts: Arc::new(load_mission_scripts(root)),
             world_slot_by_id: {
@@ -998,25 +1000,25 @@ impl CharacterStats {
         Some(self.bag.remove(idx))
     }
 
-    pub fn inv_lines(&self) -> String {
+    pub fn inv_lines(&self, item_names: &ItemNames) -> String {
         let mut out = String::new();
         for (slot, item_opt) in self.equipped.iter().enumerate() {
             if let Some(item) = item_opt {
                 let act = self.equip_active_count(slot);
-                out.push_str(&format!("eq {slot} {}\n", item.protocol_fields(act)));
+                out.push_str(&format!("eq {slot} {}\n", item.protocol_fields(act, item_names)));
             }
         }
         for (idx, item) in self.bag.iter().enumerate() {
-            out.push_str(&format!("bag {idx} {}\n", item.protocol_fields(0)));
+            out.push_str(&format!("bag {idx} {}\n", item.protocol_fields(0, item_names)));
         }
         out.push_str("inv_end\n");
         out
     }
 
-    pub fn box_lines(&self) -> String {
+    pub fn box_lines(&self, item_names: &ItemNames) -> String {
         let mut out = format!("box {}\n", self.storage_cash);
         for (idx, item) in self.storage.iter().enumerate() {
-            out.push_str(&format!("boxitem {idx} {}\n", item.protocol_fields(0)));
+            out.push_str(&format!("boxitem {idx} {}\n", item.protocol_fields(0, item_names)));
         }
         out.push_str("box_end\n");
         out
@@ -1462,6 +1464,73 @@ mod tests {
         assert_eq!(stats.life_max, base_hp);
         assert_eq!(stats.run_speed, base_spd);
         assert_eq!(stats.defense(), base_def);
+    }
+
+    #[test]
+    fn inv_and_box_lines_show_vietnamese_item_names_without_han() {
+        use crate::item::MagicLine;
+
+        let Some(tables) = load_tables() else { return };
+        let is_han = |c: char| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        };
+        let mut stats = CharacterStats::new_wood(&tables);
+        let sample = |uid, name: &str, detail: u8, particular: u8, level: i32, icon: &str| ItemInstance {
+            uid,
+            name: name.into(),
+            detail,
+            particular,
+            series: 0,
+            level,
+            req_level: 1,
+            req_sex: None,
+            quality: 0,
+            price: 100,
+            icon: icon.into(),
+            obj_idx: 22,
+            min_dmg: 0,
+            max_dmg: 0,
+            defense: 0,
+            magic: Vec::<MagicLine>::new(),
+        };
+        stats.equipped[2] = Some(sample(
+            101,
+            "铁匕首",
+            0,
+            0,
+            1,
+            "\\spr\\item\\equip\\closeweapon\\obj-sword01.spr",
+        ));
+        stats.bag.push(sample(
+            102,
+            "草鞋",
+            5,
+            0,
+            1,
+            "\\spr\\item\\equip\\boots\\obj-shoes01.spr",
+        ));
+        stats.storage.push(sample(
+            103,
+            "金创药（中）",
+            0,
+            0,
+            2,
+            "\\spr\\item\\medecine\\obj-potion01.spr",
+        ));
+
+        let inv = stats.inv_lines(&tables.item_names);
+        assert!(!inv.chars().any(is_han), "inv leaked Han:\n{inv}");
+        assert!(inv.contains("eq 2 101 "), "{inv}");
+        assert!(inv.contains("Thiết_Trủy_thủ"), "{inv}");
+        assert!(inv.contains("bag 0 102 "), "{inv}");
+        assert!(inv.contains("Thảo_Ngoa"), "{inv}");
+        let box_lines = stats.box_lines(&tables.item_names);
+        assert!(!box_lines.chars().any(is_han), "box leaked Han:\n{box_lines}");
+        assert!(box_lines.contains("boxitem 0 103 "), "{box_lines}");
+        assert!(box_lines.contains("Kim_Sáng_Dược_(trung)"), "{box_lines}");
+        assert_eq!(stats.bag[0].name, "草鞋");
+        assert_eq!(stats.storage[0].name, "金创药（中）");
+        assert_eq!(stats.equipped[2].as_ref().expect("weapon").name, "铁匕首");
     }
 
     #[test]

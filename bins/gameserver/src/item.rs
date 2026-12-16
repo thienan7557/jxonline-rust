@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use jx_data::{DataRoot, TabFile};
 use serde::{Deserialize, Serialize};
 
+use crate::vi_overlay::ItemNames;
+
 pub const EQUIP_SLOT_COUNT: usize = 10;
 pub const BAG_CAPACITY: usize = 30;
 pub const STORAGE_CAPACITY: usize = 60;
@@ -123,7 +125,7 @@ pub struct ItemInstance {
 }
 
 impl ItemInstance {
-    pub fn protocol_fields(&self, active_count: u8) -> String {
+    pub fn protocol_fields(&self, active_count: u8, item_names: &ItemNames) -> String {
         let magic_csv = if self.magic.is_empty() {
             "none".to_string()
         } else {
@@ -138,7 +140,7 @@ impl ItemInstance {
         } else {
             self.icon.replace(' ', "_")
         };
-        let name = self.name.replace(' ', "_");
+        let name = item_names.display(&self.name).replace(' ', "_");
         let req_sex = self.req_sex.map(|s| s as i32).unwrap_or(-1);
         format!(
             "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
@@ -198,7 +200,7 @@ impl GroundItem {
         }
     }
 
-    pub fn protocol_line(&self) -> String {
+    pub fn protocol_line(&self, item_names: &ItemNames) -> String {
         let obj = self.obj_idx();
         match &self.kind {
             GroundKind::Money(amt) => {
@@ -216,7 +218,7 @@ impl GroundItem {
                     obj,
                     item.quality,
                     item.level,
-                    item.name.replace(' ', "_")
+                    item_names.display(&item.name).replace(' ', "_")
                 )
             }
         }
@@ -776,7 +778,7 @@ impl ItemCatalog {
         magic
     }
 
-    pub fn shop_lines(&self, sale_id: i32) -> String {
+    pub fn shop_lines(&self, sale_id: i32, item_names: &ItemNames) -> String {
         let goods = self.shop_goods(sale_id);
         let mut out = format!("shop {sale_id} {}\n", goods.len());
         for idx in goods {
@@ -789,7 +791,7 @@ impl ItemCatalog {
                 t.price,
                 t.req_level,
                 t.icon.replace(' ', "_"),
-                t.name.replace(' ', "_")
+                item_names.display(&t.name).replace(' ', "_")
             ));
         }
         out.push_str("shop_end\n");
@@ -918,6 +920,12 @@ mod tests {
     fn server_data() -> Option<DataRoot> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         DataRoot::open(path).ok()
+    }
+
+    fn item_names() -> ItemNames {
+        ItemNames::load_from_path(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/vi/item_names.tsv"),
+        )
     }
 
     #[test]
@@ -1077,7 +1085,7 @@ mod tests {
                 "Sale({sale}) must hit a questkey key so the genre gate is what empties it"
             );
             assert!(cat.shop_goods(sale).is_empty(), "Sale({sale})");
-            assert_eq!(cat.shop_lines(sale), format!("shop {sale} 0\nshop_end\n"));
+            assert_eq!(cat.shop_lines(sale, &item_names()), format!("shop {sale} 0\nshop_end\n"));
         }
         for sale in 1..=cat.buy_rows.len() as i32 {
             for idx in cat.shop_goods(sale) {
@@ -1138,6 +1146,126 @@ mod tests {
                 && (row.min_val..=row.max_val).contains(&line.val)
         });
         assert!(ok, "magic line {line:?} at slot {slot} has no matching magicattrib row");
+    }
+
+    #[test]
+    fn display_protocol_lines_use_vietnamese_item_names_without_han() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        let names = item_names();
+        let is_han = |c: char| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        };
+
+        for (sale, expected) in [
+            (
+                37,
+                vec![
+                    "Thiết_Trủy_thủ",
+                    "Yêu_Đao",
+                    "Thiêu_Hỏa_Côn",
+                    "Thiết_Thương",
+                    "Toán_Đầu_chùy",
+                    "Nga_Mi_Thích",
+                ],
+            ),
+            (
+                39,
+                vec![
+                    "Kim_Sáng_Dược_(tiểu)",
+                    "Kim_Sáng_Dược_(trung)",
+                    "Ngưng_Thần_đan_(tiểu)",
+                    "Ngưng_Thần_đan_(trung)",
+                    "Tam_Hoa_Tán",
+                    "Thanh_Ngưu_Giải_độc_tán",
+                    "Hoắc_Hương_Chính_khí_hoàn",
+                ],
+            ),
+            (
+                65,
+                vec![
+                    "Kim_Sáng_Dược_(trung)",
+                    "Kim_Sáng_Dược_(đại)",
+                    "Hồi_Thiên_đan",
+                    "Ngưng_Thần_đan_(tiểu)",
+                    "Ngưng_Thần_đan_(trung)",
+                    "Ngưng_Thần_đan_(đại)",
+                    "Thừa_Tiên_Mật_(tiểu)",
+                    "Thừa_Tiên_Mật_(trung)",
+                    "Tam_Hoa_Tán",
+                    "Hoắc_Hương_Chính_khí_hoàn",
+                    "Tam_Thuận_tán",
+                    "Ngân_Kiều_Khứ_độc_đan",
+                ],
+            ),
+        ] {
+            let lines = cat.shop_lines(sale, &names);
+            assert!(!lines.chars().any(is_han), "sale {sale} leaked Han:\n{lines}");
+            let goods_names: Vec<&str> = lines
+                .lines()
+                .filter_map(|line| {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    (parts.first() == Some(&"goods")).then(|| parts[8])
+                })
+                .collect();
+            assert_eq!(goods_names, expected, "sale {sale}: {lines}");
+        }
+
+        let potion = cat.make_shop_item(561, 900, 0).expect("potion template");
+        assert_eq!(potion.name, "金创药（中）");
+        let fields = potion.protocol_fields(0, &names);
+        assert!(!fields.chars().any(is_han), "{fields}");
+        let parts: Vec<&str> = fields.split_whitespace().collect();
+        assert_eq!(parts.len(), 16);
+        assert_eq!(parts[15], "Kim_Sáng_Dược_(trung)");
+
+        let weapon = cat.make_shop_item(0, 901, 0).expect("weapon template");
+        let fields = weapon.protocol_fields(1, &names);
+        let parts: Vec<&str> = fields.split_whitespace().collect();
+        assert_eq!(parts.len(), 16);
+        assert_eq!(parts[15], "Thiết_Trủy_thủ");
+        assert!(!fields.chars().any(is_han), "{fields}");
+
+        let portal = cat.make_town_portal(0, 902).expect("town portal");
+        let fields = portal.protocol_fields(0, &names);
+        let parts: Vec<&str> = fields.split_whitespace().collect();
+        assert_eq!(parts[15], "Thổ_địa_phù");
+        assert!(!fields.chars().any(is_han), "{fields}");
+
+        for (quality, level, expected) in [
+            (0, 1, "Thiết_Trủy_thủ"),
+            (1, 8, "Minh_Tĩnh_Cà_Sa"),
+        ] {
+            let item = ItemInstance {
+                uid: 910,
+                name: if level == 1 { "铁匕首" } else { "明静袈裟" }.into(),
+                detail: if level == 1 { 0 } else { 2 },
+                particular: 0,
+                series: 0,
+                level,
+                req_level: 1,
+                req_sex: None,
+                quality,
+                price: 100,
+                icon: String::new(),
+                obj_idx: 22,
+                min_dmg: 0,
+                max_dmg: 0,
+                defense: 0,
+                magic: Vec::new(),
+            };
+            let ground = GroundItem {
+                id: 77,
+                world: 53,
+                x: 50432,
+                y: 100864,
+                spawned_tick: 0,
+                kind: GroundKind::Item(item),
+            };
+            let line = ground.protocol_line(&names);
+            assert!(!line.chars().any(is_han), "{line}");
+            assert!(line.contains(expected), "{line}");
+        }
     }
 
     #[test]

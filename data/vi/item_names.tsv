@@ -1,0 +1,793 @@
+# Tên hiển thị vật phẩm: tên Hán gốc (settings/item/*.txt cột 名称) <TAB> tên tiếng Việt
+# Nguồn: server1/settings/item/*.txt giải TCVN3 (74 cặp trong vi_overlay.rs), khớp theo khóa dữ liệu:
+#   - 560 template trang bị/ngựa + 23/25 potion khớp (道具种类, 具体类别, 详细类别, 等级, 动画文件名)
+#   - questkey 241/241 khớp (道具种类, 具体类别) vì server1 đặt 详细类别 khác repo và có 1875 dòng (detail 0..1874)
+#   - potion còn lại: 三花散 dùng chung tên Hán với template 575 -> Tam Hoa Tán; 月饼 khớp (genre, detail, level) + icon GBK -> Bánh Trung Thu hư
+#   - TownPortal 土地符 khớp genre 5 -> Thổ địa phù
+# 783 mục gộp 827/827 template ItemCatalog (38 tên Hán trùng); 773 tên Việt khác nhau; không ca nào fallback Hán
+# Chuẩn hoá nguồn: cắt khoảng trắng cuối, gộp khoảng trắng đôi (梅花玉佩, 铜钥匙, 见性峰山洞钥匙), bỏ dấu phẩy cuối (碧玺戒指, 阿琼的戒指);
+# giữ chính tả nguồn (金创药 -> Kim Sáng Dược; 月饼 -> Bánh Trung Thu hư theo 说明文字 "Sử dụng vô hiệu")
+# Định danh nội bộ (ItemTemplate.name/ItemInstance.name, HaveItem/AddItem) vẫn giữ Hán; bảng này chỉ dùng khi xuất hiển thị
+BUG	BUG
+一个木鱼	Mộc ngư
+一串念珠	Tràng hạt
+一包砒霜	Bao Tín thạch
+一只钵盂	Bát nhà sư
+一号布袋	Túi vải thứ 1
+一枚熊胆	Mật gấu
+一根孔雀羽毛	Khổng tước vũ
+一根禅杖	Thiền trượng
+一缕头发	1 núm tóc
+一面锦旗	Một lá cờ Gấm
+七号布袋	Túi vải thứ 7
+七宝发冠	Thất Bảo phát Quán
+七宝袈裟	Thất Bảo Cà Sa
+七宝袈裟（女）	Thất Bảo cà sa
+七宝霞衣	Thất Bảo Hạ y
+七尺剑	Thất Xích Kiếm
+七巧补心丹	Thất Khiếu Bổ tâm đan
+七星绝命剑	Thất Tinh Tuyệt Mệnh Kiếm
+万仞剑	Thiên Nhận Kiếm
+万众齐心衣	Vạn Chúng Tề Tâm Y
+万流归宗衣	Vạn Lưu Quy Tông Y
+三个鸡蛋	3 quả trứng gà
+三号布袋	Túi vải thứ 3
+三清袍	Tam Thanh Bào
+三花散	Tam Hoa Tán
+三顺散	Tam Thuận tán
+上清冠	Thượng Thanh Quán
+上清真经	Thượng Thanh Chân Kinh
+丐帮钥匙丙	Chìa khóa Cái bang Bính
+丐帮钥匙乙	Chìa khóa Cái bang ất
+丐帮钥匙甲	Chìa khóa Cái bang Giáp
+两裆垲	Lưỡng Đáng Khải
+中原地形图	Trung nguyên địa đồ
+临安送往汴京的公文	Công văn Lâm An - Biện Kinh
+临安送往襄阳的公文	Công văn Lâm An - Tương Dương
+乌云踏雪	Ô Vân Đạp Tuyết
+乌皮靴	Ô Bì Ngoa
+乌藤护腕	Ô Đằng Hộ Uyển
+乌藤腰带	Ô Đằng Yêu Đái
+乌蚕帽	Ô Tàm Mão
+乌金剑	Ô Kim Kiếm
+乌金腰带	Ô Ngân Yêu Đái
+乌钢盔	Tinh Cang Khôi
+乌骓	Ô Chùy
+九号布袋	Túi vải thứ 9
+九尾白狐裘	Cửu Vĩ Bạch Hồ trang
+九节菖蒲鞋	Cửu Tiết Xương Vĩ Ngoa
+九转还魂丹	Cửu Chuyển Hoàn Hồn đan
+书信、密信、密函等	Thư tín, Mật tín, mật hàm
+乳香香囊	Nhũ Hương Hương Nang
+乾坤结	Càn Khôn kết
+乾莰巾	Càn Khảm Cân
+二号布袋	Túi vải thứ 2
+云梦紫	Vân Mộng Tử
+云锦衫	Vân Cẩm Sam
+五号布袋	Túi vải thứ 5
+五岳冠	Ngũ Nhạc Quán
+五彩石	Ngũ sắc thạch
+五星锤	Ngũ Tinh chùy
+五条蚯蚓	5 con trùng đỏ
+五毒发结	Ngũ Độc phát kết
+五老冠	Ngũ lão quán
+五色玉佩	Ngũ Sắc Ngọc Bội
+五色石	Ngũ Sắc Thạch
+五花玉露丸	Ngũ Hoa Ngọc Lộ Hoàn
+五香豆腐干	Ngũ Hương đậu hủ
+京白玉佩	Kinh Bạch Ngọc Bội
+亮银矿	Lượng Ngân Khoáng
+亮银锤	Lượng Ngân chùy
+人头	Đầu người
+人皮面罩	Nhân Bì Diện Tráo
+仙麝香囊	Tiên Xạ Hương Nang
+令牌碎片一	Mảnh lệnh bài 1
+令牌碎片七	Mảnh lệnh bài 7
+令牌碎片三	Mảnh lệnh bài 3
+令牌碎片二	Mảnh lệnh bài 2
+令牌碎片五	Mảnh lệnh bài 5
+令牌碎片六	Mảnh lệnh bài 6
+令牌碎片四	Mảnh lệnh bài 4
+任侠服	Nhiệm Hiệp phục
+伏羲锁	Phục Hy tỏa
+何首乌	Hà Thủ Ô
+佛印戒箍	Phật ấn Giới Cô
+信义环	Tín nhớa Hoàn
+修真道衣	Tu Chân đạo y
+修罗发结	Tu La Phát kết
+偃月刀	Yển Nguyệt Đao
+僧伽梨	Tăng Hài
+僧伽梨（女）	Tăng Hài
+僧戒箍	Tăng Giới Cô
+僧衣	Tăng y
+僧衣（女）	Tăng bào
+僧迦戒箍	Tăng Già Giới Cô
+僵蚕的头	Đầu Thiên tàm
+儒巾	Nho Cân
+光杆刀	Quang Cán Đao
+兔子	Thỏ
+全果丸	Toàn Quả hoàn
+八卦巾	Bát Quái Cân
+八卦道衣	Bát quái đạo y
+八号布袋	Túi vải thứ 8
+八方巾	Bát Phương Cân
+八棱锤	Bát Lăng chùy
+六号布袋	Túi vải thứ 6
+兰水晶	Lam Thủy Tinh
+兰花香囊	Lan Hoa Hương Nang
+兽骨簪	Thú Cốt Trâm
+冰晶蓝	Băng Tinh Lam
+冰牢钥匙	Chìa khóa băng lao
+冰蚕道衣	Băng Tàm đạo y
+冰魄寒玉镯	Băng Phách Hàn Ngọc Trạc
+净衣	Tĩnh y
+凝神丹（中）	Ngưng Thần đan (trung)
+凝神丹（大）	Ngưng Thần đan (đại)
+凝神丹（小）	Ngưng Thần đan (tiểu)
+凤尾棕鞋	Phong Vĩ Tống Ngoa
+凤尾裙	Phong Vĩ quần
+凤眠盔	Phụng Nhãn Khôi
+凤翔送往临安的公文	Công văn Phượng Tường - Lâm An
+凤翔送往大理的公文	Công văn Phượng Tường - Đại Lý
+出师禁地任务丝帕	Khăn tơ cấm địa
+刺客装	Thích Khách y
+刺杀密函	Thích sát mật hàm
+劣白马	Liệt Bạch Mã
+劣红马	Liệt Hồng Mã
+劣青马	Liệt Thanh Mã
+劣黄马	Liệt Hoàng Mã
+劣黑马	Liệt Hắc Mã
+十包砒霜	10 bao tín thạch
+十字镖	Thập tự tiêu
+十方丐衣	Thập phương Cái y
+千层布鞋	Thiên tầng bố Ngoa
+千年鹤氅	Thiên Niên Hạc Sưởng
+千忍秘装	Thiên Nhẫn Mật Trang
+千补衣	Thiên bổ y
+半面盔	Bán Diện Khôi
+单刀	Đơn Đao
+双凤朝天冠	Song Phụng Triều Thiên Quán
+双层琉璃环	Song Tầng Lưu Ly Hoàn
+双沟大曲	Song Câu Đại Khúc
+双蝶绣罗裙	Song Điệp Tú La quần
+双面盔	Song Diện Khôi
+叫化衣	áo ăn mày
+右半面铜镜	Mảnh gương (phải)
+合欢	Hợp hoan
+合欢香囊	Hợp Hoan Hương Nang
+吞日斩	Thôn Nhật Trãm
+含沙射影	Hàm Sa Xạ ảnh
+哨棒	Tiêu Bổng
+唐猊甲	Đường Nghê giáp
+四号布袋	Túi vải thứ 4
+四角帽	Tỷ Giác Mão
+回天丹	Hồi Thiên đan
+圆帽	Viên Mão
+圆顶帽	Viên Đỉnh Mão
+土地符	Thổ địa phù
+土麻丐衣	Thổ Ma Cái y
+圣洞钥匙	Chìa khóa Thánh động
+地缘道衣	Địa Duyên đạo y
+地锦草	Địa Cẩm Thảo
+坚晶石	Kiên Tinh Thạch
+堂帽	Đường Mão
+墨玉玉佩	Mặc Ngọc Ngọc Bội
+夜明珠	Dạ Minh Châu
+大宛汗血马	Đại Uyển Hãn Huyết Mã
+大宛白马	Đại Uyển Bạch Mã
+大宛青马	Đại Uyển Thanh Mã
+大宛黄马	Đại Uyển Hoàng Mã
+大宛黑马	Đại Uyển Hắc Mã
+大曼陀罗花	Đại Mạn đà la hoa
+大理送往扬州的公文	Công văn Đại Lý - Dương Châu
+大理送往襄阳的公文	Công văn Đại Lý - Tương Dương
+大补散	Đại Bổ tán
+大风刀	Đại Phong Đao
+天师道袍	Thiên sư đạo bào
+天忍密信	Thiên Nhẫn Mật thư
+天梦衣	Thiên Mộng y
+天王令	Thiên Vương lệnh
+天王帮钥匙	Chìa khóa Thiên Vương bang
+天王遗书	Thiên Vương di thư
+天蚕	Thiên Tàm
+天蚕护腕	Thiên Tàm Hộ Uyển
+天蚕腰带	Thiên Tàm Yêu Đái
+天蚕靴	Thiên Tàm Ngoa
+天青帽	Thiên Thanh Mão
+太极冠	Thái cực Quán
+太清真经	Thái Thanh Chân Kinh
+夷坚志	Di Kiên Chí
+女式道衣	Nữ thức đạo y
+孔雀石项链	Khổng Tước Thạch Hạng Liên
+孔雀翎	Khổng Tước Linh
+字画	Tranh chữ
+孽龙锤	Nghiệt Long chùy
+安陀会	An đà hội
+安陀会（女）	An đà hội
+宋锦衫	Tống Cẩm Sam
+宝刀	Bảo đao
+寒梅道衣	Hàn Mai đạo y
+寒霜袍	Hàn Sương bào
+小灰驴	Tiểu Khôi lư
+小黄狗	Tiểu Hoàng cẩu
+少昊锁	Thiếu Hạo tỏa
+少林亮银飞镖	Thiếu Lâm Lượng Ngân Phi Tiêu
+少林枣仁镖	Thiếu Lâm Táo Nhân Tiêu
+山文字甲	Sơn Văn Tự giáp
+山河社稷图	Sơn Hà Xã Tắc Đồ
+山里红	Sơn Lý Hồng
+岳王剑	Nhạc Vương Kiếm
+峨嵋刺	Nga Mi Thích
+川芎	Xuyên Khung
+川贝丸	Xuyên Bối hoàn
+左半面铜镜	Mảnh gương (trái)
+巨石	Đá to
+巾管帽	Cân Quản Mão
+布巾	Bố Cân
+布帽	Bố Mão
+布绒巾	Bố Nhúng Cân
+布袋	Túi vải
+布鞋	Bố Ngoa
+带衣刀	Đái Y Đao
+平顶巾	Bình Đỉnh Cân
+广藿香	Quảng Hoắc Hương
+弹弓	Giàn ná
+当归	Đương Quy
+心意刀	Tâm ý Đao
+念宁帽	Niệm Ninh Mão
+念珠	Tràng hạt
+怀膝	Hoài Tất
+怪石阵丝帕一	Khăn tơ Quái thạch trận 1
+怪石阵丝帕三	Khăn tơ Quái thạch trận 3
+怪石阵丝帕二	Khăn tơ Quái thạch trận 2
+怪石阵丝帕四	Khăn tơ Quái thạch trận 4
+情义环	Tình nhớa Hoàn
+情花	Tình hoa
+惠泉酒	Huệ Tuyền Tửu
+戏水盔	Huy Thủy Khôi
+成都送往临安的公文	Công văn Thành Đô - Lâm An
+成都送往汴京的公文	Công văn Thành Đô - Biện Kinh
+扇子	Cái Quạt
+手帕	Thủ phách
+手环	Vòng tay
+扬州送往凤翔的公文	Công văn Dương Châu - Phượng Tường
+扬州送往成都的公文	Công văn Dương Châu - Thành Đô
+扳指	Ban chỉ
+承仙蜜（中）	Thừa Tiên Mật (trung)
+承仙蜜（大）	Thừa Tiên Mật (đại)
+承仙蜜（小）	Thừa Tiên Mật (tiểu)
+掩日盔	Yểm Nhật khôi
+搅海棒	Giác Hải Bổng
+摘星环	Trích Tinh hoàn
+文书	Văn thư
+斩马剑	Trãm Mã Kiếm
+断剑“去邪”	Đoạn Kiếm Khứ Tà
+断剑“掩日”	Đoạn Kiếm Yểm Nhật
+断剑“断水”	Đoạn Kiếm Đoạn Thủy
+断剑“灭魂”	Đoạn Kiếm Diệt Hồn
+断剑“转魄”	Đoạn Kiếm Chuyển Phách
+旖丝发带	Y Tơ Phát Đái
+无名老者的书信	Thư vô danh
+无庸劲装	Vô Dung Kính y
+无极道衣	Vô Cực Đạo y
+无相法冠	Vô Tướng Pháp Quán
+无色衣	Vô Sắc y
+日月双轮	Nhật Nguyệt Song luân
+明光铠	Minh Quang Khải
+明珠头环	Minh Châu Đầu Hoàn
+明静袈裟	Minh Tĩnh Cà Sa
+明静袈裟（女）	Minh tĩnh cà sa
+易骨经	Dịch Cân Kinh
+星冠	Tinh Quán
+普通丐衣	Phổ thông Cái y
+暗器谱	ám Khí Phổ
+暴雨梨花针	Bạo Vũ Lê Hoa Châm
+月华裙	Nguyệt Hoa quần
+月牙刀	Nguyệt Nha Đao
+月牙刺	Nguyệt Nha Thích
+月白袈裟	Nguyện Bạch Cà Sa
+月白袈裟（女）	Nguyện Bạch cà sa
+月饼	Bánh Trung Thu hư
+木桶	Thùng gỗ
+木簪	Mộc Trâm
+木香鼎	Mộc Hương Đỉnh
+木鱼	Mộc ngư
+朱砂	Chu Sa
+朱砂头环	Chu Sa Đầu Hoàn
+朱绮冠	Chu Khởi Quán
+杆棒	Can Bổng
+枇杷丸	Tỳ Bà hoàn
+柳叶刀	Liễu Diệp Đao
+柳叶镖	Liễu Diệp tiêu
+树杈	Chạc cây
+桃花刀	Đào Hoa Đao
+桃花玉佩	Đào Hoa Ngọc Bội
+梅花玉佩	Mai Hoa Ngọc Bội
+梦迷衣	Mộng mị y
+梵红靴	Phạm Hồng Ngoa
+梵纹帽	Phạm Văn Mão
+橄榄石戒指	Cảm Lãm Thạch Giới Chỉ
+武当掌门书信	Thư tín của chưởng môn Võ Đang
+残破的天蚕道袍	Thiên Tàm Đạo bào bị rách
+毒机刀	Độc Cơ Đao
+毒蛇的胆	Gan Rắn độc
+毒蝎的尾	Đuôi Rết độc
+毗卢帽	Tỳ Lô mão
+水晶护身符	Thủy Tinh Hộ Thân phù
+水晶项链	Thủy Tinh Hạng Liên
+汴京送往大理的公文	Công văn Biện Kinh - Đại Lý
+汴京送往扬州的公文	Công văn Biện Kinh - Dương Châu
+沉檀香囊	Trầm Đàn Hương Nang
+沉香衫	Trầm Hương sam
+沙尼服	Sa Ni phục
+沙弥戒箍	Sa Di Giới Cô
+沙弥服	Sa Di phục
+流彩服	Lưu Thái Phục
+海蓝宝石戒指	Hải Lam Bảo Thạch Giới Chỉ
+润娘的回信	Thư hồi âm của Nhuận Nương
+混铁棒	Hỗn Thiết Bổng
+渔忍装	Ngư Nhẫn y
+渔笠	Ngư Lạp
+温凉玉镯	Ôn Lương Ngọc TRạc
+湛卢草帽	Thẩm Lô Thảo Mão
+滚珠宝刀	Cổn Châu Bảo đao
+漆纱衫	Tất Sa sam
+火器谱	Hỏa Khí Phổ
+火尖枪	Hỏa Nhuệ Thương
+火烷道衣	Hỏa Hoàn đạo y
+火狐	Hỏa Hồ
+火翔靴	Hỏa Tường Ngoa
+火蜥蜴鳞片	Hỏa Tích Dịch Lân Phiến
+火麻丐衣	Hỏa Ma Cái y
+灰貂衣	Khôi Điêu y
+灵芝	Linh Chi
+灵蛇装	Linh Xà y
+灵麝香囊	Linh Xạ Hương Nang
+炎帝锁	Viêm Đế tỏa
+点钢枪	Điểm Cang Thương
+烂布衣	Lan Bố y
+烂银甲	Lan Ngân giáp
+烟玉指环	Yên Ngọc Chỉ hoàn
+烧火棍	Thiêu Hỏa Côn
+烧鸡	Gà nướng
+照夜玉狮子	Chiếu Dạ Ngọc Sư Tử
+熏衣香囊	Huân Y Hương Nang
+燕子镖	Yến tử Tiêu
+牛皮	Da trâu
+牛皮护腕	Ngưu Bì Hộ Uyển
+牛皮甲	Ngưu Bì giáp
+牛皮腰带	Ngưu Bì Yêu Đái
+牛皮靴	Ngưu Bì ngoa
+犀皮靴	Tê Bì Ngoa
+犀角护腕	Tê Giác Hộ Uyển
+犀角腰带	Tê Giác Yêu Đái
+狻猊甲	Toan Nghê giáp
+狼牙棒	Lang Nha Bổng
+狼牙锤	Lang Nha chùy
+狼皮护腕	Lang Bì Hộ Uyển
+狼皮腰带	Lang Bì Yêu Đái
+猫眼护身符	Miêu Nhãn Hộ Thân phù
+獬豸甲	Giải Trại giáp
+獬豸盔	Giải Trại Khôi
+玄参	Huyền Sâm
+玄武法衣	Huyền Võ pháp y
+玄犀面罩	Huyền Tê Diện Tráo
+玄狸裘	Huyền Ly y
+玄纱面罩	Huyền Sa Diện Tráo
+玄铁剑	Huyền Thiết Kiếm
+玄铁雪银甲	Huyền Thiết Tuyết Ngân giáp
+玄骨簪	Huyền Cốt Trâm
+玄黄短甲	Huyền Hoàng đoản giáp
+玉清真经	Ngọc Thanh Chân Kinh
+玉珊瑚	Ngọc San hô
+玉珠项链	Ngọc Châu Hạng Liên
+玉花骢	Ngọc Hoa Thông
+玛瑙戒指	Nhẫn Mã não
+环子枪	Hoàn tử Thương
+珊瑚护身符	San Hô Hộ Thân phù
+珍珠项链	Trân Châu Hạng Liên
+琅琊冠	Lang Tà Quán
+琉璃环	Lưu Ly Hoàn
+琉璃钗	Lưu Ly Thoa
+琥珀护身符	Hổ Phách Hộ Thân phù
+琨庐帽	Khôn Lộc mão
+琳莲帽	Lâm Liên Mão
+琼玉裙	Kinh Bảo quần
+琼花露	Kinh Hoa Lộ
+瑶鞋	Giao Ngoa
+璇龙袍	Tuyền Long bào
+璎珞冠	Anh Lạc Quán
+画眉草	Họa mi thảo
+留仙裙	Lưu Tiên Quần
+白玉如意	Bạch Ngọc Như ý
+白玉镯	Bạch Ngọc Trạc
+白绸靴	Bạch Chu ngoa
+白翡翠护身符	Bạch Phỉ Thúy Hộ Thân phù
+白色竹杖	Gậy Trúc Trắng
+白花蛇舌草	Bạch Hoa Xà Thiệt thảo
+白茸甲	Bạch Nhĩ giáp
+白补衣	Bạch Bổ y
+白金腰带	Bạch Kim Yêu Đái
+白金项链	Bạch Kim Hạng Liên
+白雪百合	Bạch Tuyết Bách Hợp
+白食环	Bạch Thực Hoàn
+白马	Bạch Mã
+百凤朝阳裙	Bách Phong Triều Dương quần
+百年苍葛鞋	Bách Niên Thương Cát Ngoa
+百毒发结	Bách Độc phát kết
+百结丐衣	Bách kết Cái y
+百花酿	Bách Hoa Nhưỡng
+百衲衣	Bách Nạp y
+百衲衣（女）	Bách Nạp y
+百迭裙	Bạch Điệp quần
+百鸟朝凤曲谱	Bách Điểu Triều Phụng
+百鸟裙	Bách Ô quần
+的卢	Đích Lô
+皇宫通行令	Lệnh bài thông hành
+皮胄	BìTrụ
+盘花棍	Bàn Hoa Côn
+盘蛇钗	Bàn Xà Thoa
+相如袍	Tương Như bào
+真木香鼎	Mộc Hương Đỉnh thật
+真武圣衣	Chân Vũ Thánh Y
+眼镜王蟒蛇	Nhãn Kính Vương Mãng Xà
+石头	Đá
+破刀	Phá đao
+破天戟	Phá Thiên Kích
+破天锤	Phá Thiên chùy
+破布巾	Phá Bố Cân
+破棉衣	Phá Miên y
+破甲弩	Phá Giáp Nỗ
+破蓑衣	Phá Cổn y
+破风刀	Phá Phong Đao
+破麻衣	Phá Ma y
+碎月刀	Toái Nguyệt Đao
+碧华袍	Bích Hoa Bào
+碧玉玉佩	Bích Ngọc Ngọc Bội
+碧玺戒指	Bích Tỷ Giới Chỉ
+碧裳凤蝶	Bích thường Phụng Điệp
+碧霞道衣	Bích Hà đạo y
+磁铁矿	Từ Thiết Khoáng
+祖母绿	Tổ Mẫu Lục
+祖母绿戒指	Tổ Mẫu Lục Giới Chỉ
+禅杖	Thiền trượng
+禹王剑	Vũ Vương Kiếm
+秋雨刀	Thu Vũ Đao
+秘银腰带	Mật Ngân Yêu Đái
+稽神录	Kê Thần Lục
+竹笠	Trúc Lạp
+第一根孔雀羽毛	Khổng tước vũ thứ 1
+第三根孔雀羽毛	Khổng tước vũ thứ 3
+第二根孔雀羽毛	Khổng tước vũ thứ 2
+第五根孔雀羽毛	Khổng tước vũ thứ 5
+第四根孔雀羽毛	Khổng tước vũ thứ 4
+粗布衣	áo vải thô
+粗布长袍	Thô Bố trường bào
+粗铁头环	Thô Thiết Đầu Hoàn
+精装袖箭	Tinh Trang Tụ Tiễn
+精钢腰带	Tinh Đồng Yêu Đái
+精铜头盔	Tinh Đồng Đầu Khôi
+精铜胄	Tinh Đồng Trụ
+紫水晶	Tử Thủy Tinh
+紫烟玉佩	Tử Yên Ngọc Bội
+紫翡翠护身符	Tử Phỉ Thúy Hộ Thân phù
+紫色竹杖	Gậy Trúc Tím
+紫苏香囊	Tử Tô Hương Nang
+紫苜蓿	Tử Mục Túc
+紫金发冠	Tử Kim phát Quán
+紫金袍	Tử Kim bào
+紫骝	Tử Lưu
+紫骨簪	Tử Cốt Trâm
+紫鼠衣	Tử Thử y
+红宝石戒指	Hồng Bảo Thạch Giới Chỉ
+红玛瑙发叉	Hồng Mã Não Phát Xoa
+红缨钗	Hồng Anh Thoa
+红翡翠护身符	Hồng Phỉ Thúy Hộ Thân phù
+红茸甲	Hồng Nhĩ giáp
+红蚯蚓	Trùng đỏ
+红马	Hồng Mã
+红骊	Hồng Ly
+练铜手镯	Luyện Đồng Thủ Trạc
+细竹蓑衣	Tế Trúc Cổn y
+细铁头环	Tế Thiết Đầu Hoàn
+细鳞甲	Tế Lân giáp
+织甲短衫	Chức giáp đoản sam
+织锦石榴裙	Chức Cẩm Thạch Lựu quần
+绛纱袍	Giáng Sa Bào
+绝影	Tuyệt ảnh
+绣鞋	Tú Ngoa
+绫丝衣	Lăng Tơ y
+绫丝靴	Lăng Tơ Ngoa
+绫罗衫	Lăng La sam
+绮丽衫	Khởi Ly sam
+绯罗靴	Phi La Ngoa
+绿松石护身符	Lục Tùng Thạch Hộ Thân phù
+绿松石项链	Lục Tùng Thạch Hạng Liên
+绿毛龟	Lục Thủ Quy
+绿水晶	Lục Thủy Tinh
+绿玉头环	Lục Ngọc Đầu Hoàn
+绿翠靴	Lục Thúy Ngoa
+绿翡翠护身符	Lục Phỉ Thúy Hộ Thân phù
+绿蚰玉佩	Du Diên Ngọc Bội
+缎袍	Đoạn bào
+缎鞋	Toan Ngoa
+缠丝千结服	Triền Tơ Thiên Kết phục
+罂粟的壳	Hoa Anh Túc
+羊皮书	Sách da dê
+羊皮甲	Dương Bì giáp
+羊脂白玉	Dương Chi Bạch Ngọc
+翠榴石戒指	Thúy Lựu Thạch Giới Chỉ
+翠烟禁地丝帕	Thúy Yên Cấm địa phách
+翠羽簪	Thúy Vũ trâm
+翡翠戒指	Phỉ Thúy Giới Chỉ
+翡翠玉镯	Phỉ Thúy Ngọc Trạc
+翡翠盔	Phỉ Thúy Khôi
+翡翠钗	Phỉ Thúy Thoa
+耳环	Hoa tai
+背装弩	Bối Trang Nỗ
+胡须	Râu cằm
+腰刀	Yêu Đao
+般若波罗蜜多心经	Bát Nhã Ba La Mật Tâm kinh
+芙蓉刀	Phù Dung Đao
+芙蓉帽	Phù Dung Mão
+芙蓉石戒指	Phù Dung Thạch Giới Chỉ
+芙蓉锦鸡图	Phù Dung Cẩm Kê đồ
+芙蓉靴	Phù Dung ngoa
+芰鞋	Kỵ hài
+花纱衫	Hoa Sa sam
+苍葛鞋	Thương Cát Ngoa
+苜云靴	Mục Vân ngoa
+茉莉香囊	Mạt Lị Hương Nang
+茜草	Thiến Thảo
+茱臾草帽	Chu Tao thảo Mão
+草鞋	Thảo Ngoa
+荨麻丐衣	Tầm Ma Cái y
+荷花扇	Quạt lá sen
+莲子	Hạt sen
+莹珏帽	Doanh Giác Mão
+葛鞋	Cát Ngoa
+蒜头锤	Toán Đầu chùy
+蒺靴	Tật Ngoa
+蓑衣	Cổn y
+蓝宝石戒指	Lam Bảo Thạch Giới Chỉ
+蓝晶钗	Lam Tinh Thoa
+蓝燕钢甲	Lam Yến Cang giáp
+蓝玉鞋	Lâm Ngọc hài
+蓬莱春	Bồng Lai Xuân
+藤萝靴	Đằng Mộng Ngoa
+藿香正气丸	Hoắc Hương Chính khí hoàn
+虎尾棍	Hổ Vĩ Côn
+虎皮裘	Hổ Bì y
+虎皮面罩	Hổ BìDiện Tráo
+虎皮靴	Hổ Bì Ngoa
+虎睛护身符	Hổ Tình Hộ Thân phù
+虎耳草	Hổ Nhĩ Thảo
+虎骨	Hổ cốt
+蚕丝帽	Tàm Tơ Mão
+蜀锦衣	Thục Cẩm y
+蜀锦衫	Thục Cẩm Sam
+蜘蛛	Nhện
+蝴蝶双刀	Hồ Điệp Song Đao
+蝴蝶镖	Hồ Điệp Tiêu
+蟒皮护腕	Mãng Bì Hộ Uyển
+蟒皮腰带	Mãng Bì Yêu Đái
+蟾蜍的皮	Da Cóc
+血铜甲	Huyết Đồng giáp
+血魂神剑	Huyết Hồn Thần Kiếm
+补好的天蚕道袍	Thiên Tàm Đạo bào hoàn chỉnh
+袖箭	Tụ Tiễn
+裂心锤	Liệt Tâm chùy
+襄阳送往凤翔的公文	Công văn Tương Dương - Phượng Tường
+襄阳送往成都的公文	Công văn Tương Dương - Thành Đô
+见性峰山洞钥匙	Chìa khóa Kiến Tính phong sơn động
+观音法冠	Quan Âm Phát Quán
+证明书信	Thư tín chứng minh
+诸葛弩	Gia Cát Nỗ
+谂仑帽	Thẩm Luân Mão
+象皮护腕	Tượng Bì Hộ Uyển
+象皮腰带	Tượng Bì Yêu Đái
+豹尾枪	Báo vĩ thương
+貂皮面罩	Điêu Bì Diện Tráo
+貂蝉冠	Điêu Thiền Quán
+赤兔	Xích Thố
+赤影发冠	Xích ảnh phát Quán
+赤血钗	Xích Huyết Thoa
+赤豚皮帽	Xích Đồn Bì Mão
+赤铜矿	Xích Đồng khoáng
+赤雁甲	Xích Nhạn giáp
+赤骥	Xích Ký
+越美冠	Việt Mỹ Quán
+足底针	Túc Để Châm
+轻葛衫	Khinh Cát sam
+辟毒珠	Tích Độc Châu
+进贤冠	Tiến Kiên Quán
+连云衣	Liên Vân y
+连凤靴	Liên Phong Ngoa
+迦楠香囊	Già Nam Hương Nang
+迷魂裳	Mê Hồn Thường
+逍遥巾	Tiêu Diêu Cân
+透骨枪	Tú Cốt Thương
+通天发冠	Thông Thiên Phát Quán
+逸侠装	Dật Hiệp y
+道士大褂	Đạo sĩ võ bào
+道士长袍	Đạo sĩ trường bào
+郁多罗僧	Uất Đa La Tăng
+郁多罗僧（女）	Uất Đa La Tăng
+释尼帽	Thích Ni Mão
+野猪肉	Thịt heo rừng
+金丝冠	Kim Tơ Quán
+金丝猴	Kim Tơ Hầu
+金丝镯	Kim Tơ Trạc
+金凤冠	Kim Phụng Quán
+金凤展翅	Kim Phụng Triển Sí
+金创药（中）	Kim Sáng Dược (trung)
+金创药（大）	Kim Sáng Dược (đại)
+金创药（小）	Kim Sáng Dược (tiểu)
+金步摇	Kim Bộ Dao
+金环钗	Kim Hoàn Thoa
+金瓜锤	Kim Qua chùy
+金盔	Kim Khôi
+金箍棒	Kim Cô Bổng
+金线绣像金刚经	Kim Tuyến Tú Tượng Kim Cang Kinh
+金缕袈裟	Kim Lô Cà Sa
+金缕袈裟（女）	Kim Lô cà sa
+金缕鞋	Kim Lũ hài
+金腰带	Kim Yêu Đái
+金莲花	Kim Liên hoa
+金钗	Kim Thoa
+金钱镖	Kim Tiền tiêu
+金镖	Kim Tiêu
+金陵春	Kim Lăng Xuân
+金项圈	Kim Hạng Khuyên
+金项链	Kim Hạng Liên
+钢剑	Cang Kiếm
+钢盔	Cang khôi
+钢飞刀	Cang Phi Đao
+钥匙	Chìa khóa
+钥匙一	Chìa khóa 1
+钥匙三	Chìa khóa 3
+钥匙二	Chìa khóa 2
+钥匙无	Chìa khóa
+钩镰枪	Câu Liêm Thương
+钵盂	Bát nhà sư
+钻石	Toàn thạch
+钻石戒指	Toàn Thạch Giới Chỉ
+钻石项链	Toàn Thạch Hạng Liên
+铁匕首	Thiết Trủy thủ
+铁塔钥匙一	Chìa khóa Thiết Tháp 1
+铁塔钥匙三	Chìa khóa Thiết Tháp 3
+铁塔钥匙二	Chìa khóa Thiết Tháp 2
+铁枪	Thiết Thương
+铁盔	Thiết Khôi
+铁腰带	Thiết Yêu Đái
+铁钥匙	Chìa khóa Sắt
+铜盔	Đồng Khôi
+铜胄	Đồng Trụ
+铜钥匙	Chìa khóa Đồng
+铜镜	Gương Đồng
+铜项链	Đồng Hạng Liên
+银丝袍	Ngân Tơ Bào
+银丝镯	Ngân Tơ Trạc
+银帘钗	Ngân Liêm Thoa
+银环钗	Ngân Hoàn Thoa
+银盔	Ngân Khôi
+银簪	Ngân trâm
+银缎靴	Ngân Đoạn ngoa
+银翘去毒丹	Ngân Kiều Khứ độc đan
+银腰带	Ngân Yêu Đái
+银钗	Ngân Thoa
+银钥匙	Chìa khóa Bạc
+银链钗	Ngân Liệm Thoa
+银雪鱼	Cá Ngân Tuyết
+银项链	Ngân Hạng Liên
+锁子甲	Tỏa Tử giáp
+锁子黄金甲	Tỏa Tử Hoàng Kim giáp
+锡腰带	Tích Yêu Đái
+锦仲衣	Cẩm Trọng y
+锦衫	Cẩm Sam
+锦鞋	Gấm hài
+镇教之宝	Trấn giáo chi bảo
+镔铁双刀	Tấn Thiết Song Đao
+镔铁护腕	Tấn Thiết Hộ Uyển
+镶铁女甲	Khảm Thiết nữ giáp
+长枪	Trường Thương
+防己	Phòng Kỷ
+阳春灵芝	Dương Xuân Linh Chi
+阴阳无极冠	Âm Dương Vô Cực quán
+阿琼的戒指	Nhẫn của A Kinh
+雁尾刀	Nhạn Vĩ Đao
+雁翎刀	Nhạn Linh Đao
+雁翎枪	Nhạn Linh Thương
+雉尾棕鞋	Trĩ Vĩ Tống Ngoa
+雨铜观音	Vũ Đồng Quan âm
+雪花亮银刀	Tuyết Hoa Lượng Ngân Đao
+雪莹靴	Tuyết Doanh ngoa
+霜纨靴	Xương Hoàn ngoa
+露天巾	Lộ Thiên Cân
+霸王镖	Bá VươngTiêu
+霹雳金凤甲	Tích Lịch Kim Phụng giáp
+霹雳锤	Tích Lịch chùy
+青凤冠	Thanh Phụng Quán
+青峰剑	Thanh Phong Kiếm
+青峰钉	Thanh Phong Đinh
+青帽	Thanh Mão
+青星钗	Thanh Tinh Thoa
+青松法袍	Thanh Tùng Pháp bào
+青煞面罩	Thanh Sát diện tráo
+青牛解毒散	Thanh Ngưu Giải độc tán
+青玉玉佩	Thanh Ngọc Ngọc Bội
+青琉璃发叉	Thanh Lưu Ly Phát Xoa
+青纹盔	Thanh Văn Khôi
+青缨帽	Thanh Anh Mão
+青罗衫	Thanh La sam
+青罗裙	Thanh La quần
+青色竹杖	Gậy Trúc Xanh
+青铜女甲	Thanh Đồng nữ giáp
+青铜手镯	Thanh Đồng Thủ Trạc
+青铜腰带	Tinh Đồng Yêu Đái
+青骢	Thanh Thông
+青龙刀	Thanh Long Đao
+韵霓裳	Vận Nghê thường
+颛顼锁	Chuyên Húc tỏa
+飞凤靴	Phi Phụng Ngoa
+飞刀	Phi Đao
+飞燕冠	Phi Yến Quán
+飞蝗镖	Phi Hoàng Tiêu
+飞黄	Phi Hoàng
+饭篮	Giỏ cơm
+首乌还神丹	Ô đầu Hoàn thần đan
+香囊	Hương Nang
+骅骝	Hoa Lưu
+骆驼头骨	Xương đầu lạc đà
+骋沙靴	Sính Sa ngoa
+骕骦	Túc Sương
+鬼头刀	Quỷ Đầu Đao
+魔雨针	Ma Vũ Châm
+鲜花	Hoa tươi
+鲨皮护腕	Sa Bì Hộ Uyển
+鲨皮腰带	Sa Bì Yêu Đái
+鳄皮护腕	Ngạc Bì Hộ Uyển
+鳄皮腰带	Ngạc Bì Yêu Đái
+鸟锤甲	Ô Chùy giáp
+鸡尾钗	Kê Vĩ Thoa
+鸡腿	Đùi gà
+鸡血石	Kê Huyết Thạch
+鸳鸯刀	Uyên Ương Đao
+鸳鸯帕	Khăn Uyên Ương
+鸳鸯靴	Uyên Ương Ngoa
+鸽血红	Cáp Huyết Hồng
+鹦羽钗	Anh vũ Thoa
+鹰睛护身符	Ưng Tình Hộ Thân phù
+鹰羽巾	Nhạn Vũ Cân
+鹿皮靴	Lộc Bì ngoa
+鹿茸钗	Lộc nhĩ Thoa
+麝香	Xạ Hương
+麝香虎骨膏	Xạ Hương Hổ cốt cao
+麻黄	Ma Hoàng
+黄布发带	Hoàng Bố Phát Đái
+黄帝锁	Hoàng đế tỏa
+黄杨木簪	Hoàng Dương Mộc Trâm
+黄玉戒指	Hoàng Ngọc Giới Chỉ
+黄玉玉佩	Hoàng Ngọc Ngọc Bội
+黄铜发叉	Hoàng Đồng Phát Xoa
+黄铜头环	Hoàng Đồng Đầu Hoàn
+黄铜腰带	Hoàng Đồng Yêu Đái
+黄锦短衫	Hoàng Cẩm đoản y
+黄马	Hoàng Mã
+黄骠	Hoàng Phiêu
+黑白双刀	Hắc Bạch Song Đao
+黑貂裘	Hắc Báo y
+黑马	Hắc Mã
+黑骐	Hắc Kỳ
+齐眉棍	Tề Mi Côn
+齿铗	Xỉ Khiếp
+龙凤血玉镯	Long Phụng Huyết Ngọc Trạc
+龙延化毒丹	Long Đàm Hóa Độc đan
+龙泉剑	Long Tuyền Kiếm
+龙涎香囊	Long Tiên Hương Nang
+龙绡道衣	Long Tiêu đạo y
+龙血头环	Long Huyết Đầu hoàn
+龙鳞护腕	Long Lân Hộ Uyển
+龙鳞盔	Long Lân Khôi
+龙鳞腰带	Long Lân Yêu Đái
+龙麟靴	Long Lân Ngoa

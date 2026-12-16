@@ -650,7 +650,7 @@ fn settle_player_deaths(
             }
             if outcome.bag_changed {
                 role.pending_events
-                    .push(role.stats.inv_lines().trim_end().to_string());
+                    .push(role.stats.inv_lines(&world.player_tables.item_names).trim_end().to_string());
             }
             role.stat_dirty = true;
             role.save_pending = true;
@@ -723,7 +723,7 @@ fn spawn_kill_drops(
         } else {
             (npc_x, npc_y)
         };
-        drop_notice.push_str(&format!(" và [{}]", item.name));
+        drop_notice.push_str(&format!(" và [{}]", world.player_tables.item_names.display(&item.name)));
         drops_to_spawn.push(GroundItem {
             id: item_uid,
             world: npc_world,
@@ -782,7 +782,7 @@ fn settle_poison_kills(
             push_training_progress(&role.stats, prev_temps, &mut death_msgs);
         }
         if open_box {
-            let lines = open_box_for_role(role);
+            let lines = open_box_for_role(role, &world.player_tables.item_names);
             role.pending_events.push(lines.trim_end().to_string());
         }
         let (gained, levels) = role
@@ -797,7 +797,7 @@ fn settle_poison_kills(
             role.pending_events.push(format!("{lines}skills_end"));
         }
         if bag_changed {
-            let lines = role.stats.inv_lines();
+            let lines = role.stats.inv_lines(&world.player_tables.item_names);
             role.pending_events.push(lines.trim_end_matches('\n').to_string());
         }
         if gained > 0 {
@@ -1153,10 +1153,10 @@ fn escape_dlg_text(s: &str) -> String {
     s.replace('\r', "").replace('\n', "\\n")
 }
 
-fn open_box_for_role(role: &mut Role) -> String {
+fn open_box_for_role(role: &mut Role, item_names: &crate::vi_overlay::ItemNames) -> String {
     role.active_box = true;
     role.box_pos = Some((role.world, role.x, role.y));
-    role.stats.box_lines()
+    role.stats.box_lines(item_names)
 }
 
 fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
@@ -1195,7 +1195,7 @@ fn emit_script_outcome(
         out.push_str("skills_end\n");
     }
     if outcome.bag_changed {
-        out.push_str(&role.stats.inv_lines());
+        out.push_str(&role.stats.inv_lines(&tables.item_names));
     }
     if let Some((w, x, y)) = outcome.warped {
         out.push_str(&format!("warp {w} {x} {y}\n"));
@@ -1250,10 +1250,10 @@ fn emit_script_outcome(
     if let Some(sale_id) = outcome.sale {
         role.close_box();
         role.active_sale = Some(sale_id);
-        out.push_str(&catalog.shop_lines(sale_id));
+        out.push_str(&catalog.shop_lines(sale_id, &tables.item_names));
     }
     if outcome.open_box {
-        out.push_str(&open_box_for_role(role));
+        out.push_str(&open_box_for_role(role, &tables.item_names));
     }
 }
 
@@ -1504,7 +1504,7 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
             TargetOp::AddItem(item) => {
                 if role.stats.bag.len() < BAG_CAPACITY {
                     role.stats.bag.push(*item);
-                    role.pending_events.push(role.stats.inv_lines().trim_end().to_string());
+                    role.pending_events.push(role.stats.inv_lines(&world.player_tables.item_names).trim_end().to_string());
                     to_save.insert(write.account);
                 }
             }
@@ -1716,7 +1716,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             role.pending_events.push(lines);
         }
         if outcome.bag_changed {
-            role.pending_events.push(role.stats.inv_lines().trim_end().to_string());
+            role.pending_events.push(role.stats.inv_lines(&world.player_tables.item_names).trim_end().to_string());
         }
         if let Some(pos) = outcome.warped {
             role.active_sale = None;
@@ -1724,7 +1724,7 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             role.pending_warp = Some(pos);
         }
         if outcome.open_box {
-            let lines = open_box_for_role(role);
+            let lines = open_box_for_role(role, &world.player_tables.item_names);
             role.pending_events.push(lines.trim_end().to_string());
         }
         role.stat_dirty = true;
@@ -1821,7 +1821,7 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
                     .and_then(|a| a.role.as_mut())
                     .filter(|r| r.character_id == character_id && (world_id == 0 || r.world == world_id))
                 {
-                    let lines = open_box_for_role(role);
+                    let lines = open_box_for_role(role, &world.player_tables.item_names);
                     role.pending_events.push(lines.trim_end().to_string());
                     role.stat_dirty = true;
                 }
@@ -2360,13 +2360,13 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     out.push_str(&format!("msg {}\n", clean_line(&m)));
                 }
                 if outcome.bag_changed {
-                    out.push_str(&role.stats.inv_lines());
+                    out.push_str(&role.stats.inv_lines(&world.player_tables.item_names));
                 }
                 if let Some((w, wx, wy)) = outcome.warped {
                     out.push_str(&format!("warp {w} {wx} {wy}\n"));
                 }
                 if outcome.open_box {
-                    out.push_str(&open_box_for_role(role));
+                    out.push_str(&open_box_for_role(role, &world.player_tables.item_names));
                 }
             }
             if let Some((bw, bx, by)) = role.box_pos {
@@ -2979,7 +2979,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                             // Commit the script and kill reward in the same snapshot below.
                             push_training_progress(&role.stats, prev_temps, &mut death_msgs);
                             if open_box {
-                                let lines = open_box_for_role(role);
+                                let lines = open_box_for_role(role, &world.player_tables.item_names);
                                 role.pending_events.push(lines.trim_end().to_string());
                             }
                         }
@@ -3070,7 +3070,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 out.push_str("skills_end\n");
             }
             if death_bag_changed {
-                out.push_str(&role.stats.inv_lines());
+                out.push_str(&role.stats.inv_lines(&world.player_tables.item_names));
             }
             if reward_pending {
                 out.push_str("fail reward_pending\n");
@@ -3129,7 +3129,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let ground = world.ground_items.lock().expect("ground_items");
                 for g in ground.iter() {
                     if g.world == role_world && (g.x - cx).abs() <= rx && (g.y - cy).abs() <= ry {
-                        out.push_str(&g.protocol_line());
+                        out.push_str(&g.protocol_line(&world.player_tables.item_names));
                     }
                 }
             }
@@ -3167,7 +3167,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
                 return "fail enter first\n".to_string();
             };
-            format!("{}ok inv\n", role.stats.inv_lines())
+            format!("{}ok inv\n", role.stats.inv_lines(&world.player_tables.item_names))
         }
         "boxput" => {
             let Some(name) = session.account.clone() else {
@@ -3191,7 +3191,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             let before = role.clone();
             let item = role.stats.bag.remove(idx);
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             role.stats.storage.push(item);
             if !commit_change(world, role, before) {
                 return SAVE_FAILED.into();
@@ -3199,8 +3199,8 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             role.stat_dirty = false;
             format!(
                 "msg Đã gửi [{iname}] vào rương!\n{}{}ok boxput {uid}\n",
-                role.stats.box_lines(),
-                role.stats.inv_lines()
+                role.stats.box_lines(&world.player_tables.item_names),
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "boxget" => {
@@ -3225,7 +3225,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             let before = role.clone();
             let item = role.stats.storage.remove(idx);
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             role.stats.bag.push(item);
             if !commit_change(world, role, before) {
                 return SAVE_FAILED.into();
@@ -3233,8 +3233,8 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             role.stat_dirty = false;
             format!(
                 "msg Đã lấy [{iname}] khỏi rương!\n{}{}ok boxget {uid}\n",
-                role.stats.box_lines(),
-                role.stats.inv_lines()
+                role.stats.box_lines(&world.player_tables.item_names),
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "boxcashput" => {
@@ -3270,7 +3270,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             format!(
                 "msg Đã gửi {amount} lượng vào rương!\n{}{}ok boxcashput {amount}\n",
                 role.stats.stat_line(&world.player_tables),
-                role.stats.box_lines()
+                role.stats.box_lines(&world.player_tables.item_names)
             )
         }
         "boxcashget" => {
@@ -3306,7 +3306,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             format!(
                 "msg Đã lấy {amount} lượng khỏi rương!\n{}{}ok boxcashget {amount}\n",
                 role.stats.stat_line(&world.player_tables),
-                role.stats.box_lines()
+                role.stats.box_lines(&world.player_tables.item_names)
             )
         }
         "pickup" => {
@@ -3349,12 +3349,15 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     role.stat_dirty = false;
                 }
                 GroundKind::Item(item) => {
-                    out.push_str(&format!("msg Nhặt được trang bị [{}]!\n", item.name));
+                    out.push_str(&format!(
+                        "msg Nhặt được trang bị [{}]!\n",
+                        world.player_tables.item_names.display(&item.name)
+                    ));
                     role.stats.bag.push(item);
                     if !commit_change(world, role, before) {
                         return SAVE_FAILED.into();
                     }
-                    out.push_str(&role.stats.inv_lines());
+                    out.push_str(&role.stats.inv_lines(&world.player_tables.item_names));
                 }
             }
             ground.remove(pos);
@@ -3375,6 +3378,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             match role.stats.equip_from_bag(uid, &world.player_tables, &world.item_catalog) {
                 Ok(iname) => {
+                    let iname = world.player_tables.item_names.display(&iname);
                     if !commit_change(world, role, before) {
                         return SAVE_FAILED.into();
                     }
@@ -3382,7 +3386,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     format!(
                         "msg Đã trang bị [{iname}]!\n{}{}ok equip {uid}\n",
                         role.stats.stat_line(&world.player_tables),
-                        role.stats.inv_lines()
+                        role.stats.inv_lines(&world.player_tables.item_names)
                     )
                 }
                 Err(reason) => format!("fail {reason}\n"),
@@ -3402,6 +3406,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             match role.stats.unequip_slot(slot, &world.player_tables) {
                 Ok(iname) => {
+                    let iname = world.player_tables.item_names.display(&iname);
                     if !commit_change(world, role, before) {
                         return SAVE_FAILED.into();
                     }
@@ -3409,7 +3414,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                     format!(
                         "msg Đã tháo [{iname}] về hành trang!\n{}{}ok unequip {slot}\n",
                         role.stats.stat_line(&world.player_tables),
-                        role.stats.inv_lines()
+                        role.stats.inv_lines(&world.player_tables.item_names)
                     )
                 }
                 Err(reason) => format!("fail {reason}\n"),
@@ -3431,7 +3436,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             };
             let is_portal = world.item_catalog.is_town_portal(item);
             let medicine = world.item_catalog.medicine_attribs(item);
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             if medicine.is_some() && !is_portal {
                 let before = role.clone();
                 for (attr, value, time) in medicine.expect("checked above") {
@@ -3469,7 +3474,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return format!(
                     "msg Đã dùng [{iname}]!\n{}{}ok use {uid}\n",
                     role.stats.stat_line(&world.player_tables),
-                    role.stats.inv_lines()
+                    role.stats.inv_lines(&world.player_tables.item_names)
                 );
             }
             if !is_portal {
@@ -3512,7 +3517,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             format!(
                 "msg Đã ghi lại vị trí hiện tại, trở về thành!\n{}{}warp {dw} {dx} {dy}\nok use {uid}\n",
                 role.stats.stat_line(&world.player_tables),
-                role.stats.inv_lines()
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "dropitem" => {
@@ -3531,7 +3536,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let Some(item) = role.stats.remove_from_bag(uid) else {
                 return "fail no_item\n".to_string();
             };
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             if !commit_change(world, role, before) {
                 return SAVE_FAILED.into();
             }
@@ -3549,7 +3554,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             format!(
                 "msg Đã vứt bỏ [{iname}]!\n{}ok dropitem {uid}\n",
-                role.stats.inv_lines()
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "buy" => {
@@ -3588,7 +3593,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let Some(item) = world.item_catalog.make_shop_item(tpl_idx, uid, series) else {
                 return "fail no_goods\n".to_string();
             };
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             role.stats.cash -= price;
             role.stats.bag.push(item);
             if !commit_change(world, role, before) {
@@ -3598,7 +3603,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             format!(
                 "msg Đã mua [{iname}] với giá {price} lượng!\n{}{}ok buy {tpl_idx}\n",
                 role.stats.stat_line(&world.player_tables),
-                role.stats.inv_lines()
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "sell" => {
@@ -3620,7 +3625,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return "fail no_item\n".to_string();
             };
             let credit = (item.price / 2).max(1);
-            let iname = item.name.clone();
+            let iname = world.player_tables.item_names.display(&item.name);
             role.stats.cash += credit;
             if !commit_change(world, role, before) {
                 return SAVE_FAILED.into();
@@ -3629,7 +3634,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             format!(
                 "msg Đã bán [{iname}] được {credit} lượng!\n{}{}ok sell {uid}\n",
                 role.stats.stat_line(&world.player_tables),
-                role.stats.inv_lines()
+                role.stats.inv_lines(&world.player_tables.item_names)
             )
         }
         "openshop" => {
@@ -3646,7 +3651,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             };
             role.close_box();
             role.active_sale = Some(sale_id);
-            format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id))
+            format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id, &world.player_tables.item_names))
         }
         "getnotes" => {
             let Some(name) = session.account.clone() else {
@@ -9816,6 +9821,84 @@ end\n",
             assert_eq!(r.stats.rev_pos, (115, 53));
             assert!(r.active_box);
         });
+    }
+
+    #[test]
+    fn item_protocol_lines_use_vietnamese_names_for_shop_bag_eq_box_ground() {
+        let Some(world) = test_world() else { return };
+        let names = &world.player_tables.item_names;
+        let is_han = |c: char| {
+            ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+        };
+        for (sale, sample) in [
+            (37, "Thiết_Trủy_thủ"),
+            (39, "Kim_Sáng_Dược_(tiểu)"),
+            (65, "Kim_Sáng_Dược_(trung)"),
+        ] {
+            let lines = world.item_catalog.shop_lines(sale, names);
+            assert!(!lines.chars().any(is_han), "sale {sale} leaked Han:\n{lines}");
+            assert!(lines.contains(sample), "sale {sale} missing {sample}:\n{lines}");
+        }
+
+        let mut session = enter_game(&world, "itemvi", "ItemVi");
+        with_role(&world, "itemvi", |r| {
+            r.stats.cash = 10_000;
+            r.active_sale = Some(39);
+        });
+        let bought = command("buy 39 561", &mut session, &world);
+        assert!(!bought.chars().any(is_han), "{bought}");
+        assert!(bought.contains("msg Đã mua [Kim Sáng Dược (trung)] với giá 100 lượng!\n"), "{bought}");
+        let bag_line = bought.lines().find(|l| l.starts_with("bag 0 ")).expect(&bought);
+        let bag_parts: Vec<&str> = bag_line.split_whitespace().collect();
+        let potion_uid = bag_parts[2].to_string();
+        assert_eq!(bag_parts[17], "Kim_Sáng_Dược_(trung)", "{bag_line}");
+
+        let used = command(&format!("use {potion_uid}"), &mut session, &world);
+        assert!(!used.chars().any(is_han), "{used}");
+        assert!(used.contains("msg Đã dùng [Kim Sáng Dược (trung)]!\n"), "{used}");
+        assert!(used.ends_with(&format!("ok use {potion_uid}\n")), "{used}");
+
+        with_role(&world, "itemvi", |r| r.active_sale = Some(37));
+        let bought_weapon = command("buy 37 0", &mut session, &world);
+        assert!(!bought_weapon.chars().any(is_han), "{bought_weapon}");
+        assert!(bought_weapon.contains("msg Đã mua [Thiết Trủy thủ] với giá 100 lượng!\n"), "{bought_weapon}");
+        let bag_line = bought_weapon.lines().find(|l| l.starts_with("bag 0 ")).expect(&bought_weapon);
+        let bag_parts: Vec<&str> = bag_line.split_whitespace().collect();
+        let weapon_uid = bag_parts[2].to_string();
+        assert_eq!(bag_parts[17], "Thiết_Trủy_thủ", "{bag_line}");
+
+        with_role(&world, "itemvi", |r| {
+            r.active_box = true;
+            r.box_pos = Some((r.world, r.x, r.y));
+        });
+        let put = command(&format!("boxput {weapon_uid}"), &mut session, &world);
+        assert!(!put.chars().any(is_han), "{put}");
+        assert!(put.contains("msg Đã gửi [Thiết Trủy thủ] vào rương!\n"), "{put}");
+        let box_line = put.lines().find(|l| l.starts_with("boxitem 0 ")).expect(&put);
+        assert!(box_line.ends_with(" Thiết_Trủy_thủ"), "{box_line}");
+        let got = command(&format!("boxget {weapon_uid}"), &mut session, &world);
+        assert!(!got.chars().any(is_han), "{got}");
+        assert!(got.contains("msg Đã lấy [Thiết Trủy thủ] khỏi rương!\n"), "{got}");
+        let bag_line = got.lines().find(|l| l.starts_with("bag 0 ")).expect(&got);
+        assert!(bag_line.ends_with(" Thiết_Trủy_thủ"), "{bag_line}");
+
+        let equipped = command(&format!("equip {weapon_uid}"), &mut session, &world);
+        assert!(!equipped.chars().any(is_han), "{equipped}");
+        assert!(equipped.contains("msg Đã trang bị [Thiết Trủy thủ]!\n"), "{equipped}");
+        let eq_line = equipped.lines().find(|l| l.starts_with("eq 2 ")).expect(&equipped);
+        assert!(eq_line.ends_with(" Thiết_Trủy_thủ"), "{eq_line}");
+
+        let unequipped = command("unequip 2", &mut session, &world);
+        assert!(!unequipped.chars().any(is_han), "{unequipped}");
+        assert!(unequipped.contains("msg Đã tháo [Thiết Trủy thủ] về hành trang!\n"), "{unequipped}");
+        let dropped = command(&format!("dropitem {weapon_uid}"), &mut session, &world);
+        assert!(!dropped.chars().any(is_han), "{dropped}");
+        assert!(dropped.contains("msg Đã vứt bỏ [Thiết Trủy thủ]!\n"), "{dropped}");
+
+        let seen = command("npcs 50432 100864 600", &mut session, &world);
+        let drop_line = seen.lines().find(|l| l.starts_with("drop ") && l.contains(" item ")).expect(&seen);
+        let drop_parts: Vec<&str> = drop_line.split_whitespace().collect();
+        assert_eq!(drop_parts[8], "Thiết_Trủy_thủ", "{drop_line}");
     }
 
     #[test]

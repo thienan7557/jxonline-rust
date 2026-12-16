@@ -551,6 +551,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parse_goods_line_accepts_vietnamese_names_with_accents_and_underscores() {
+        let parts: Vec<&str> = "goods 0 0 0 1 100 1 \\spr\\item\\equip\\closeweapon\\obj-sword01.spr Thiết_Trủy_thủ".split_whitespace().collect();
+        let good = parse_goods_line(&parts).expect("accented goods line");
+        assert_eq!(good.tpl_idx, 0);
+        assert_eq!(good.name, "Thiết Trủy thủ");
+        let parts: Vec<&str> = "goods 561 0 0 2 100 1 \\spr\\item\\medecine\\obj-potion01.spr Kim_Sáng_Dược_(trung)".split_whitespace().collect();
+        let good = parse_goods_line(&parts).expect("accented potion goods line");
+        assert_eq!(good.name, "Kim Sáng Dược (trung)");
+    }
+
+    #[test]
     fn parses_goods_line_and_shop_state_transitions() {
         let parts: Vec<&str> = "goods 42 0 3 1 250 1 \\spr\\item\\equip\\obj.spr 铁匕首".split_whitespace().collect();
         let good = parse_goods_line(&parts).expect("goods line");

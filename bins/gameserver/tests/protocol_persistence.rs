@@ -766,7 +766,7 @@ fn baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag() -> Resul
     assert!(
         opened
             .iter()
-            .any(|l| l.starts_with("goods 560 ") && l.contains("金创药（小）")),
+            .any(|l| l.starts_with("goods 560 ") && l.contains("Kim_Sáng_Dược_(tiểu)")),
         "{opened:?}"
     );
     assert_eq!(opened.last().unwrap(), "ok choose");
@@ -782,7 +782,11 @@ fn baling_pharmacy_talk_opens_real_potions_and_buy_puts_potion_in_bag() -> Resul
         .ok_or_else(|| format!("no bag line: {bought:?}"))?;
     let f: Vec<&str> = bag.split_whitespace().collect();
     assert_eq!((f[3], f[4], f[6], f[14]), ("0", "0", "2", "100"), "{bag}");
-    assert!(f[17].contains("金创药（中）"), "{bag}");
+    assert_eq!(f[17], "Kim_Sáng_Dược_(trung)", "{bag}");
+    assert!(
+        !bag.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+        "bag line leaked Han: {bag}"
+    );
     assert_eq!(a.command("quit")?, ["bye"]);
     Ok(())
 }
@@ -848,6 +852,7 @@ fn baling_new_faction_recruiters_are_met_in_the_booted_map_over_tcp() -> Result<
 #[derive(Clone, Debug)]
 struct CatalogTemplate {
     name: String,
+    display_name: String,
     detail: u8,
     particular: u8,
     level: i32,
@@ -860,6 +865,22 @@ struct CatalogTemplate {
 
 fn load_catalog_templates(root: &Path) -> Result<Vec<CatalogTemplate>, String> {
     let data = jx_data::DataRoot::open(root).map_err(|e| format!("open data root: {e}"))?;
+    let names_path = root
+        .parent()
+        .ok_or("data root has no parent")?
+        .join("vi/item_names.tsv");
+    let names_text = fs::read_to_string(&names_path)
+        .map_err(|e| format!("read {}: {e}", names_path.display()))?;
+    let mut item_names = HashMap::new();
+    for line in names_text.lines() {
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('\t') else {
+            continue;
+        };
+        item_names.insert(key.to_string(), value.trim().to_string());
+    }
     let files: [(&str, u8); 10] = [
         (r"\settings\item\meleeweapon.txt", 0),
         (r"\settings\item\rangeweapon.txt", 1),
@@ -919,8 +940,13 @@ fn load_catalog_templates(root: &Path) -> Result<Vec<CatalogTemplate>, String> {
             }
             let req_level =
                 req_level.unwrap_or_else(|| if level <= 1 { 1 } else { (level - 1) * 7 });
+            let display_name = item_names
+                .get(&name)
+                .cloned()
+                .ok_or_else(|| format!("item_names.tsv missing {name}"))?;
             out.push(CatalogTemplate {
                 name,
+                display_name,
                 detail,
                 particular,
                 level,
@@ -1105,12 +1131,18 @@ fn expected_req_level(tpl: &CatalogTemplate, item: &ItemSnap) -> i32 {
     req_level
 }
 
+impl CatalogTemplate {
+    fn protocol_name(&self) -> String {
+        self.display_name.replace(' ', "_")
+    }
+}
+
 fn find_catalog<'a>(
     catalog: &'a [CatalogTemplate],
     snap: &ItemSnap,
 ) -> Option<&'a CatalogTemplate> {
     catalog.iter().find(|t| {
-        t.name == snap.name
+        t.protocol_name() == snap.name
             && t.detail == snap.detail
             && t.particular == snap.particular
             && t.level == snap.level
@@ -1357,7 +1389,7 @@ fn leveling_loop_kill_loot_equip_stats_and_relog() -> Result<(), String> {
                 }
                 let tpl0 = catalog
                     .iter()
-                    .find(|t| t.name == d.name && t.level == d.item_level)
+                    .find(|t| t.protocol_name() == d.name && t.level == d.item_level)
                     .ok_or_else(|| {
                         format!(
                             "ground item {} level {} not in catalog",

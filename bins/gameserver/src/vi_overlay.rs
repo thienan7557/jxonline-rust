@@ -378,6 +378,62 @@ impl ObjNames {
     }
 }
 
+/// Item display-name table built from `source_name<TAB>vietnamese_name` lines.
+/// Keys are matched exactly; unmatched names are returned unchanged so
+/// internal identifiers and scripts keep their original text.
+#[derive(Debug, Clone, Default)]
+pub struct ItemNames {
+    entries: HashMap<String, String>,
+}
+
+impl ItemNames {
+    pub fn load(root: &DataRoot) -> Self {
+        let env_path = env::var_os("JX_VI_ITEM_NAMES");
+        let path = sibling_path(root, env_path.as_deref(), "item_names.tsv");
+        Self::load_from_path(&path)
+    }
+
+    pub fn load_from_path(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut entries = HashMap::new();
+        for line in text.lines() {
+            let line = line.trim_end_matches('\r');
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, translation)) = line.split_once('\t') else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            entries.insert(key.to_string(), translation.trim().to_string());
+        }
+        Self { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries.get(name).map(String::as_str)
+    }
+
+    pub fn display(&self, name: &str) -> String {
+        self.get(name)
+            .map(str::to_string)
+            .unwrap_or_else(|| name.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1093,5 +1149,86 @@ mod tests {
         assert_eq!(interactive, 285, "interactive obj instances");
         assert_eq!(distinct.len(), 26, "distinct interactive obj names");
         assert!(failures.is_empty(), "Han obj display names remain: {failures:?}");
+    }
+
+    #[test]
+    fn item_names_parse_skips_comments_and_display_falls_back() {
+        let names = ItemNames::parse("# c\n\n铁匕首\tThiết Trủy thủ \nbad line\n\tempty key\n金创药（中）\tKim Sáng Dược (trung)\n");
+        assert_eq!(names.len(), 2);
+        assert_eq!(names.get("铁匕首"), Some("Thiết Trủy thủ"));
+        assert_eq!(names.display("金创药（中）"), "Kim Sáng Dược (trung)");
+        assert_eq!(names.display("未翻译名称"), "未翻译名称");
+        let none = ItemNames::load_from_path(Path::new("/nonexistent/item_names.tsv"));
+        assert_eq!(none.len(), 0);
+        assert_eq!(none.display("铁匕首"), "铁匕首");
+        if let Some(root) = server_data() {
+            let default = sibling_path(&root, None, "item_names.tsv");
+            assert!(default.ends_with("vi/item_names.tsv"));
+            assert_eq!(ItemNames::load_from_path(&default).len(), 783);
+        }
+    }
+
+    #[test]
+    fn real_item_names_cover_item_catalog_templates_without_han() {
+        let path = repo_root().join("data/vi/item_names.tsv");
+        let raw = fs::read_to_string(&path).expect("item_names.tsv");
+        assert!(!raw.contains('\r'), "item_names.tsv must use LF");
+        let mut keys = std::collections::HashSet::new();
+        let mut values = std::collections::HashSet::new();
+        let mut entries = 0usize;
+        for line in raw.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let (key, value) = line.split_once('\t').expect("key<TAB>value");
+            assert!(keys.insert(key.to_string()), "duplicate item name key {key}");
+            assert!(!key.trim().is_empty(), "empty item name key");
+            assert_eq!(key, key.trim(), "untrimmed item name key {key:?}");
+            assert!(!value.is_empty(), "empty translation for {key}");
+            assert_eq!(value, value.trim(), "untrimmed translation for {key}");
+            assert!(!value.contains('_'), "underscore in translation for {key}: {value}");
+            assert!(!contains_han(value), "Han translation for {key}: {value}");
+            values.insert(value.to_string());
+            entries += 1;
+        }
+        assert_eq!(entries, 783);
+        assert_eq!(values.len(), 773);
+        let names = ItemNames::load_from_path(&path);
+        assert_eq!(names.len(), 783);
+        assert_eq!(names.get("铁匕首"), Some("Thiết Trủy thủ"));
+        assert_eq!(names.get("金创药（小）"), Some("Kim Sáng Dược (tiểu)"));
+        assert_eq!(names.get("金创药（中）"), Some("Kim Sáng Dược (trung)"));
+        assert_eq!(names.get("三花散"), Some("Tam Hoa Tán"));
+        assert_eq!(names.get("月饼"), Some("Bánh Trung Thu hư"));
+        assert_eq!(names.get("土地符"), Some("Thổ địa phù"));
+        assert_eq!(names.get("翠羽簪"), Some("Thúy Vũ trâm"));
+        assert_eq!(names.get("大曼陀罗花"), Some("Đại Mạn đà la hoa"));
+        assert_eq!(names.get("亮银矿"), Some("Lượng Ngân Khoáng"));
+        assert_eq!(names.get("岳王剑"), Some("Nhạc Vương Kiếm"));
+        assert_eq!(names.get("草鞋"), Some("Thảo Ngoa"));
+        assert_eq!(names.get("明静袈裟"), Some("Minh Tĩnh Cà Sa"));
+        assert_eq!(names.get("碧玺戒指"), Some("Bích Tỷ Giới Chỉ"));
+        assert_eq!(names.get("阿琼的戒指"), Some("Nhẫn của A Kinh"));
+        assert_eq!(names.get("梅花玉佩"), Some("Mai Hoa Ngọc Bội"));
+        assert_eq!(names.get("铜钥匙"), Some("Chìa khóa Đồng"));
+        assert_eq!(names.get("见性峰山洞钥匙"), Some("Chìa khóa Kiến Tính phong sơn động"));
+        assert_eq!(names.get("BUG"), Some("BUG"));
+
+        let Some(root) = server_data() else { return };
+        let catalog = crate::item::ItemCatalog::load(&root);
+        assert_eq!(catalog.templates.len(), 827);
+        let mut han_left = Vec::new();
+        for (idx, tpl) in catalog.templates.iter().enumerate() {
+            assert!(
+                names.get(&tpl.name).is_some(),
+                "missing item_names entry for template {idx}: {}",
+                tpl.name
+            );
+            let shown = names.display(&tpl.name);
+            if shown.is_empty() || contains_han(&shown) || shown.contains('_') {
+                han_left.push((idx, tpl.name.clone(), shown));
+            }
+        }
+        assert!(han_left.is_empty(), "untranslated item display names: {han_left:?}");
     }
 }

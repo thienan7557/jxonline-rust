@@ -164,5 +164,6 @@ mod tests {
         assert_eq!(report.string_ids.len(), 8);
         assert_eq!(report.npc_names.len(), 838);
         assert_eq!(report.obj_names.len(), 99);
+        assert_eq!(report.item_names.len(), 783);
     }
 }

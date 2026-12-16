@@ -1628,6 +1628,27 @@ mod tests {
     }
 
     #[test]
+    fn parse_fields_accepts_vietnamese_names_with_accents_and_underscores() {
+        let line = "561 0 0 0 2 1 -1 0 0 0 0 0 100 none \\spr\\item\\medecine\\obj-potion01.spr Kim_Sáng_Dược_(trung)";
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let item = ClientItem::parse_fields(&fields).expect("parse accented name");
+        assert_eq!(item.uid, 561);
+        assert_eq!(item.price, 100);
+        assert_eq!(item.name, "Kim Sáng Dược (trung)");
+
+        let portal = "826 100 0 0 1 1 -1 0 0 0 0 0 500 none \\spr\\item\\special\\Obj_TownPortal.spr Thổ_địa_phù";
+        let fields: Vec<&str> = portal.split_whitespace().collect();
+        let item = ClientItem::parse_fields(&fields).expect("parse accented town portal");
+        assert_eq!(item.name, "Thổ địa phù");
+
+        let gear = "0 0 0 0 1 1 -1 0 0 4 7 0 100 none \\spr\\item\\equip\\closeweapon\\obj-sword01.spr Thiết_Trủy_thủ";
+        let fields: Vec<&str> = gear.split_whitespace().collect();
+        let item = ClientItem::parse_fields(&fields).expect("parse accented weapon");
+        assert_eq!(item.name, "Thiết Trủy thủ");
+        assert!(bag_click_equips(&item));
+    }
+
+    #[test]
     fn bag_click_uses_medicine_and_equips_gear() {
         let click = |line: &str| {
             let fields: Vec<&str> = line.split_whitespace().collect();
