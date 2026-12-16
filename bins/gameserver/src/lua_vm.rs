@@ -2119,6 +2119,9 @@ unsafe extern "C" fn cb_open_mission(l: *mut c_void) -> c_int {
             return;
         }
         let world = (*ctx).mission_world;
+        if (*ctx).missions.contains_mission(world, mission_id) {
+            return;
+        }
         (*ctx).missions.mission_mut(world, mission_id);
         run_mission_function(ctx, mission_id, "InitMission", 0, None);
     }));
@@ -5742,6 +5745,60 @@ mod tests {
         assert_eq!(out.messages.last().map(String::as_str), Some("3:2"), "Jin record follows the two Song records");
         assert_eq!(missions.player_count(44, 1, 1), 2, "Song head adds explicitly and SJ_JoinS adds again, as shipped");
         assert_eq!(missions.player_count(44, 1, 2), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_mission_twice_keeps_state_and_skips_init_again() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let dir = std::env::temp_dir().join(format!("jx-open-mission-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mission_dir = dir.join("script").join("missions").join("宋金战场pk战");
+        std::fs::create_dir_all(&mission_dir).expect("mkdir");
+        for name in ["宋金战场pk大战.lua", "宋金战场宋方主管npc.lua", "宋金战场金方主管npc.lua"] {
+            let vpath = format!("\\script\\missions\\宋金战场pk战\\{name}");
+            std::fs::write(mission_dir.join(name), real.read(&vpath).expect("real script")).expect("copy");
+        }
+        std::fs::write(
+            dir.join("宋金战场头文件.lua"),
+            real.read("宋金战场头文件.lua").expect("real header"),
+        )
+        .expect("copy header");
+        std::fs::write(
+            dir.join("script").join("drv.lua"),
+            "function open() OpenMission(1) end\n",
+        )
+        .expect("driver");
+        let root = DataRoot::open(&dir).expect("temp root");
+        let mut missions = MissionState::default();
+        let mut a = mgr_view(&tables, "Alpha");
+        a.world = 44;
+        assert!(!missions.contains_mission(44, 1));
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, r"\script\drv.lua", "open", None);
+        assert!(missions.contains_mission(44, 1), "first OpenMission creates the mission");
+        assert_eq!(missions.get_value(44, 1, 1), 1, "first OpenMission runs InitMission");
+        assert!(missions.get_value(44, 1, 7) > 0, "MS_KEY seed set by InitMission");
+        let timer = missions
+            .mission(44, 1)
+            .and_then(|m| m.timers.iter().find(|t| t.id == 4))
+            .expect("first OpenMission arms timer 4");
+        assert_eq!((timer.interval, timer.deadline), (360, 460));
+        assert!(!out.messages.is_empty(), "InitMission Msg2Player emitted");
+
+        missions.set_value(44, 1, 1, 77);
+        missions.set_value(44, 1, 7, 12345);
+        missions.start_timer(44, 1, 4, 999, 500);
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, r"\script\drv.lua", "open", None);
+        assert!(missions.contains_mission(44, 1), "duplicate OpenMission leaves the mission in place");
+        assert_eq!(missions.get_value(44, 1, 1), 77, "duplicate OpenMission does not reset state");
+        assert_eq!(missions.get_value(44, 1, 7), 12345, "duplicate OpenMission does not reseed key");
+        let timer = missions
+            .mission(44, 1)
+            .and_then(|m| m.timers.iter().find(|t| t.id == 4))
+            .expect("timer 4 still present");
+        assert_eq!((timer.interval, timer.deadline), (999, 1499), "duplicate OpenMission does not reset timer 4");
+        assert!(out.messages.is_empty(), "duplicate OpenMission does not rerun InitMission Msg2Player");
         let _ = std::fs::remove_dir_all(dir);
     }
 
