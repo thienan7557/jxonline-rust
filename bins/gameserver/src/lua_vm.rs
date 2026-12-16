@@ -1854,6 +1854,29 @@ lua_cb!(cb_have_item, |ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_get_item_count, |ctx, lib, l| {
+    let Some(key) = read_str(lib, l, 1) else {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    };
+    let held = |k: &str| i64::from(ctx.player.stats.event_items.get(k).copied().unwrap_or(0));
+    let mut cnt = held(&key);
+    if (lib.lua_type)(l, 1) == LUA_TSTRING {
+        if let Ok(txt) = ctx.root.read_text(r"\settings\item\questkey.txt") {
+            let tab = jx_data::TabFile::parse(&txt);
+            let id = (2..=tab.height())
+                .find(|&row| tab.get(row, "名称") == Some(key.as_str()))
+                .and_then(|row| tab.get(row, "具体类别")?.trim().parse::<i32>().ok())
+                .map(|id| id.to_string());
+            if let Some(id) = id.filter(|id| *id != key) {
+                cnt += held(&id);
+            }
+        }
+    }
+    (lib.pushinteger)(l, cnt);
+    1
+});
+
 fn byte_shift(number: i32) -> Option<u32> {
     (1..=4).contains(&number).then(|| (number as u32 - 1) * 8)
 }
@@ -2380,7 +2403,7 @@ fn register_jx_api(st: &LuaState) {
         ("AddItem", cb_add_item),
         ("DelItem", cb_del_item),
         ("HaveItem", cb_have_item),
-        ("GetItemCount", cb_have_item),
+        ("GetItemCount", cb_get_item_count),
         ("GetByte", cb_get_byte),
         ("SetByte", cb_set_byte),
         ("AddNote", cb_add_note),
@@ -6048,6 +6071,66 @@ mod tests {
     }
 
     #[test]
+    fn get_item_count_by_name_counts_the_questkey_id_as_well() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let questkey = format!("\u{feff}{}", real.read_text(r"\settings\item\questkey.txt").expect("questkey.txt"));
+        let (dir, root) = temp_script_root(
+            "itemcountname",
+            &[
+                ("settings/item/questkey.txt", questkey.as_str()),
+                (
+                    "script/count.lua",
+                    "\u{feff}function main()\n\
+                     local name = '大曼陀罗花'\n\
+                     local before = GetItemCount(name)\n\
+                     AddEventItem(1) AddEventItem(1) AddEventItem(2)\n\
+                     local by_id = GetItemCount(name)\n\
+                     AddEventItem(name)\n\
+                     Say(table.concat({before, by_id, GetItemCount(name), GetItemCount(1), HaveItem(name),\n\
+                       GetItemCount('银雪鱼'), GetItemCount('no such item')}, ','), 0)\n\
+                     end\n",
+                ),
+            ],
+        );
+        let mut pv = grant_view(&tables, 0, 0);
+        assert_eq!(says(&root, &tables, r"\script\count.lua", &mut pv), "0,2,3,2,1,1,0");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn sale_ids_reachable_from(root: &DataRoot, scripts: impl IntoIterator<Item = String>) -> BTreeMap<i32, Vec<String>> {
+        let mut pending: Vec<String> = scripts.into_iter().collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut ids: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+        while let Some(script) = pending.pop() {
+            if !seen.insert(script.replace('/', "\\").to_ascii_lowercase()) {
+                continue;
+            }
+            let Ok(text) = root.read_text(&script) else { continue };
+            for line in text.lines() {
+                let code = line.split("--").next().unwrap_or("");
+                for (at, _) in code.match_indices("Include") {
+                    let rest = code[at + "Include".len()..].trim_start();
+                    let Some(arg) = rest.strip_prefix('(').map(str::trim_start) else { continue };
+                    let Some(path) = arg.strip_prefix('"').and_then(|a| a.split('"').next()) else { continue };
+                    pending.push(include_vpath(root, &script, &path.replace("\\\\", "\\")));
+                }
+                for (at, _) in code.match_indices("Sale") {
+                    if code[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let Some(arg) = code[at + "Sale".len()..].trim_start().strip_prefix('(') else { continue };
+                    let digits: String = arg.trim_start().chars().take_while(char::is_ascii_digit).collect();
+                    if let Ok(id) = digits.parse::<i32>() {
+                        ids.entry(id).or_default().push(script.clone());
+                    }
+                }
+            }
+        }
+        ids
+    }
+
+    #[test]
     fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
         const NOT_YET_COVERED: &[(i32, &str)] = &[
             (11, "Thành Đô: script thoại còn thiếu"),
@@ -6067,6 +6150,14 @@ mod tests {
             (131, "Côn Lôn: script thoại còn thiếu"),
             (154, "Thúy Yên: script thoại còn thiếu"),
             (183, "Ngũ Độc: script thoại còn thiếu"),
+        ];
+        const NOT_YET_PORTED: &[(&str, &str)] = &[
+            (r"\script\global\seasonnpc.lua", "Dã Tẩu: bản gốc là hệ quest daily 47KB/56 hàm, chờ lát riêng"),
+            (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
+        ];
+        const EMPTY_SHOPS: &[(i32, &str)] = &[
+            (97, "thiệp chúc: goods server1 đều ngoài catalog trang bị của repo"),
+            (151, "mặt nạ: goods server1 đều ngoài catalog trang bị của repo"),
         ];
         const CITIES: &[i32] = &[1, 20, 37, 54, 55, 78, 80, 101];
         let Some(root) = server_data() else { return };
@@ -6099,6 +6190,26 @@ mod tests {
             }
         }
         assert_eq!(city_scripts.len(), 308, "distinct talker scripts in the loaded cities and towns");
+        for (path, reason) in NOT_YET_PORTED {
+            assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
+            let (script, _) = scripts.remove(*path).expect("excluded script is collected");
+            assert!(root.read(&script).is_err(), "{path} ({reason}) now exists; drop it from the list");
+        }
+        assert_eq!(city_scripts.len(), 306, "in-scope talker scripts that must run");
+        let sales = sale_ids_reachable_from(&root, city_scripts.iter().map(|key| scripts[key].0.clone()));
+        assert!(!sales.is_empty(), "no Sale(<id>) literal found in the in-scope scripts");
+        let catalog = ItemCatalog::load(&root);
+        for (id, reason) in EMPTY_SHOPS {
+            assert!(sales.contains_key(id), "Sale({id}) ({reason}) is no longer called; drop it from the list");
+            assert!(catalog.shop_goods(*id).is_empty(), "Sale({id}) ({reason}) has goods now; drop it from the list");
+        }
+        let empty_shops: Vec<String> = sales
+            .iter()
+            .filter(|(id, _)| !EMPTY_SHOPS.iter().any(|(known, _)| known == *id))
+            .filter(|(id, _)| catalog.shop_goods(**id).is_empty())
+            .map(|(id, from)| format!("Sale({id}) has no goods, called from {from:?}"))
+            .collect();
+        assert!(empty_shops.is_empty(), "{}", empty_shops.join("\n"));
         let mut failures = Vec::new();
         for (key, (script, world)) in &scripts {
             let bytes = match root.read(script) {

@@ -2856,25 +2856,27 @@ Chạy `main()` từng script distinct qua `run_script` trên `data/server`, nh�
 
 | World | Distinct script | OK trước | File thiếu | Include file con thiếu | OK sau | Lỗi sau |
 |---|---:|---:|---:|---:|---:|---:|
-| 1 Phượng Tường | 56 | 0 | 56 | 0 | 56 | 0 |
+| 1 Phượng Tường | 56 | 0 | 56 | 0 | 54 | 2 |
 | 20 Giang Tân | 23 | 21 | 0 | 2 | 23 | 0 |
-| 37 Biện Kinh | 61 | 0 | 61 | 0 | 61 | 0 |
+| 37 Biện Kinh | 61 | 0 | 61 | 0 | 59 | 2 |
 | 54 Nam Nhạc | 15 | 15 | 0 | 0 | 15 | 0 |
 | 55 Đào Hoa Nguyên | 7 | 7 | 0 | 0 | 7 | 0 |
 | 78 Tương Dương | 57 | 57 | 0 | 0 | 57 | 0 |
 | 80 Dương Châu | 60 | 60 | 0 | 0 | 60 | 0 |
-| 101 Đạo Hương | 36 | 0 | 36 | 0 | 36 | 0 |
-| **Hợp (bỏ trùng giữa các world)** | **308** | **160** | **146** | **2** | **308** | **0** |
+| 101 Đạo Hương | 36 | 0 | 36 | 0 | 34 | 2 |
+| **Hợp (bỏ trùng giữa các world)** | **308** | **160** | **146** | **2** | **306** | **2** |
 
-Cả 146 file thiếu đều có ở server1 cùng đường dẫn. Chạy thử bản chuyển mã thô (chưa cắt gì) cho thấy lớp lỗi thứ hai nằm sau "file thiếu": helper của Include chưa có (`tiejiang_city`, `store_sel_extend`, `default_talk`, `CityStationCommon`, `gsoldier_entance`, `learn`…), hook sự kiện (`allbrother_0801_*`, `nt_*`, nhánh nhiệm vụ mới), hàm engine chưa đăng ký (`GetByte`, `SetByte`, `AddNote`, `GetItemCount`) và hàm chỉ có ở engine server1 (`GetLocalDate`, `IncludeLib`). Tất cả đã xử lý theo bảng dưới.
+Cột “sau” là trạng thái sau T2-cities-fix. 2 script lỗi ở cả ba world 1/37/101 là cùng hai file chưa port: `script/global/seasonnpc.lua` (Dã Tẩu) và `script/global/路人_礼官.lua` (Lễ Quan).
 
-### File đã thêm (160 file, UTF-8 + BOM, CRLF)
+Cả 146 file thiếu đều có ở server1 cùng đường dẫn. Chạy thử bản chuyển mã thô (chưa cắt gì) cho thấy lớp lỗi thứ hai nằm sau "file thiếu": helper của Include chưa có (`tiejiang_city`, `store_sel_extend`, `default_talk`, `CityStationCommon`, `gsoldier_entance`, `learn`…), hook sự kiện (`allbrother_0801_*`, `nt_*`, nhánh nhiệm vụ mới), hàm engine chưa đăng ký (`GetByte`, `SetByte`, `AddNote`, `GetItemCount`) và hàm chỉ có ở engine server1 (`GetLocalDate`, `IncludeLib`). Đã xử lý theo bảng dưới, trừ hai script Dã Tẩu và Lễ Quan (xem T2-cities-fix).
 
-- **146 script NPC** thiếu của world 1/37/101, đúng đường dẫn trong `Region_S`. Giải mã theo từng đoạn như M-obj3 (comment GB18030 nếu strict decode được, literal TCVN3 → Unicode; byte `0x85/0x93/0x94` theo cp1252 `…“”`); bỏ marker `<#>` của server1.
+### File đã thêm (158 file sau T2-cities-fix, UTF-8 + BOM, CRLF)
+
+- **144 trong 146 script NPC** thiếu của world 1/37/101, đúng đường dẫn trong `Region_S`. Giải mã theo từng đoạn như M-obj3 (comment GB18030 nếu strict decode được, literal TCVN3 → Unicode; byte `0x85/0x93/0x94` theo cp1252 `…“”`); bỏ marker `<#>` của server1.
 - **4 file con Include** của Giang Tân: `tmnpc13/tmnpc13_default.lua`, `tmnpc13/tmnpc13_utask_54.lua`, `tmnpc14/tmnpc14_default.lua`, `tmnpc14/tmnpc14_utask_54.lua` (nguyên từ server1; hai script cha trong repo không sửa).
 - **10 helper `script/global/`** viết gọn từ file server1 cùng đường dẫn, chỉ giữ phần thoại chạy được: `global_tiejiang.lua`, `global_zahuodian.lua`, `map_helper.lua`, `dicegame.lua`, `路人_衙门卫兵.lua`, `零贩功能.lua`, `钱庄功能.lua`, `送信任务.lua`, `洗pk的衙役.lua`, `各派接引弟子/轻功_武师模板.lua`. Trước lát này không script nào trong repo tham chiếu 10 file này.
 
-File Lua trong repo: 957 → **1117**. Không sửa `Region_S`, `NpcS`, settings, map, và không sửa script nào đã có sẵn.
+File Lua trong repo: 957 → **1115**. Không sửa `Region_S`, `NpcS`, settings, map, và không sửa script nào đã có sẵn.
 
 ### Từng chỗ cắt / adapt
 
@@ -2890,8 +2892,8 @@ File Lua trong repo: 957 → **1117**. Không sửa `Region_S`, `NpcS`, settings
 | `送信任务.lua` (2 dịch quan) | Tín sứ, đồng hành, **nhiệm vụ đưa thư** (cần `GetGameTime` cho thời gian chờ 2 giờ; bỏ riêng cooldown sẽ thành vòng farm 500 lượng) | câu chào, đóng |
 | `洗pk的衙役.lua` (nha dịch BK) | tự thú/thăm tù (`GetPK`, `DisabledTeam`, `FuYuan_*`, map 208), `LeaveTeam` | câu chào, `SetFightState(0)`, đóng |
 | `轻功_武师模板.lua` (võ sư Đạo Hương) | activity, nhiệm vụ thịt, chuyển kỹ năng ngũ hành, **nhánh GM phát vật phẩm khi `GetExtPoint(7)==320`** | khinh công: `education_fly` (đọc lại `GetTask(32)` vì mỗi callback chạy state mới), `yes`, `task_convert` |
-| `seasonnpc.lua` (Dã Tẩu) | toàn bộ chuỗi nhiệm vụ tasklink (~54 KB, `IncludeLib`, bảng task) | một câu "chưa mở" do người port viết, đóng |
-| `路人_礼官.lua` (Lễ Quan) | toàn bộ menu sự kiện (~21 KB, hơn 70 Include, `dofile`) | một câu "chưa có hoạt động" do người port viết, đóng |
+| `seasonnpc.lua` (Dã Tẩu) | **chưa port** (hệ nhiệm vụ tasklink, `IncludeLib`, bảng task); stub tự viết đã bị xoá ở T2-cities-fix | không có |
+| `路人_礼官.lua` (Lễ Quan) | **chưa port** (menu sự kiện, hơn 70 Include, `dofile`); stub tự viết đã bị xoá ở T2-cities-fix | không có |
 | `路人_武林盟传人.lua` | phúc duyên, danh vọng, bang chiến, map sự kiện | câu chào, `OnAbout` (giải thích phúc duyên), đóng |
 | `算命先生.lua` | Include `repute_head`; nhánh trả tiền xem danh vọng bị chặn trước `Pay` khi chưa có `GetRepute` | menu gốc |
 | 3 xa phu (PT `CurStation=1`, BK `4`, Đạo Hương `13`) | `CityStationCommon`/`NewcomerStationCommon` và các mục phụ | menu trạm theo mẫu Thành Đô; Đạo Hương giữ kiểm cấp 5 |
@@ -2915,12 +2917,12 @@ File Lua trong repo: 957 → **1117**. Không sửa `Region_S`, `NpcS`, settings
 
 - `GetByte(v, n)`, `SetByte(v, n, b)` theo `LuaGetByte`/`LuaSetByte` (`shared/Core/Src/ScriptFuns.cpp:119-153`): số nguyên 32 bit có dấu, `n` 1..4, ngoài khoảng thì trả 0 / trả nguyên giá trị; byte 4 dịch số học nên `GetByte(-1, 4) = -1`.
 - `AddNote(...)` theo `LuaAddNote` (`ScriptFuns.cpp:739`): bản gốc chỉ gửi `UI_NOTEINFO` cho client, không đổi state server ⇒ no-op (protocol hiện chưa có UI note).
-- `GetItemCount(id)` theo `LuaGetTaskItemCount` (`ScriptFuns.cpp:1607`): đếm event item theo id, dùng chung callback đếm với `HaveItem`.
+- `GetItemCount(id | tên)` theo `LuaGetTaskItemCount` (`ScriptFuns.cpp:1607`): callback riêng từ T2-cities-fix, xem mục đó.
 - `Include` đường dẫn tương đối: tìm trong thư mục của script đang chạy trước (bản gốc ghép với cwd = thư mục script, `ScriptFuns.cpp:916`); không có thì giữ hành vi cũ là tính từ gốc data (header Tống Kim đang nằm ở gốc `data/server` và test mission phụ thuộc điều này).
 
 ### Test
 
-- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Mọi script phải tồn tại và `main` trả `Ok`; riêng 308 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`).
+- `lua_vm::tests::t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: tự suy script từ mọi world nạp được, **trừ** danh sách tường minh `NOT_YET_COVERED` gồm 17 world đang còn lỗi ngoài phạm vi (bảng dưới) — world nạp mới sau này tự vào test. Trừ thêm 2 đường dẫn script trong `NOT_YET_PORTED` (Dã Tẩu, Lễ Quan), mọi script phải tồn tại và `main` trả `Ok`; riêng 306 script của 8 world trong phạm vi còn phải ra hội thoại hoặc shop (không qua được bằng cách thiếu `main`).
 - Engine: `get_byte_and_set_byte_follow_the_original_int32_layout`, `get_item_count_reports_task_items_by_id`, `add_note_is_client_only_and_changes_no_server_state`, `relative_include_prefers_the_running_script_directory_and_falls_back_to_the_data_root`.
 - Giao thức, NPC thật: `listen::tests::city_boatman_of_jiangjin_speaks_vietnamese_through_the_overlay_and_can_be_declined` (world 20, script Hán gốc, câu và nhãn ra tiếng Việt qua `overlay.tsv`, chọn “Không đi”); `listen::tests::city_blacksmith_and_coachman_of_bianjing_talk_with_ported_scripts_over_protocol` (world 37, script port vốn đã là tiếng Việt nên khẳng định đúng nội dung gốc, không qua khoá overlay; thợ rèn đóng thoại rồi mở shop 7, xa phu chọn “Không cần đâu”; tiền/vị trí không đổi).
 - Hồi quy: không đổi kỳ vọng của test cũ nào.
@@ -2938,8 +2940,55 @@ World ngoài phạm vi, số script thoại distinct còn lỗi (đo sau lát n�
 | 59, 61, 62 Thiên Vương | 7/14, 1/1, 1/1 | file con của `Include` tương đối chưa port (`*_Default` nil) |
 | 81, 85, 86, 87 Võ Đang; 91 Kê Quán động | 3/6, 1/1, 1/1, 1/1; 1/1 | như trên |
 
-Trong phạm vi, `main` chạy nhưng chức năng chưa đầy đủ: Dã Tẩu, Lễ Quan, phúc duyên, đưa thư, tự thú PK, cược xúc xắc, Đào Hoa đảo từ thuyền phu, truy nã ở nha môn (`OpenAllTask`…, hiện không tới được vì server1 đã comment đường vào), danh vọng (`AddRepute`/`GetRepute`/`ReturnRepute`), `AddOwnExp` (ăn mày PT, nhánh server1 đã comment). Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/vật phẩm và callback sâu chưa được phủ hết.
+Trong phạm vi, Dã Tẩu và Lễ Quan không chạy (thiếu file). Các mục sau `main` chạy nhưng chức năng chưa đầy đủ: phúc duyên, đưa thư, tự thú PK, cược xúc xắc, Đào Hoa đảo từ thuyền phu, truy nã ở nha môn (`OpenAllTask`…, hiện không tới được vì server1 đã comment đường vào), danh vọng (`AddRepute`/`GetRepute`/`ReturnRepute`), `AddOwnExp` (ăn mày PT, nhánh server1 đã comment). Test chỉ bảo đảm `main` với nhân vật mặc định; các nhánh theo task/cấp/vật phẩm và callback sâu chưa được phủ hết.
 
 Ghi nhận dữ liệu nguồn: các dược điếm ở server1 đã bị chủ server đó đổi shop sang `Sale(99, 1)` (comment trong file ghi giá trị cũ 12/9/91); lát này giữ nguyên như server1.
 
 `HANDOFF.md` không sửa: không có câu nào nói hội thoại các thành phố chưa kiểm chứng. Commit local-only, chưa push.
+
+## T2-cities-fix — shop ngoài catalog, bỏ stub thoại tự viết, GetItemCount theo tên
+
+### buysell.txt
+
+Nối 61 dòng vào cuối `data/server/settings/buysell.txt` (index engine 91..151), lấy từ `server1/settings/buysell.txt`, đổi LF → CRLF, giữ GBK. 92 dòng cũ giữ nguyên từng byte.
+
+| Index engine (`shop_goods`) | Dòng server1 |
+|---|---|
+| 91..98 | 93..100, cùng vị trí |
+| **99** | **100** (không phải 101) |
+| 100..151 | 102..153, cùng vị trí |
+
+Index 99 dùng dòng 100 vì `LuaSale` gốc gọi `OpenSale(id - 1)` (`ScriptFuns.cpp:1065`): dòng 100 là shop dược điếm mà server1 thật sự mở cho `Sale(99)`. Dòng 101 (cùng vị trí) chỉ có code 683..686, ngoài catalog, sẽ ra shop rỗng.
+
+Kết quả: `Sale(99)` từ 0 lên 20 goods tra được template.
+
+Chưa thông, giữ script nguyên và loại trừ tường minh trong test (`EMPTY_SHOPS`):
+
+- `Sale(97)` (thiệp chúc, 2 tạp hoá PT/BK, hiện không tới được qua `main`): goods server1 là 687, 2092, 2110..2112; dòng mà bản gốc mở (index 96) là 648..654.
+- `Sale(151)` (mặt nạ, option mua ở 2 dược phiến, **tới được và vẫn mở shop rỗng**): goods server1 từ 1523 trở lên.
+
+Catalog repo có 500 template trang bị, không có thiệp hay mặt nạ. Port template cần sửa `ItemCatalog` (ngoài phạm vi), và không có shop repo tương đương về goods.
+
+### Lỗi sẵn có của shop, chưa sửa
+
+- `ItemCatalog::shop_goods` map code trong `buysell.txt` thẳng thành `templates[code - 1]`, không qua `goods.txt`. Vì vậy `Sale(99)` **có hàng nhưng là vũ khí** (铁匕首, 钢剑, 青峰剑…), không phải thuốc. Test ở đây chỉ chứng minh shop không rỗng, không chứng minh đúng mặt hàng.
+- `shop_goods` dùng id làm index 0-based trong khi bản gốc là `id - 1`, nên các id khác đang mở lệch một dòng so với server1.
+
+Cả hai cần một lát engine riêng.
+
+### Bỏ 2 stub
+
+Xoá `script/Global/seasonnpc.lua` và `script/Global/路人_礼官.lua`: nội dung hai file do worker T2-cities tự viết, không có ở server1. Bản gốc là hệ quest daily và menu sự kiện, chờ lát riêng. **Giới hạn đã biết:** NPC Dã Tẩu và Lễ Quan ở world 1, 37, 101 lại lỗi lua khi nói chuyện như trước T2-cities.
+
+Test loại trừ đúng hai đường dẫn này bằng `NOT_YET_PORTED` và fail nếu file xuất hiện lại hoặc không còn NPC nào tham chiếu. 17 world trong `NOT_YET_COVERED` giữ nguyên. Số liệu trong phạm vi: 308 script distinct, 306 chạy được, 2 chưa port.
+
+### GetItemCount
+
+Bảng tên ↔ id có trong repo: `data/server/settings/item/questkey.txt` (`QUESTITEM_TABFILE`, cột `名称` → `具体类别`, chỉ đọc). Callback riêng `cb_get_item_count`: đối số chuỗi tên → đếm khoá tên cộng khoá id tra từ bảng; đối số số hoặc tên không có trong bảng → đếm khoá nguyên văn như trước. `HaveItem` không đổi.
+
+### Test
+
+- `t2_cities_loaded_world_talker_scripts_all_exist_and_run_main`: thêm quét literal `Sale(<id>)` (bỏ comment `--`) trong 306 script và Include bắc cầu của chúng, khẳng định `shop_goods(id)` không rỗng trừ 97 và 151; loại trừ tự fail khi id có hàng hoặc không còn được gọi.
+- `get_item_count_by_name_counts_the_questkey_id_as_well`: dùng `questkey.txt` thật, `AddEventItem(1)` rồi đếm bằng `大曼陀罗花`, cộng với khoá tên, và trường hợp tên không tồn tại.
+
+Commit local-only, chưa push.
