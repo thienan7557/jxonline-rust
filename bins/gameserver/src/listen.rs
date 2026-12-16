@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use crate::objects::{build_objs, ObjInstance, ObjTemplateTable, EXEC_DISTANCE};
 use crate::player::{CharacterStats, MoveState, PlayerSkill, PlayerTables, StatKind};
 use crate::region::LoadedMap;
 use crate::store::{PersistedCharacter, Store};
-use crate::system_time_task::{local_minute_of_day, SystemTimeSchedule};
+use crate::system_time_task::{local_clock, LocalClock, SystemTimeSchedule};
 
 const TICK: Duration = Duration::from_millis(1000 / 18);
 
@@ -82,6 +82,7 @@ struct World {
     spawn_y: i32,
     frames: AtomicU64,
     sim_minute: AtomicI32,
+    sim_day: AtomicI64,
     time_tasks: Mutex<SystemTimeSchedule>,
     root: Mutex<DataRoot>,
     player_tables: PlayerTables,
@@ -341,7 +342,7 @@ pub fn serve(
         safe_zones.len()
     );
     let mut time_tasks = SystemTimeSchedule::load(&root);
-    time_tasks.reset(local_minute_of_day(), 0);
+    time_tasks.reset(local_clock());
     let world = Arc::new(World {
         accounts: Mutex::new(HashMap::new()),
         store,
@@ -350,6 +351,7 @@ pub fn serve(
         spawn_y,
         frames: AtomicU64::new(0),
         sim_minute: AtomicI32::new(-1),
+        sim_day: AtomicI64::new(0),
         time_tasks: Mutex::new(time_tasks),
         root: Mutex::new(root),
         player_tables,
@@ -459,23 +461,30 @@ pub fn serve(
     }
 }
 
+fn world_clock(world: &World) -> LocalClock {
+    let simulated = world.sim_minute.load(Ordering::Relaxed);
+    if simulated >= 0 {
+        LocalClock {
+            day: world.sim_day.load(Ordering::Relaxed),
+            minute: simulated,
+        }
+    } else {
+        local_clock()
+    }
+}
+
 fn tick_system_time_tasks(
     world: &World,
     accounts: &mut HashMap<String, Account>,
     now: u64,
 ) {
-    let simulated = world.sim_minute.load(Ordering::Relaxed);
-    let minute = if simulated >= 0 {
-        simulated
-    } else {
-        local_minute_of_day()
-    };
+    let clock = world_clock(world);
     let scripts = {
         let mut schedule = world.time_tasks.lock().expect("time_tasks");
-        if !schedule.is_due(now) {
+        if !schedule.is_due(clock) {
             return;
         }
-        schedule.take_due(now, minute)
+        schedule.take_due(clock)
     };
     for script in scripts {
         let mut pv = ScriptPlayerView {
@@ -3461,6 +3470,7 @@ mod tests {
             spawn_y: 100864,
             frames: AtomicU64::new(0),
             sim_minute: AtomicI32::new(-1),
+            sim_day: AtomicI64::new(0),
             time_tasks: Mutex::new(SystemTimeSchedule::load(&root)),
             root: Mutex::new(root),
             player_tables,
@@ -9645,10 +9655,20 @@ end\n",
             assert!(tasks.tasks().iter().any(|t| t.script == OPENER && (t.hour, t.min) == (20, 0)));
         }
         world.missions.lock().expect("missions").set_global_value(30, 5);
+        const DAY: i64 = 7;
+        world.sim_day.store(DAY, Ordering::Relaxed);
         world.sim_minute.store(19 * 60, Ordering::Relaxed);
-        world.time_tasks.lock().expect("time_tasks").reset(19 * 60, 0);
+        world
+            .time_tasks
+            .lock()
+            .expect("time_tasks")
+            .reset(LocalClock { day: DAY, minute: 19 * 60 });
         let open_frame = 60 * 1080;
-        assert_eq!(world.time_tasks.lock().expect("time_tasks").next_deadline(), open_frame);
+        assert!(!world
+            .time_tasks
+            .lock()
+            .expect("time_tasks")
+            .is_due(LocalClock { day: DAY, minute: 19 * 60 }));
 
         world.sim_minute.store(19 * 60 + 59, Ordering::Relaxed);
         {
@@ -9676,7 +9696,11 @@ end\n",
             assert_eq!((timer4.interval, timer4.deadline), (360, open_frame + 360));
             missions.get_value(44, 1, 7)
         };
-        assert!(world.time_tasks.lock().expect("time_tasks").next_deadline() > open_frame);
+        assert!(!world
+            .time_tasks
+            .lock()
+            .expect("time_tasks")
+            .is_due(LocalClock { day: DAY, minute: 20 * 60 }));
         {
             let mut accounts = world.accounts.lock().expect("accounts");
             tick_system_time_tasks(&world, &mut accounts, open_frame + 1);

@@ -1,7 +1,12 @@
 use jx_data::{DataRoot, TabFile};
 
-pub const FRAMES_PER_MINUTE: u64 = 18 * 60;
 pub const MINUTES_PER_DAY: i32 = 24 * 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalClock {
+    pub day: i64,
+    pub minute: i32,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemTimeTask {
@@ -19,8 +24,7 @@ impl SystemTimeTask {
 #[derive(Clone, Debug, Default)]
 pub struct SystemTimeSchedule {
     tasks: Vec<SystemTimeTask>,
-    next_index: Option<usize>,
-    next_deadline: u64,
+    handled_day: Vec<Option<i64>>,
 }
 
 impl SystemTimeSchedule {
@@ -46,22 +50,12 @@ impl SystemTimeSchedule {
                 }
             }
         }
-        let mut schedule = Self {
-            tasks,
-            next_index: None,
-            next_deadline: u64::MAX,
-        };
-        schedule.reset(0, 0);
-        schedule
+        Self::from_tasks(tasks)
     }
 
-    #[cfg(test)]
-    pub fn from_tasks(tasks: Vec<SystemTimeTask>) -> Self {
-        Self {
-            tasks,
-            next_index: None,
-            next_deadline: u64::MAX,
-        }
+    fn from_tasks(tasks: Vec<SystemTimeTask>) -> Self {
+        let handled_day = vec![None; tasks.len()];
+        Self { tasks, handled_day }
     }
 
     #[cfg(test)]
@@ -69,74 +63,46 @@ impl SystemTimeSchedule {
         &self.tasks
     }
 
-    #[cfg(test)]
-    pub fn next_deadline(&self) -> u64 {
-        self.next_deadline
-    }
-
-    pub fn is_due(&self, now_frame: u64) -> bool {
-        self.next_index.is_some() && now_frame >= self.next_deadline
-    }
-
-    pub fn reset(&mut self, now_minute: i32, now_frame: u64) {
-        let now = now_minute.rem_euclid(MINUTES_PER_DAY);
-        let mut best = i32::MAX;
-        let mut chosen = None;
-        for (index, task) in self.tasks.iter().enumerate() {
-            let interval = interval_minutes(now, task.minute_of_day(), true);
-            if interval < best {
-                best = interval;
-                chosen = Some(index);
-            }
-        }
-        self.next_index = chosen;
-        self.next_deadline = chosen.map_or(u64::MAX, |_| {
-            now_frame.saturating_add(u64::try_from(best).unwrap_or(0) as u64 * FRAMES_PER_MINUTE)
-        });
-    }
-
-    pub fn take_due(&mut self, now_frame: u64, now_minute: i32) -> Vec<String> {
-        if !self.is_due(now_frame) {
-            return Vec::new();
-        }
-        let Some(index) = self.next_index else {
-            return Vec::new();
-        };
-        let due_minute = self.tasks[index].minute_of_day();
-        let scripts: Vec<String> = self
+    fn due_tasks(&self, clock: LocalClock) -> Vec<usize> {
+        let minute = clock.minute.rem_euclid(MINUTES_PER_DAY);
+        let mut due: Vec<(i32, usize)> = self
             .tasks
             .iter()
-            .filter(|task| task.minute_of_day() == due_minute)
-            .map(|task| task.script.clone())
+            .enumerate()
+            .filter(|(index, task)| {
+                self.handled_day[*index] != Some(clock.day) && minute >= task.minute_of_day()
+            })
+            .map(|(index, task)| (task.minute_of_day(), index))
             .collect();
-        let now = now_minute.rem_euclid(MINUTES_PER_DAY);
-        let mut best = i32::MAX;
-        let mut chosen = None;
-        for (index, task) in self.tasks.iter().enumerate() {
-            let interval = interval_minutes(now, task.minute_of_day(), false);
-            if interval < best {
-                best = interval;
-                chosen = Some(index);
-            }
+        due.sort_unstable();
+        due.into_iter().map(|(_, index)| index).collect()
+    }
+
+    pub fn is_due(&self, clock: LocalClock) -> bool {
+        !self.due_tasks(clock).is_empty()
+    }
+
+    pub fn reset(&mut self, clock: LocalClock) {
+        let minute = clock.minute.rem_euclid(MINUTES_PER_DAY);
+        self.handled_day = self
+            .tasks
+            .iter()
+            .map(|task| (task.minute_of_day() < minute).then_some(clock.day))
+            .collect();
+    }
+
+    pub fn take_due(&mut self, clock: LocalClock) -> Vec<String> {
+        let due = self.due_tasks(clock);
+        let mut scripts = Vec::with_capacity(due.len());
+        for index in due {
+            self.handled_day[index] = Some(clock.day);
+            scripts.push(self.tasks[index].script.clone());
         }
-        self.next_index = chosen;
-        self.next_deadline = chosen.map_or(u64::MAX, |_| {
-            now_frame.saturating_add(u64::try_from(best).unwrap_or(0) as u64 * FRAMES_PER_MINUTE)
-        });
         scripts
     }
 }
 
-fn interval_minutes(now_minute: i32, task_minute: i32, allow_zero: bool) -> i32 {
-    let delta = (task_minute - now_minute).rem_euclid(MINUTES_PER_DAY);
-    if delta == 0 && !allow_zero {
-        MINUTES_PER_DAY
-    } else {
-        delta
-    }
-}
-
-pub fn local_minute_of_day() -> i32 {
+pub fn local_clock() -> LocalClock {
     let mut now: libc::time_t = 0;
     unsafe {
         libc::time(&mut now);
@@ -144,9 +110,12 @@ pub fn local_minute_of_day() -> i32 {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let ok = unsafe { !libc::localtime_r(&now, &mut tm).is_null() };
     if !ok {
-        return 0;
+        return LocalClock { day: 0, minute: 0 };
     }
-    (tm.tm_hour as i32).rem_euclid(24) * 60 + (tm.tm_min as i32).clamp(0, 59)
+    LocalClock {
+        day: i64::from(tm.tm_year) * 366 + i64::from(tm.tm_yday),
+        minute: (tm.tm_hour as i32).rem_euclid(24) * 60 + (tm.tm_min as i32).clamp(0, 59),
+    }
 }
 
 #[cfg(test)]
@@ -161,34 +130,54 @@ mod tests {
         }
     }
 
+    fn clock(day: i64, minute: i32) -> LocalClock {
+        LocalClock { day, minute }
+    }
+
     #[test]
     fn fires_at_daily_hour_and_does_not_fire_before_the_deadline() {
         let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\s\t.lua")]);
-        schedule.reset(19 * 60, 100);
-        assert_eq!(schedule.next_deadline(), 100 + 60 * FRAMES_PER_MINUTE);
-        assert!(schedule.take_due(100 + 60 * FRAMES_PER_MINUTE - 1, 19 * 60 + 59).is_empty());
+        schedule.reset(clock(7, 19 * 60));
+        assert!(!schedule.is_due(clock(7, 19 * 60 + 59)));
+        assert!(schedule.take_due(clock(7, 19 * 60 + 59)).is_empty());
+        assert!(schedule.is_due(clock(7, 20 * 60)));
         assert_eq!(
-            schedule.take_due(100 + 60 * FRAMES_PER_MINUTE, 20 * 60),
+            schedule.take_due(clock(7, 20 * 60)),
             vec![r"\s\t.lua".to_string()]
         );
+        assert!(!schedule.is_due(clock(7, 20 * 60 + 1)));
+        assert!(schedule.take_due(clock(7, 20 * 60 + 1)).is_empty());
+        assert!(schedule.take_due(clock(7, 23 * 60 + 59)).is_empty());
+        assert!(schedule.take_due(clock(8, 19 * 60 + 59)).is_empty());
         assert_eq!(
-            schedule.next_deadline(),
-            100 + 60 * FRAMES_PER_MINUTE + 1440 * FRAMES_PER_MINUTE
+            schedule.take_due(clock(8, 20 * 60)),
+            vec![r"\s\t.lua".to_string()]
         );
-        assert!(schedule
-            .take_due(100 + 60 * FRAMES_PER_MINUTE + 1, 20 * 60)
-            .is_empty());
     }
 
     #[test]
     fn wraps_to_tomorrow_when_time_already_passed_or_exactly_equal_at_boot() {
         let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\a.lua")]);
-        schedule.reset(21 * 60, 0);
-        assert_eq!(schedule.next_deadline(), 23 * 60 * FRAMES_PER_MINUTE);
-        schedule.reset(20 * 60, 50);
-        assert_eq!(schedule.next_deadline(), 50);
-        assert_eq!(schedule.take_due(50, 20 * 60), vec![r"\a.lua".to_string()]);
-        assert_eq!(schedule.next_deadline(), 50 + 1440 * FRAMES_PER_MINUTE);
+        schedule.reset(clock(7, 21 * 60));
+        assert!(!schedule.is_due(clock(7, 21 * 60)));
+        assert!(schedule.take_due(clock(7, 21 * 60)).is_empty());
+        assert!(schedule.take_due(clock(7, 23 * 60 + 59)).is_empty());
+        assert!(schedule.take_due(clock(8, 19 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(8, 20 * 60)),
+            vec![r"\a.lua".to_string()]
+        );
+        schedule.reset(clock(7, 20 * 60));
+        assert!(schedule.is_due(clock(7, 20 * 60)));
+        assert_eq!(
+            schedule.take_due(clock(7, 20 * 60)),
+            vec![r"\a.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(7, 20 * 60 + 1)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(8, 20 * 60)),
+            vec![r"\a.lua".to_string()]
+        );
     }
 
     #[test]
@@ -198,11 +187,136 @@ mod tests {
             task(20, 0, r"\second.lua"),
             task(20, 0, r"\third.lua"),
         ]);
-        schedule.reset(19 * 60, 0);
-        let due = schedule.take_due(60 * FRAMES_PER_MINUTE, 20 * 60);
+        schedule.reset(clock(7, 19 * 60));
+        let due = schedule.take_due(clock(7, 20 * 60));
         assert_eq!(due, vec![r"\second.lua".to_string(), r"\third.lua".to_string()]);
-        assert_eq!(schedule.next_deadline(), (60 + 750) * FRAMES_PER_MINUTE);
-        assert!(schedule.take_due(60 * FRAMES_PER_MINUTE + 1, 20 * 60).is_empty());
+        assert!(schedule.take_due(clock(7, 20 * 60 + 1)).is_empty());
+        assert!(schedule.take_due(clock(7, 23 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(8, 8 * 60 + 30)),
+            vec![r"\first.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(8, 8 * 60 + 31)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(8, 20 * 60)),
+            vec![r"\second.lua".to_string(), r"\third.lua".to_string()]
+        );
+    }
+
+    #[test]
+    fn wall_clock_fires_at_20_00_without_early_fire_and_only_once_through_day() {
+        let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\opener.lua")]);
+        schedule.reset(clock(10, 19 * 60));
+        for minute in 19 * 60..20 * 60 {
+            assert!(schedule.take_due(clock(10, minute)).is_empty(), "minute {minute}");
+            assert!(schedule.take_due(clock(10, minute)).is_empty(), "repeat minute {minute}");
+        }
+        assert_eq!(
+            schedule.take_due(clock(10, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+        for _ in 0..5 {
+            assert!(schedule.take_due(clock(10, 20 * 60)).is_empty());
+        }
+        for minute in 20 * 60 + 1..MINUTES_PER_DAY {
+            assert!(schedule.take_due(clock(10, minute)).is_empty(), "minute {minute}");
+        }
+    }
+
+    #[test]
+    fn simulated_tick_rates_do_not_fire_early_or_refire() {
+        let start_ms: u64 = (19 * 60 + 0) * 60_000 + 37_000;
+        let end_ms: u64 = (21 * 60 + 5) * 60_000;
+        for tick_ms in [30_u64, 55, 70] {
+            let start_minute = (start_ms / 60_000) as i32;
+            let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\opener.lua")]);
+            schedule.reset(clock(5, start_minute));
+            let mut fired_at = Vec::new();
+            let mut elapsed = start_ms;
+            while elapsed <= end_ms {
+                let total_minute = (elapsed / 60_000) as i32;
+                let current = clock(5 + i64::from(total_minute / MINUTES_PER_DAY), total_minute % MINUTES_PER_DAY);
+                let due = schedule.take_due(current);
+                if !due.is_empty() {
+                    assert!(current.minute >= 20 * 60, "tick {tick_ms}ms fired early at {current:?}");
+                    fired_at.push(current);
+                    assert_eq!(due, vec![r"\opener.lua".to_string()]);
+                }
+                elapsed += tick_ms;
+            }
+            assert_eq!(fired_at.len(), 1, "tick {tick_ms}ms fired {fired_at:?}");
+            assert_eq!(fired_at[0].minute, 20 * 60, "tick {tick_ms}ms");
+        }
+    }
+
+    #[test]
+    fn fires_again_exactly_once_on_next_day_at_20_00() {
+        let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\opener.lua")]);
+        schedule.reset(clock(5, 19 * 60));
+        assert_eq!(
+            schedule.take_due(clock(5, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(5, 23 * 60 + 59)).is_empty());
+        assert!(schedule.take_due(clock(6, 0)).is_empty());
+        assert!(schedule.take_due(clock(6, 19 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(6, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(6, 20 * 60)).is_empty());
+        assert!(schedule.take_due(clock(6, 23 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(7, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+    }
+
+    #[test]
+    fn late_tick_past_scheduled_minute_fires_late_once_on_same_day() {
+        let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\opener.lua")]);
+        schedule.reset(clock(5, 19 * 60 + 59));
+        assert_eq!(
+            schedule.take_due(clock(5, 20 * 60 + 1)),
+            vec![r"\opener.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(5, 20 * 60 + 1)).is_empty());
+        assert!(schedule.take_due(clock(5, 21 * 60)).is_empty());
+        assert!(schedule.take_due(clock(5, 23 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(6, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+    }
+
+    #[test]
+    fn boot_after_scheduled_minute_waits_until_tomorrow() {
+        let mut schedule = SystemTimeSchedule::from_tasks(vec![task(20, 0, r"\opener.lua")]);
+        schedule.reset(clock(5, 20 * 60 + 1));
+        assert!(schedule.take_due(clock(5, 20 * 60 + 1)).is_empty());
+        assert!(schedule.take_due(clock(5, 23 * 60 + 59)).is_empty());
+        assert!(schedule.take_due(clock(6, 19 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(6, 20 * 60)),
+            vec![r"\opener.lua".to_string()]
+        );
+    }
+
+    #[test]
+    fn midnight_rollover_fires_zero_hour_task_once() {
+        let mut schedule = SystemTimeSchedule::from_tasks(vec![task(0, 0, r"\midnight.lua")]);
+        schedule.reset(clock(5, 23 * 60 + 59));
+        assert!(schedule.take_due(clock(5, 23 * 60 + 59)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(6, 0)),
+            vec![r"\midnight.lua".to_string()]
+        );
+        assert!(schedule.take_due(clock(6, 0)).is_empty());
+        assert!(schedule.take_due(clock(6, 1)).is_empty());
+        assert_eq!(
+            schedule.take_due(clock(7, 0)),
+            vec![r"\midnight.lua".to_string()]
+        );
     }
 
     #[test]
