@@ -257,6 +257,7 @@ pub struct PlayerTables {
     pub walk_speed: i32,
     pub run_speed: i32,
     pub level_exp: Vec<i32>,
+    pub lead_level_exp: Vec<i32>,
     pub series: [SeriesGrowth; 5],
     pub skills: HashMap<u16, SkillDef>,
     pub skill_by_name: HashMap<String, u16>,
@@ -341,6 +342,15 @@ impl PlayerTables {
             level_exp.push(100);
         }
 
+        let mut lead_level_exp = Vec::new();
+        if let Ok(txt) = root.read_text(r"\settings\npc\player\level_lead_exp.txt") {
+            let tab = TabFile::parse(&txt);
+            for row in 2..=tab.height() {
+                lead_level_exp.push(tab.get_int(row, "经验", 0));
+            }
+        }
+        lead_level_exp.resize(100, lead_level_exp.last().copied().unwrap_or(0));
+
         let mut series: [SeriesGrowth; 5] = std::array::from_fn(|_| SeriesGrowth::default());
         if let Ok(txt) = root.read_text(r"\settings\npc\player\level_add.txt") {
             let tab = TabFile::parse(&txt);
@@ -394,6 +404,7 @@ impl PlayerTables {
             walk_speed,
             run_speed,
             level_exp,
+            lead_level_exp,
             series,
             skills,
             skill_by_name,
@@ -414,6 +425,39 @@ impl PlayerTables {
             .copied()
             .filter(|&v| v > 0)
             .unwrap_or_else(|| self.level_exp.last().copied().unwrap_or(100))
+    }
+
+    pub fn lead_level_for_exp(&self, exp: i32, current_level: i32) -> i32 {
+        const MAX_LEAD_LEVEL: i32 = 100;
+        let threshold = |lv: i32| -> i32 {
+            if lv < 1 {
+                return 0;
+            }
+            self.lead_level_exp
+                .get((lv - 1) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
+        if exp <= 0 {
+            return 1;
+        }
+        if current_level > 0 {
+            if current_level >= MAX_LEAD_LEVEL {
+                return MAX_LEAD_LEVEL;
+            }
+            if exp < threshold(current_level - 1) {
+                return current_level;
+            }
+            if exp < threshold(current_level + 1) {
+                return current_level + 1;
+            }
+        }
+        for i in 0..MAX_LEAD_LEVEL {
+            if exp < threshold(i + 1) {
+                return i + 1;
+            }
+        }
+        MAX_LEAD_LEVEL
     }
 
     pub fn skill_limits(&self, id: u16) -> (i32, i32) {
@@ -521,6 +565,9 @@ pub struct CharacterStats {
     pub return_pos: (i32, i32, i32),
     pub fight_state: i32,
     pub logout_rv: i32,
+    pub lead_exp: i32,
+    pub lead_level: i32,
+    pub repute: i32,
     pub tasks: HashMap<i32, i32>,
     pub timer: Option<RoleTimer>,
     pub task_temps: HashMap<i32, i32>,
@@ -602,6 +649,9 @@ impl CharacterStats {
             return_pos: (0, 0, 0),
             fight_state: 0,
             logout_rv: 0,
+            lead_exp: 0,
+            lead_level: 1,
+            repute: 0,
             tasks: HashMap::new(),
             timer: None,
             task_temps: HashMap::new(),
@@ -615,6 +665,24 @@ impl CharacterStats {
             equip_speed_bonus: 0,
             life_potion: PotionOverTime::default(),
             mana_potion: PotionOverTime::default(),
+        }
+    }
+
+    pub fn add_lead_exp(&mut self, n: i32, tables: &PlayerTables) {
+        if self.lead_level >= 100 {
+            return;
+        }
+        self.lead_exp = self.lead_exp.saturating_add(n).max(0);
+        if self.lead_level <= 0 {
+            self.lead_level = 1;
+        }
+        let need = tables
+            .lead_level_exp
+            .get((self.lead_level - 1).max(0) as usize)
+            .copied()
+            .unwrap_or(0);
+        if self.lead_exp >= need {
+            self.lead_level = tables.lead_level_for_exp(self.lead_exp, self.lead_level);
         }
     }
 

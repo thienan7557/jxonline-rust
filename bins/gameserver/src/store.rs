@@ -69,6 +69,9 @@ pub struct PersistedCharacter {
     pub return_world: i32,
     pub return_x: i32,
     pub return_y: i32,
+    pub lead_exp: i32,
+    pub lead_level: i32,
+    pub repute: i32,
     pub event_items: HashMap<String, i32>,
 }
 
@@ -316,6 +319,9 @@ fn row_to_character(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedCharac
         return_world: row.get("return_world")?,
         return_x: row.get("return_x")?,
         return_y: row.get("return_y")?,
+        lead_exp: row.get("lead_exp")?,
+        lead_level: row.get("lead_level")?,
+        repute: row.get("repute")?,
         skills: json_column(row, "skills")?,
         bag: json_column(row, "bag")?,
         equipped: json_column(row, "equipped")?,
@@ -343,6 +349,12 @@ const V5_COLUMNS: [(&str, &str); 3] = [
     ("return_world", "INTEGER NOT NULL DEFAULT 0"),
     ("return_x", "INTEGER NOT NULL DEFAULT 0"),
     ("return_y", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+const V6_COLUMNS: [(&str, &str); 3] = [
+    ("lead_exp", "INTEGER NOT NULL DEFAULT 0"),
+    ("lead_level", "INTEGER NOT NULL DEFAULT 1"),
+    ("repute", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 fn add_missing_columns(
@@ -401,7 +413,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
             tx.execute_batch(SCHEMA_V4_NOTES)
                 .map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 5;")
+            add_missing_columns(&tx, &V6_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 6;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -411,7 +424,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
             tx.execute_batch(SCHEMA_V4_NOTES)
                 .map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 5;")
+            add_missing_columns(&tx, &V6_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 6;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
@@ -419,12 +433,21 @@ fn init_schema(conn: &mut Connection) -> Result<(), StoreError> {
         4 => {
             let tx = conn.transaction().map_err(db_err)?;
             add_missing_columns(&tx, &V5_COLUMNS)?;
-            tx.execute_batch("PRAGMA user_version = 5;")
+            add_missing_columns(&tx, &V6_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 6;")
                 .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(())
         }
-        5 => Ok(()),
+        5 => {
+            let tx = conn.transaction().map_err(db_err)?;
+            add_missing_columns(&tx, &V6_COLUMNS)?;
+            tx.execute_batch("PRAGMA user_version = 6;")
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            Ok(())
+        }
+        6 => Ok(()),
         other => Err(StoreError::Db(format!(
             "unsupported schema version {other}"
         ))),
@@ -566,9 +589,9 @@ impl Store for SqliteStore {
              mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
              attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
              skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
-             return_world, return_x, return_y) \
+             return_world, return_x, return_y, lead_exp, lead_level, repute) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)",
             params![
                 account_id,
                 snap.name,
@@ -599,7 +622,8 @@ impl Store for SqliteStore {
                 tasks_json,
                 event_items_json,
                 snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
-                snap.return_world, snap.return_x, snap.return_y
+                snap.return_world, snap.return_x, snap.return_y,
+                snap.lead_exp, snap.lead_level, snap.repute
             ],
         )
         .map_err(|e| {
@@ -618,7 +642,7 @@ impl Store for SqliteStore {
 mana, mana_max, stamina, stamina_max, strength, dexterity, vitality, energy, \
 attr_points, skill_points, cash, world, x, y, created_at, updated_at, \
 skills, bag, equipped, tasks, event_items, faction, camp, cur_camp, rank, sex, rev_world, rev_index, \
-return_world, return_x, return_y \
+return_world, return_x, return_y, lead_exp, lead_level, repute \
 FROM characters WHERE id = ?1";
         conn.query_row(&sql, params![character_id], row_to_character)
             .optional()
@@ -706,7 +730,8 @@ FROM characters WHERE id = ?1";
                  cash = ?18, world = ?19, x = ?20, y = ?21, updated_at = ?22, \
                  skills = ?23, bag = ?24, equipped = ?25, tasks = ?26, event_items = ?27, \
                  faction = ?29, camp = ?30, cur_camp = ?31, rank = ?32, sex = ?33, rev_world = ?34, rev_index = ?35, \
-                 return_world = ?36, return_x = ?37, return_y = ?38 WHERE id = ?28",
+                 return_world = ?36, return_x = ?37, return_y = ?38, \
+                 lead_exp = ?39, lead_level = ?40, repute = ?41 WHERE id = ?28",
                 params![
                     snap.account_id,
                     snap.name,
@@ -737,7 +762,8 @@ FROM characters WHERE id = ?1";
                     event_items_json,
                     snap.id,
                     snap.faction, snap.camp, snap.cur_camp, snap.rank, snap.sex, snap.rev_world, snap.rev_index,
-                    snap.return_world, snap.return_x, snap.return_y
+                    snap.return_world, snap.return_x, snap.return_y,
+                    snap.lead_exp, snap.lead_level, snap.repute
                 ],
             )
             .map_err(|e| {
@@ -986,6 +1012,9 @@ mod tests {
             return_world: 0,
             return_x: 0,
             return_y: 0,
+            lead_exp: 0,
+            lead_level: 1,
+            repute: 0,
             event_items: HashMap::new(),
         }
     }
@@ -1334,7 +1363,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(store);
 
         let store = SqliteStore::open(&path).expect("second open is idempotent");
@@ -1499,7 +1528,7 @@ mod tests {
                 conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                     .expect("read user_version")
             };
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let (notes_table, notes_rows): (i64, i64) = {
                 let conn = store.conn.lock().expect("lock conn");
                 let table = conn
@@ -1550,7 +1579,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(store);
         cleanup(&path);
     }
@@ -1694,7 +1723,7 @@ mod tests {
             conn.query_row("PRAGMA user_version", [], |row| row.get(0))
                 .expect("read user_version")
         };
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         assert_eq!(
             store.authenticate("v4tester", "pw").expect("auth"),
             Some(account_id)

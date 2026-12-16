@@ -651,10 +651,6 @@ impl PlayerDirectory {
         self.index_where(|p| p.account == account)
     }
 
-    pub fn index_of_character(&self, character_id: i64) -> Option<i64> {
-        self.index_where(|p| p.character_id == character_id)
-    }
-
     pub fn index_of_name(&self, name: &str) -> Option<i64> {
         if name.is_empty() {
             return None;
@@ -681,11 +677,13 @@ impl PlayerDirectory {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetView {
     pub world: i32,
     pub camp: i32,
     pub cur_camp: i32,
+    pub sex: i32,
+    pub tasks: HashMap<i32, i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -697,6 +695,10 @@ pub enum TargetOp {
     FightState(i32),
     Warp(i32, i32, i32),
     Message(String),
+    EarnCash(i32),
+    LeadExp(i32),
+    Repute(i32),
+    AddItem(Box<crate::item::ItemInstance>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -977,6 +979,23 @@ impl MissionState {
             })
             .unwrap_or_default()
     }
+
+    pub fn recipients_group(&self, world: i32, mission_id: i32, group: i32) -> Vec<u64> {
+        if group < 0 {
+            return Vec::new();
+        }
+        self.missions
+            .get(&(world, mission_id))
+            .map(|m| {
+                let mut seen = HashSet::new();
+                m.players
+                    .iter()
+                    .filter(|p| p.alive && p.group == group && seen.insert(p.player_index))
+                    .map(|p| p.player_index)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1008,6 +1027,14 @@ pub struct ScriptOutcome {
     pub sale: Option<i32>,
     pub bag_changed: bool,
     pub mission_messages: Vec<(i32, i32, String)>,
+    /// Recipient player-index snapshots captured when each `Msg2MSAll` ran.
+    pub mission_message_targets: Vec<Vec<u64>>,
+    /// `Msg2MSGroup`: (world, mission id, group id, text).
+    pub mission_group_messages: Vec<(i32, i32, i32, String)>,
+    /// Recipient player-index snapshots captured when each `Msg2MSGroup` ran.
+    pub mission_group_targets: Vec<Vec<u64>>,
+    /// Server-wide news pushed by `AddGlobalCountNews`.
+    pub global_news: Vec<String>,
     /// `SetLogoutRV` calls aimed at another online role: (account, character id, value).
     pub logout_rv_writes: Vec<(String, i64, i32)>,
     pub added_npcs: Vec<AddNpcRequest>,
@@ -2159,8 +2186,10 @@ lua_cb!(cb_msg2ms_all, |ctx, lib, l| {
     if ctx.missions.mission(world, mission_id).is_none() {
         return 0;
     }
+    let targets = ctx.missions.recipients(world, mission_id);
     let text = ctx.tables.vi.translate(&raw);
     ctx.outcome.mission_messages.push((world, mission_id, text));
+    ctx.outcome.mission_message_targets.push(targets);
     0
 });
 
@@ -2421,6 +2450,356 @@ lua_cb!(cb_include, |ctx, lib, l| {
     0
 });
 
+
+lua_cb!(cb_msg2ms_group, |ctx, lib, l| {
+    if (lib.gettop)(l) < 3 {
+        return 0;
+    }
+    let mission_id = int_arg(lib, l, 1) as i32;
+    let Some(raw) = read_str(lib, l, 2) else {
+        return 0;
+    };
+    let group = int_arg(lib, l, 3) as i32;
+    if mission_id < 0 || group < 0 || raw.is_empty() {
+        return 0;
+    }
+    let world = ctx.mission_world;
+    if ctx.missions.mission(world, mission_id).is_none() {
+        return 0;
+    }
+    let targets = ctx.missions.recipients_group(world, mission_id, group);
+    let text = ctx.tables.vi.translate(&raw);
+    ctx.outcome
+        .mission_group_messages
+        .push((world, mission_id, group, text));
+    ctx.outcome.mission_group_targets.push(targets);
+    0
+});
+
+lua_cb!(cb_add_global_count_news, |ctx, lib, l| {
+    if (lib.gettop)(l) < 2 {
+        return 0;
+    }
+    if let Some(raw) = read_str(lib, l, 1) {
+        let text = ctx.tables.vi.translate(&raw);
+        if !text.trim().is_empty() {
+            ctx.outcome.global_news.push(text);
+        }
+    }
+    0
+});
+
+lua_cb!(cb_add_lead_exp, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        return 0;
+    }
+    let amount = int_arg(lib, l, 1) as i32;
+    match script_target(ctx, l) {
+        ScriptTarget::Caller => {
+            let tables = ctx.tables;
+            ctx.player.stats.add_lead_exp(amount, tables);
+        }
+        ScriptTarget::Other { account, character_id, .. } => {
+            write_target(ctx, account, character_id, TargetOp::LeadExp(amount));
+        }
+        ScriptTarget::Nobody => {}
+    }
+    0
+});
+
+lua_cb!(cb_add_repute, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        return 0;
+    }
+    let amount = int_arg(lib, l, 1) as i32;
+    match script_target(ctx, l) {
+        ScriptTarget::Caller => {
+            ctx.player.stats.repute = ctx.player.stats.repute.saturating_add(amount);
+        }
+        ScriptTarget::Other { account, character_id, .. } => {
+            write_target(ctx, account, character_id, TargetOp::Repute(amount));
+        }
+        ScriptTarget::Nobody => {}
+    }
+    0
+});
+
+const SJ_ITEM_NAMES: [&str; 14] = [
+    "Tiên Thảo Lộ ",
+    "Gia Bào hoàn",
+    "Cao Trung hoàn",
+    "Cao Thiểm hoàn",
+    "Trường Mệnh hoàn",
+    "Phi Tốc hoàn",
+    "Độc Phòng hoàn",
+    "Băng Phòng hoàn",
+    "Hỏa Phòng hoàn",
+    "Lôi Phòng hoàn",
+    "Đại Lực hoàn",
+    "Pháo Hoa",
+    "Mai Khôi Hoa Vũ ",
+    "Tâm Tâm Tương ánh phù ",
+];
+
+fn rand_range(lo: i32, hi: i32) -> i32 {
+    if hi <= lo {
+        return lo;
+    }
+    lo + (random_pick() % ((hi - lo + 1) as usize)) as i32
+}
+
+fn win_bonus_target(ctx: &ScriptCtx<'_>, index: i64) -> Option<(bool, String, i64)> {
+    if ctx.self_index == Some(index) {
+        return Some((true, String::new(), 0));
+    }
+    let player = ctx.missions.directory.get(index)?;
+    Some((false, player.account.clone(), player.character_id))
+}
+
+fn win_bonus_message(ctx: &mut ScriptCtx<'_>, index: i64, raw: &str) {
+    let text = ctx.tables.vi.translate(raw);
+    match win_bonus_target(ctx, index) {
+        Some((true, _, _)) => ctx.outcome.messages.push(text),
+        Some((false, account, character_id)) => {
+            write_target(ctx, account, character_id, TargetOp::Message(text));
+        }
+        None => {}
+    }
+}
+
+fn win_bonus_earn(ctx: &mut ScriptCtx<'_>, index: i64, amount: i32) {
+    match win_bonus_target(ctx, index) {
+        Some((true, _, _)) => {
+            if amount > 0 {
+                ctx.player.stats.cash = ctx.player.stats.cash.saturating_add(amount);
+            }
+        }
+        Some((false, account, character_id)) => {
+            write_target(ctx, account, character_id, TargetOp::EarnCash(amount));
+        }
+        None => {}
+    }
+}
+
+fn win_bonus_lead_exp(ctx: &mut ScriptCtx<'_>, index: i64, amount: i32) {
+    match win_bonus_target(ctx, index) {
+        Some((true, _, _)) => {
+            let tables = ctx.tables;
+            ctx.player.stats.add_lead_exp(amount, tables);
+        }
+        Some((false, account, character_id)) => {
+            write_target(ctx, account, character_id, TargetOp::LeadExp(amount));
+        }
+        None => {}
+    }
+}
+
+fn win_bonus_repute(ctx: &mut ScriptCtx<'_>, index: i64, amount: i32) {
+    match win_bonus_target(ctx, index) {
+        Some((true, _, _)) => {
+            ctx.player.stats.repute = ctx.player.stats.repute.saturating_add(amount);
+        }
+        Some((false, account, character_id)) => {
+            write_target(ctx, account, character_id, TargetOp::Repute(amount));
+        }
+        None => {}
+    }
+}
+
+fn win_bonus_task(ctx: &ScriptCtx<'_>, index: i64, task_id: i32) -> i32 {
+    if ctx.self_index == Some(index) {
+        return ctx.player.stats.tasks.get(&task_id).copied().unwrap_or(0);
+    }
+    ctx.missions
+        .target_views
+        .get(&index)
+        .and_then(|v| v.tasks.get(&task_id))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn win_bonus_sex(ctx: &ScriptCtx<'_>, index: i64) -> i32 {
+    if ctx.self_index == Some(index) {
+        return ctx.player.stats.sex;
+    }
+    ctx.missions
+        .target_views
+        .get(&index)
+        .map_or(0, |v| v.sex)
+}
+
+fn win_bonus_name(ctx: &ScriptCtx<'_>, index: i64) -> String {
+    if ctx.self_index == Some(index) {
+        return ctx.player.name.clone();
+    }
+    ctx.missions
+        .directory
+        .get(index)
+        .map_or_else(String::new, |p| p.name.clone())
+}
+
+fn make_item_for_args(
+    ctx: &ScriptCtx<'_>,
+    genre: i32,
+    detail: i32,
+    particular: i32,
+    level: i32,
+    series: i32,
+) -> Option<crate::item::ItemInstance> {
+    if genre != 0 {
+        return None;
+    }
+    let env = ctx.items?;
+    if !(0..=9).contains(&detail)
+        || !(0..=255).contains(&particular)
+        || !(0..=4).contains(&series)
+    {
+        return None;
+    }
+    let tpl_idx = env
+        .catalog
+        .find_template(detail as u8, particular as u8, level)?;
+    let uid = env.next_uid.fetch_add(1, Ordering::Relaxed);
+    env.catalog.make_shop_item(tpl_idx, uid, series as u8)
+}
+
+fn win_bonus_add_item(
+    ctx: &mut ScriptCtx<'_>,
+    index: i64,
+    genre: i32,
+    detail: i32,
+    particular: i32,
+    level: i32,
+    series: i32,
+) -> bool {
+    let Some(item) = make_item_for_args(ctx, genre, detail, particular, level, series) else {
+        return false;
+    };
+    match win_bonus_target(ctx, index) {
+        Some((true, _, _)) => {
+            if ctx.player.stats.bag.len() >= BAG_CAPACITY {
+                return false;
+            }
+            ctx.player.stats.bag.push(item);
+            ctx.outcome.bag_changed = true;
+            true
+        }
+        Some((false, account, character_id)) => {
+            write_target(ctx, account, character_id, TargetOp::AddItem(Box::new(item)));
+            true
+        }
+        None => false,
+    }
+}
+
+lua_cb!(cb_win_bonus, |ctx, lib, l| {
+    let win_group = int_arg(lib, l, 1) as i32;
+    let loser_group = int_arg(lib, l, 2) as i32;
+    let mission_id = ctx.mission_id;
+    let world = ctx.mission_world;
+    let l_count = ctx.missions.get_value(world, mission_id, loser_group + 4);
+    let w_count = ctx.missions.get_value(world, mission_id, win_group + 4);
+    let total_money = (l_count + w_count) as f64 * 3000.0 * 0.9;
+    let winner_count = ctx.missions.player_count(world, mission_id, win_group);
+    let bonus = if winner_count > 0 {
+        total_money / winner_count as f64
+    } else {
+        3000.0
+    };
+    let award = (bonus + 3000.0) as i32;
+
+    let mut max_npc_idx: i64 = 0;
+    let mut max_pk_idx: i64 = 0;
+    let mut max_npc_c: i32 = 0;
+    let mut max_pk_c: i32 = 0;
+    let mut idx = 0i32;
+    for _ in 0..500 {
+        let (next, pidx) = ctx
+            .missions
+            .next_player(world, mission_id, idx, win_group);
+        if next == 0 {
+            break;
+        }
+        idx = next;
+        if pidx > 0 {
+            let target = pidx as i64;
+            win_bonus_earn(ctx, target, award);
+            win_bonus_lead_exp(ctx, target, 500);
+            win_bonus_repute(ctx, target, 3);
+            win_bonus_message(
+                ctx,
+                target,
+                "Chúc mừng phe bạn giành thắng lợi! Danh vọng của bạn tăng thêm 3 điểm, kinh nghiệm thống lĩnh tăng 500 điểm!",
+            );
+            let randitem = (random_pick() % SJ_ITEM_NAMES.len()) + 1;
+            if randitem > 0 {
+                let item_name = SJ_ITEM_NAMES[randitem - 1];
+                win_bonus_message(
+                    ctx,
+                    target,
+                    &format!("Chúc mừng bạn nhận được <#>{item_name}"),
+                );
+            }
+            let kill_npc = win_bonus_task(ctx, target, 233);
+            if kill_npc > max_npc_c {
+                max_npc_idx = target;
+                max_npc_c = kill_npc;
+            }
+            let kill_pk = win_bonus_task(ctx, target, 234);
+            if kill_pk > max_pk_c {
+                max_pk_idx = target;
+                max_pk_c = kill_pk;
+            }
+        }
+    }
+
+    let mut resultstr = String::new();
+    if max_npc_idx > 0 {
+        let sex = win_bonus_sex(ctx, max_npc_idx);
+        let p1 = if sex == 0 {
+            rand_range(0, 6)
+        } else {
+            rand_range(7, 13)
+        };
+        let p2 = rand_range(8, 9);
+        let p3 = rand_range(0, 4);
+        let p4 = rand_range(50, 70);
+        win_bonus_add_item(ctx, max_npc_idx, 0, 2, p1, p2, p3);
+        let _ = p4;
+        win_bonus_repute(ctx, max_npc_idx, 30);
+        win_bonus_message(
+            ctx,
+            max_npc_idx,
+            "Bạn nhận được 30 điểm danh vọng và 1 bộ trang bị!",
+        );
+        let name = win_bonus_name(ctx, max_npc_idx);
+        if sex == 0 {
+            resultstr = format!(
+                "<#> Người có số điểm giết địch NPC cao nhất là {name}<#>, anh ta đã giết được {max_npc_c}<#> tên kẻ địch!"
+            );
+        } else {
+            resultstr = format!(
+                "<#> Người có số điểm giết địch NPC cao nhất là {name}<#>, cô ta đã giết được {max_npc_c}<#> tên kẻ địch!"
+            );
+        }
+    }
+    if max_pk_idx > 0 {
+        win_bonus_repute(ctx, max_pk_idx, 15);
+        win_bonus_lead_exp(ctx, max_pk_idx, 5000);
+        win_bonus_message(
+            ctx,
+            max_pk_idx,
+            "Chúc mừng! Trong chiến dịch này bạn là người có số PK cao nhất, được 15 điểm danh vọng, kinh nghiệm thống lĩnh tăng lên 5000 điểm!",
+        );
+        let name = win_bonus_name(ctx, max_pk_idx);
+        resultstr.push_str(&format!(
+            "<#>. Người chơi PK cao nhất là {name}<#>, số lượng:{max_pk_c}"
+        ));
+    }
+    push_str(lib, l, &resultstr);
+    1
+});
+
 fn register_jx_api(st: &LuaState) {
     let funcs: &[(&str, unsafe extern "C" fn(*mut c_void) -> c_int)] = &[
         ("Include", cb_include),
@@ -2505,6 +2884,11 @@ fn register_jx_api(st: &LuaState) {
         ("PutMessage", cb_put_message),
         ("GetName", cb_get_name),
         ("SetLogoutRV", cb_set_logout_rv),
+        ("Msg2MSGroup", cb_msg2ms_group),
+        ("AddGlobalCountNews", cb_add_global_count_news),
+        ("AddLeadExp", cb_add_lead_exp),
+        ("AddRepute", cb_add_repute),
+        ("WinBonus", cb_win_bonus),
         ("AddNpc", cb_add_npc),
         ("RevivalAllNpc", cb_revival_all_npc),
         ("SetPropState", cb_set_prop_state),
@@ -6038,7 +6422,7 @@ mod tests {
             vec![mgr3_write(TargetOp::FightState(1)), mgr3_write(TargetOp::LogoutRv(1))]
         );
 
-        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4 })]));
+        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4, sex: 0, tasks: HashMap::new() })]));
         let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", None);
         assert_eq!(out.messages, vec!["4:1", "0"]);
         assert!(out.warped.is_none());
@@ -6138,7 +6522,7 @@ mod tests {
         missions.start_timer(53, 1, 5, 50, 100);
         missions.add_online_player(53, 1, 1, 1);
         missions.add_online_player(53, 1, 2, 2);
-        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4 })]));
+        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4, sex: 0, tasks: HashMap::new() })]));
         let mut a = mgr_view(&tables, "Alpha");
         a.stats.camp = 3;
         a.stats.cur_camp = 1;
@@ -6929,6 +7313,266 @@ mod tests {
         assert_eq!(role.stats.fight_state, 0);
         assert_eq!(role.stats.life, role.stats.life_max);
         assert!(role.save_pending);
+    }
+
+
+    fn songjin_fixture(tag: &str, script_names: &[&str]) -> Option<(std::path::PathBuf, DataRoot, PlayerTables, ItemCatalog)> {
+        let real = server_data()?;
+        let tables = PlayerTables::load(&real);
+        let catalog = ItemCatalog::load(&real);
+        let dir = std::env::temp_dir().join(format!("jx-songjin2-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mission_dir = dir.join("script").join("missions").join("宋金战场pk战");
+        std::fs::create_dir_all(&mission_dir).expect("mkdir");
+        std::fs::write(
+            dir.join("宋金战场头文件.lua"),
+            real.read("宋金战场头文件.lua").expect("real header"),
+        )
+        .expect("copy header");
+        for name in script_names {
+            let vpath = format!("\\script\\missions\\宋金战场pk战\\{name}");
+            let bytes = real.read(&vpath).expect("real script");
+            std::fs::write(mission_dir.join(name), bytes).expect("copy script");
+        }
+        let root = DataRoot::open(&dir).expect("temp root");
+        Some((dir, root, tables, catalog))
+    }
+
+    #[test]
+    fn add_lead_exp_add_repute_and_global_count_news_apply_to_caller_and_target() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "songjin2-rewards",
+            &[(
+                "script/r.lua",
+                "function inc() AddLeadExp(500); AddRepute(3) end\n\
+                 function enemy() PlayerIndex = 2; AddLeadExp(5000); AddRepute(15) end\n\
+                 function news() AddGlobalCountNews('server news', 3) end\n\
+                 function newsOne() AddGlobalCountNews('ignored') end\n",
+            )],
+        );
+        let script = r"\script\r.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        let mut a = mgr_view(&tables, "Alpha");
+        assert_eq!((a.stats.lead_exp, a.stats.lead_level, a.stats.repute), (0, 1, 0));
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "inc", None);
+        assert_eq!(a.stats.lead_exp, 500, "AddLeadExp adds leader experience");
+        assert_eq!(a.stats.lead_level, 2, "level follows level_lead_exp.txt");
+        assert_eq!(a.stats.repute, 3, "AddRepute adds reputation");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "enemy", None);
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![
+                mgr3_write(TargetOp::LeadExp(5000)),
+                mgr3_write(TargetOp::Repute(15)),
+            ],
+            "target writes carry leader exp and repute to PlayerIndex"
+        );
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "news", None);
+        assert_eq!(out.global_news, vec!["server news"]);
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "newsOne", None);
+        assert!(out.global_news.is_empty(), "one-arg AddGlobalCountNews is a no-op like C++");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn msg2ms_group_targets_only_that_group_and_captures_recipients_before_close() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "songjin2-msg",
+            &[(
+                "script/g.lua",
+                "function send() Msg2MSGroup(1, 'to-jin', 2) end\n\
+                 function bad() Msg2MSGroup(1, 'x', -1) end\n\
+                 function empty() Msg2MSGroup(1, '', 2) end\n\
+                 function noMission() Msg2MSGroup(9, 'x', 2) end\n",
+            )],
+        );
+        let script = r"\script\g.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        missions.set_value(53, 1, 1, 2);
+        missions.add_online_player(53, 1, 1, 1);
+        missions.add_online_player(53, 1, 2, 2);
+        let mut a = mgr_view(&tables, "Alpha");
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "send", None);
+        assert_eq!(out.mission_group_messages.len(), 1);
+        assert_eq!(
+            (out.mission_group_messages[0].0, out.mission_group_messages[0].1),
+            (53, 1)
+        );
+        assert_eq!(out.mission_group_messages[0].2, 2);
+        assert_eq!(out.mission_group_messages[0].3, "to-jin");
+        assert_eq!(out.mission_group_targets, vec![vec![2]], "only group 2 receives it");
+        for func in ["bad", "empty", "noMission"] {
+            let out = mgr_run(&root, &tables, &mut missions, &mut a, script, func, None);
+            assert!(out.mission_group_messages.is_empty(), "{func} is a no-op");
+            assert!(out.mission_group_targets.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_songjin_soldier_death_scripts_count_mission_npc_deaths_and_show_king() {
+        let Some((dir, root, tables, _catalog)) =
+            songjin_fixture("soldier", &["宋兵死亡.lua", "金兵死亡.lua"])
+        else {
+            return;
+        };
+        let worlds = HashMap::from([(44, (0, 0))]);
+        let run_death = |missions: &mut MissionState,
+                         pv: &mut ScriptPlayerView,
+                         script: &str,
+                         mission_id: i32| {
+            run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                script,
+                "OnDeath",
+                None,
+                pv,
+                None,
+                ScriptWorldEnv {
+                    missions,
+                    mission_id,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{script}: {e}"))
+        };
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Hero"), 1);
+        missions.set_value(44, 1, 1, 2);
+        missions.set_value(44, 1, 8, 99);
+        missions.set_value(44, 1, 9, 99);
+        missions.set_value(44, 1, 4, 50);
+        missions.set_value(44, 1, 3, 50);
+        missions.add_online_player(44, 1, 1, 1);
+        let mut pv = mgr_view(&tables, "Hero");
+        pv.world = 44;
+
+        run_death(&mut missions, &mut pv, r"\script\missions\宋金战场pk战\宋兵死亡.lua", 1);
+        assert_eq!(missions.get_value(44, 1, 8), 100, "Song soldier death counts MS_S_NPCDEATH");
+        assert_eq!(missions.get_value(44, 1, 9), 99, "other side untouched");
+        assert_eq!(pv.stats.tasks.get(&233), Some(&1), "SJKILLNPC increments");
+        assert_eq!(missions.get_value(44, 1, 11), 1, "CheckShowKing(1) marks Song king ready");
+        assert_eq!(missions.get_value(44, 1, 12), 0);
+        run_death(&mut missions, &mut pv, r"\script\missions\宋金战场pk战\金兵死亡.lua", 1);
+        assert_eq!(missions.get_value(44, 1, 9), 100, "Jin soldier death counts MS_J_NPCDEATH");
+        assert_eq!(pv.stats.tasks.get(&233), Some(&2));
+        assert_eq!(missions.get_value(44, 1, 12), 1, "CheckShowKing(2) marks Jin king ready");
+
+        // A death script outside the fight (State != 2) must not count.
+        missions.set_value(44, 1, 1, 1);
+        run_death(&mut missions, &mut pv, r"\script\missions\宋金战场pk战\宋兵死亡.lua", 1);
+        assert_eq!(missions.get_value(44, 1, 8), 100);
+        assert_eq!(pv.stats.tasks.get(&233), Some(&2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_songjin_general_death_winbonus_closes_mission_and_rewards_only_winners() {
+        let Some((dir, root, tables, catalog)) = songjin_fixture(
+            "winbonus",
+            &["宋金战场pk大战.lua", "宋方大将死亡.lua", "金方大将死亡.lua"],
+        ) else {
+            return;
+        };
+        let worlds = HashMap::from([(44, (0, 0))]);
+        for (tag, death_script, win_group) in [
+            ("song-general", r"\script\missions\宋金战场pk战\宋方大将死亡.lua", 2),
+            ("jin-general", r"\script\missions\宋金战场pk战\金方大将死亡.lua", 1),
+        ] {
+            let (caller_name, loser_name, loser_group) = if win_group == 2 {
+                ("JinHero", "SongLoser", 1)
+            } else {
+                ("SongHero", "JinLoser", 2)
+            };
+            let mut missions = MissionState::default();
+            assert_eq!(missions.bind_player("acc-c", 11, caller_name), 1);
+            assert_eq!(missions.bind_player("acc-o", 22, loser_name), 2);
+            missions.set_value(44, 1, 1, 2);
+            missions.set_value(44, 1, 5, 1);
+            missions.set_value(44, 1, 6, 1);
+            missions.add_online_player(44, 1, 1, win_group);
+            missions.add_online_player(44, 1, 2, loser_group);
+            missions.set_target_views(HashMap::from([(
+                2,
+                TargetView {
+                    world: 44,
+                    camp: loser_group,
+                    cur_camp: loser_group,
+                    sex: 0,
+                    tasks: HashMap::new(),
+                },
+            )]));
+            let mut pv = mgr_view(&tables, caller_name);
+            pv.world = 44;
+            pv.stats.cash = 0;
+            pv.stats.lead_exp = 0;
+            pv.stats.lead_level = 1;
+            pv.stats.repute = 0;
+            pv.stats.tasks.insert(233, 7);
+            pv.stats.tasks.insert(234, 0);
+            let next_uid = AtomicU32::new(1000);
+            let result = run_script_with_env(
+                &root,
+                &tables,
+                &worlds,
+                death_script,
+                "OnDeath",
+                None,
+                &mut pv,
+                Some(ItemGrantEnv {
+                    catalog: &catalog,
+                    next_uid: &next_uid,
+                }),
+                ScriptWorldEnv {
+                    missions: &mut missions,
+                    mission_id: 1,
+                    npc_templates: None,
+                    next_npc_id: None,
+                },
+            );
+            let out = result.unwrap_or_else(|e| panic!("{tag}: {e}"));
+            assert!(!missions.contains_mission(44, 1), "{tag}: CloseMission removes mission 1");
+            assert_eq!(pv.stats.cash, 8400, "{tag}: winner gets (1+1)*3000*0.9 + 3000");
+            assert_eq!(pv.stats.lead_exp, 500, "{tag}: WinBonus AddLeadExp(500)");
+            assert_eq!(pv.stats.lead_level, 2, "{tag}: leader level from real table");
+            assert_eq!(pv.stats.repute, 33, "{tag}: AddRepute(3) + top NPC killer 30");
+            assert_eq!(pv.stats.bag.len(), 1, "{tag}: top NPC killer armor");
+            assert_eq!(pv.stats.bag[0].detail, 2);
+            assert!(pv.stats.bag[0].level == 8 || pv.stats.bag[0].level == 9);
+            assert_eq!(out.mission_messages.len(), 1, "{tag}: Msg2MSAll");
+            assert_eq!(out.mission_group_messages.len(), 1, "{tag}: Msg2MSGroup");
+            assert_eq!(out.mission_group_messages[0].2, win_group, "{tag}");
+            assert_eq!(out.mission_group_targets[0], vec![1], "{tag}: only winning group");
+            assert_eq!(out.global_news.len(), 1, "{tag}: AddGlobalCountNews after CloseMission");
+            assert!(out.global_news[0].contains(caller_name), "{tag}: {}", out.global_news[0]);
+            let reward_ops_for_loser = missions
+                .take_target_writes()
+                .into_iter()
+                .filter(|w| w.account == "acc-o")
+                .filter(|w| {
+                    matches!(
+                        w.op,
+                        TargetOp::EarnCash(_)
+                            | TargetOp::LeadExp(_)
+                            | TargetOp::Repute(_)
+                            | TargetOp::AddItem(_)
+                    )
+                })
+                .count();
+            assert_eq!(reward_ops_for_loser, 0, "{tag}: loser gets no WinBonus reward");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
 }

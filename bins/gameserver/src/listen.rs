@@ -680,6 +680,9 @@ fn snapshot(role: &Role, now: u64) -> PersistedCharacter {
         return_world: role.stats.return_pos.0,
         return_x: role.stats.return_pos.1,
         return_y: role.stats.return_pos.2,
+        lead_exp: role.stats.lead_exp,
+        lead_level: role.stats.lead_level,
+        repute: role.stats.repute,
         event_items: role.stats.event_items.clone(),
     }
 }
@@ -748,6 +751,9 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
     stats.sex = row.sex;
     stats.rev_pos = (row.rev_world, row.rev_index);
     stats.return_pos = (row.return_world, row.return_x, row.return_y);
+    stats.lead_exp = row.lead_exp;
+    stats.lead_level = row.lead_level;
+    stats.repute = row.repute;
     stats.next_exp = world.player_tables.next_exp(row.level);
     if !row.skills.is_empty() {
         stats.skills = row.skills.clone();
@@ -1065,10 +1071,22 @@ fn run_role_script(
         apply_target_writes(world, &mut accounts);
     }
     let outcome = result?;
-    if !outcome.mission_messages.is_empty() || !outcome.logout_rv_writes.is_empty() {
+    if !outcome.mission_messages.is_empty()
+        || !outcome.mission_group_messages.is_empty()
+        || !outcome.logout_rv_writes.is_empty()
+        || !outcome.global_news.is_empty()
+    {
         let mut accounts = world.accounts.lock().expect("accounts");
         apply_logout_rv_writes(&mut accounts, &outcome.logout_rv_writes);
-        deliver_mission_messages(world, &mut accounts, &outcome.mission_messages);
+        deliver_mission_messages(
+            world,
+            &mut accounts,
+            &outcome.mission_messages,
+            &outcome.mission_message_targets,
+            &outcome.mission_group_messages,
+            &outcome.mission_group_targets,
+        );
+        deliver_global_news(&mut accounts, &outcome.global_news);
     }
     Ok((
         outcome,
@@ -1140,6 +1158,8 @@ fn refresh_target_views(missions: &mut MissionState, accounts: &HashMap<String, 
                     world: role.world,
                     camp: role.stats.camp,
                     cur_camp: role.stats.cur_camp,
+                    sex: role.stats.sex,
+                    tasks: role.stats.tasks.clone(),
                 },
             ))
         })
@@ -1186,6 +1206,27 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
             }
             TargetOp::LogoutRv(value) => role.stats.logout_rv = value,
             TargetOp::Message(text) => role.pending_msgs.push(text),
+            TargetOp::EarnCash(amount) => {
+                if amount > 0 {
+                    role.stats.cash = role.stats.cash.saturating_add(amount);
+                }
+                to_save.insert(write.account);
+            }
+            TargetOp::LeadExp(amount) => {
+                role.stats.add_lead_exp(amount, &world.player_tables);
+                to_save.insert(write.account);
+            }
+            TargetOp::Repute(amount) => {
+                role.stats.repute = role.stats.repute.saturating_add(amount);
+                to_save.insert(write.account);
+            }
+            TargetOp::AddItem(item) => {
+                if role.stats.bag.len() < BAG_CAPACITY {
+                    role.stats.bag.push(*item);
+                    role.pending_events.push(role.stats.inv_lines().trim_end().to_string());
+                    to_save.insert(write.account);
+                }
+            }
         }
         role.stat_dirty = true;
     }
@@ -1215,30 +1256,66 @@ fn apply_logout_rv_writes(accounts: &mut HashMap<String, Account>, writes: &[(St
     }
 }
 
+fn deliver_mission_indices(
+    accounts: &mut HashMap<String, Account>,
+    missions: &MissionState,
+    mission_world: i32,
+    indices: &[u64],
+    text: &str,
+) {
+    for &index in indices {
+        let Some(player) = missions.directory.get(index as i64) else {
+            continue;
+        };
+        let Some(role) = accounts
+            .get_mut(&player.account)
+            .and_then(|a| a.role.as_mut())
+            .filter(|r| r.character_id == player.character_id)
+        else {
+            continue;
+        };
+        if mission_world == 0 || role.world == mission_world {
+            role.pending_msgs.push(text.to_string());
+            role.stat_dirty = true;
+        }
+    }
+}
+
 fn deliver_mission_messages(
     world: &World,
     accounts: &mut HashMap<String, Account>,
     msgs: &[(i32, i32, String)],
+    targets: &[Vec<u64>],
+    group_msgs: &[(i32, i32, i32, String)],
+    group_targets: &[Vec<u64>],
 ) {
-    if msgs.is_empty() {
+    if msgs.is_empty() && group_msgs.is_empty() {
         return;
     }
     let missions = world.missions.lock().expect("missions");
-    for (mission_world, mission_id, text) in msgs {
-        let recipients = missions.recipients(*mission_world, *mission_id);
-        if recipients.is_empty() {
-            continue;
-        }
+    for (i, (mission_world, mission_id, text)) in msgs.iter().enumerate() {
+        let recipients = targets
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| missions.recipients(*mission_world, *mission_id));
+        deliver_mission_indices(accounts, &missions, *mission_world, &recipients, text);
+    }
+    for (i, (mission_world, mission_id, group, text)) in group_msgs.iter().enumerate() {
+        let recipients = group_targets
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| missions.recipients_group(*mission_world, *mission_id, *group));
+        deliver_mission_indices(accounts, &missions, *mission_world, &recipients, text);
+    }
+}
+
+fn deliver_global_news(accounts: &mut HashMap<String, Account>, news: &[String]) {
+    if news.is_empty() {
+        return;
+    }
+    for text in news {
         for acc in accounts.values_mut() {
-            let Some(role) = acc.role.as_mut() else {
-                continue;
-            };
-            if (*mission_world == 0 || role.world == *mission_world)
-                && missions
-                    .directory
-                    .index_of_character(role.character_id)
-                    .is_some_and(|index| recipients.contains(&(index as u64)))
-            {
+            if let Some(role) = acc.role.as_mut() {
                 role.pending_msgs.push(text.clone());
                 role.stat_dirty = true;
             }
@@ -1287,6 +1364,10 @@ fn run_view_script(
 
 fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
     let mut pending_mission_msgs: Vec<(i32, i32, String)> = Vec::new();
+    let mut pending_mission_targets: Vec<Vec<u64>> = Vec::new();
+    let mut pending_group_msgs: Vec<(i32, i32, i32, String)> = Vec::new();
+    let mut pending_group_targets: Vec<Vec<u64>> = Vec::new();
+    let mut pending_global_news: Vec<String> = Vec::new();
     let mut pending_logout_rv: Vec<(String, i64, i32)> = Vec::new();
     refresh_target_views(&mut world.missions.lock().expect("missions"), accounts);
     for (acct_name, acc) in accounts.iter_mut() {
@@ -1326,6 +1407,10 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
             }
         };
         pending_mission_msgs.extend(outcome.mission_messages.iter().cloned());
+        pending_mission_targets.extend(outcome.mission_message_targets.iter().cloned());
+        pending_group_msgs.extend(outcome.mission_group_messages.iter().cloned());
+        pending_group_targets.extend(outcome.mission_group_targets.iter().cloned());
+        pending_global_news.extend(outcome.global_news.iter().cloned());
         role.world = pv.world;
         role.x = pv.x;
         role.y = pv.y;
@@ -1357,7 +1442,15 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
     }
     apply_target_writes(world, accounts);
     apply_logout_rv_writes(accounts, &pending_logout_rv);
-    deliver_mission_messages(world, accounts, &pending_mission_msgs);
+    deliver_mission_messages(
+        world,
+        accounts,
+        &pending_mission_msgs,
+        &pending_mission_targets,
+        &pending_group_msgs,
+        &pending_group_targets,
+    );
+    deliver_global_news(accounts, &pending_global_news);
 }
 
 fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, now: u64) {
@@ -1419,7 +1512,15 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
         };
         apply_world_effects(world, &mut outcome, now);
         apply_logout_rv_writes(accounts, &outcome.logout_rv_writes);
-        deliver_mission_messages(world, accounts, &outcome.mission_messages);
+        deliver_mission_messages(
+            world,
+            accounts,
+            &outcome.mission_messages,
+            &outcome.mission_message_targets,
+            &outcome.mission_group_messages,
+            &outcome.mission_group_targets,
+        );
+        deliver_global_news(accounts, &outcome.global_news);
     }
 }
 
@@ -1749,6 +1850,9 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 return_world: stats.return_pos.0,
                 return_x: stats.return_pos.1,
                 return_y: stats.return_pos.2,
+                lead_exp: stats.lead_exp,
+                lead_level: stats.lead_level,
+                repute: stats.repute,
                 event_items: stats.event_items.clone(),
             };
             match world.store.create_character(account_id, &snap) {
@@ -8933,6 +9037,235 @@ end\n",
         let before = with_role(&world, "obj4none", |r| state_sig(r));
         assert_eq!(command(&format!("obj {id}"), &mut s, &world), "fail not_interactive\n");
         with_role(&world, "obj4none", |r| assert!(state_sig(r) == before));
+    }
+
+
+    #[test]
+    fn songjin_world44_death_and_town_portal_use_ported_revive_points() {
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        {
+            let root = world.root.lock().expect("root");
+            let txt = root.read_text(r"\settings\RevivePos.ini").expect("RevivePos.ini");
+            crate::combat::register_revive_points(crate::combat::parse_revive_points(&txt));
+        }
+        assert_eq!(crate::combat::revive_point((44, 49)), Some((28352, 143968)));
+        assert_eq!(crate::combat::revive_point((44, 50)), Some((50720, 102880)));
+
+        let mut session = enter_role(&world, "sjrev", "SJRev");
+        with_role(&world, "sjrev", |r| {
+            r.world = 44;
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.rev_pos = (44, 49);
+            r.stats.fight_state = 1;
+            r.stats.life = 1;
+        });
+        let mut npcs = vec![NpcInstance {
+            id: 1,
+            world: 44,
+            template: 0,
+            name: "general".into(),
+            script: String::new(),
+            kind: 0,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: 31168,
+            spawn_y: 133512,
+            x: 31168,
+            y: 133512,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 4,
+            revive_ticks: 360,
+            has_drops: false,
+            state: NpcState::Stand,
+            aggro: Some("sjrev".into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+            resist: Default::default(),
+            poison: None,
+            cast_ai: None,
+        }];
+        let mut accounts = world.accounts.lock().expect("accounts");
+        for now in 1..=400u64 {
+            crate::combat::tick_npcs(
+                now,
+                &mut accounts,
+                &mut npcs,
+                &world.obstacles,
+                &world.loaded_worlds,
+                &world.safe_zones,
+                &world.player_tables,
+            );
+            if accounts
+                .get("sjrev")
+                .and_then(|a| a.role.as_ref())
+                .is_some_and(|r| r.pending_warp.is_some())
+            {
+                break;
+            }
+        }
+        let role = accounts["sjrev"].role.as_ref().expect("role");
+        assert_eq!(role.pending_warp, Some((44, 28352, 143968)), "death revives at [44] 49");
+        assert_eq!((role.world, role.x, role.y), (44, 28352, 143968));
+        assert_eq!(role.stats.rev_pos, (44, 49));
+        assert_eq!(role.stats.fight_state, 0);
+        assert_eq!(role.stats.life, role.stats.life_max);
+        assert!(role.save_pending);
+        drop(accounts);
+        let reply = command("npcs 28352 143968 600", &mut session, &world);
+        assert!(reply.contains("warp 44 28352 143968\n"), "{reply}");
+        assert!(reply.contains("msg Bạn bị trọng thương và đã hồi thành!"), "{reply}");
+
+        let mut s2 = enter_role(&world, "sjportal", "SJPortal");
+        let portal = world
+            .item_catalog
+            .make_town_portal(0, 4001)
+            .expect("TownPortal.txt row 0");
+        with_role(&world, "sjportal", |r| {
+            r.world = 44;
+            r.x = 31168;
+            r.y = 133472;
+            r.stats.fight_state = 1;
+            r.stats.rev_pos = (44, 50);
+            r.stats.bag.push(portal);
+        });
+        let out = command("use 4001", &mut s2, &world);
+        assert!(out.contains("warp 44 50720 102880\n"), "{out}");
+        assert!(out.ends_with("ok use 4001\n"), "{out}");
+        with_role(&world, "sjportal", |r| {
+            assert_eq!((r.world, r.x, r.y), (44, 50720, 102880), "[44] 50");
+            assert_eq!(r.stats.return_pos, (44, 31168, 133472));
+            assert_eq!(r.stats.fight_state, 0);
+            assert!(r.stats.bag.iter().all(|i| i.uid != 4001));
+        });
+    }
+
+    #[test]
+    fn songjin_general_death_rewards_both_winning_players_over_real_scripts() {
+        const DEATH: &str = r"\script\missions\宋金战场pk战\宋方大将死亡.lua";
+        let Some(mut world) = test_world() else { return };
+        load_real_worlds(&mut world, &[44]);
+        let _s1 = enter_role(&world, "wj1", "JinOne");
+        let _s2 = enter_role(&world, "wj2", "JinTwo");
+        let _s3 = enter_role(&world, "sl", "SongLoser");
+        for acct in ["wj1", "wj2", "sl"] {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = 31168;
+                r.y = 133472;
+                r.stats.cash = 0;
+                r.stats.lead_exp = 0;
+                r.stats.lead_level = 1;
+                r.stats.repute = 0;
+                r.stats.bag.clear();
+            });
+        }
+        with_role(&world, "wj1", |r| {
+            r.stats.tasks.insert(233, 2);
+        });
+        with_role(&world, "wj2", |r| {
+            r.stats.tasks.insert(233, 5);
+        });
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(44, 1, 1, 2);
+            missions.set_value(44, 1, 5, 1);
+            missions.set_value(44, 1, 6, 1);
+            let a = missions.directory.index_of_account("wj1").expect("wj1 index");
+            let b = missions.directory.index_of_account("wj2").expect("wj2 index");
+            let c = missions.directory.index_of_account("sl").expect("sl index");
+            missions.add_online_player(44, 1, a, 2);
+            missions.add_online_player(44, 1, b, 2);
+            missions.add_online_player(44, 1, c, 1);
+        }
+        let (outcome, snap) = run_role_script(&world, "wj1", DEATH, "OnDeath", None)
+            .expect("general death script");
+        with_role(&world, "wj1", |r| {
+            r.world = snap.world;
+            r.x = snap.x;
+            r.y = snap.y;
+            r.stats = snap.stats;
+            assert!(persist(&world, r));
+        });
+        assert!(!world.missions.lock().expect("missions").contains_mission(44, 1));
+        assert_eq!(outcome.mission_group_messages.len(), 1);
+        assert_eq!(outcome.global_news.len(), 1);
+        with_role(&world, "wj1", |r| {
+            assert_eq!(r.stats.cash, 5700, "winning group member gets Bonus 2700 + 3000");
+            assert_eq!(r.stats.lead_exp, 500);
+            assert_eq!(r.stats.repute, 3, "not top NPC killer");
+            assert!(r.stats.bag.is_empty());
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("Kết quả chiến dịch Tống Kim")),
+                "Msg2MSAll survives CloseMission via captured recipients: {:?}",
+                r.pending_msgs
+            );
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("Tốt quá!") && m.contains("JinOne")),
+                "Msg2MSGroup reaches winning group: {:?}",
+                r.pending_msgs
+            );
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("giết địch NPC cao nhất")),
+                "AddGlobalCountNews reaches caller: {:?}",
+                r.pending_msgs
+            );
+        });
+        assert!(
+            outcome.messages.iter().any(|m| m.contains("Chúc mừng phe bạn")),
+            "{:?}",
+            outcome.messages
+        );
+        assert!(
+            outcome
+                .global_news
+                .iter()
+                .any(|m| m.contains("giết địch NPC cao nhất") && m.contains("JinTwo")),
+            "{:?}",
+            outcome.global_news
+        );
+        with_role(&world, "wj2", |r| {
+            assert_eq!(r.stats.cash, 5700, "second winner is rewarded through target writes");
+            assert_eq!(r.stats.lead_exp, 500);
+            assert_eq!(r.stats.repute, 33, "top NPC killer gets +30 repute");
+            assert_eq!(r.stats.bag.len(), 1, "top NPC killer receives armor");
+            assert_eq!(r.stats.bag[0].detail, 2);
+            assert!(r.pending_msgs.iter().any(|m| m.contains("30 điểm danh vọng")));
+            assert!(r.pending_msgs.iter().any(|m| m.contains("Tốt quá!")), "group message to JinTwo");
+            assert!(r.pending_msgs.iter().any(|m| m.contains("giết địch NPC cao nhất")), "global news to JinTwo");
+        });
+        with_role(&world, "sl", |r| {
+            assert_eq!(r.stats.cash, 0, "losing group gets no WinBonus");
+            assert_eq!(r.stats.lead_exp, 0);
+            assert_eq!(r.stats.repute, 0);
+            assert!(r.stats.bag.is_empty());
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("Kết quả chiến dịch Tống Kim")),
+                "Msg2MSAll reaches loser"
+            );
+            assert!(
+                !r.pending_msgs.iter().any(|m| m.contains("Tốt quá!")),
+                "Msg2MSGroup must not reach losing group"
+            );
+            assert!(
+                r.pending_msgs.iter().any(|m| m.contains("giết địch NPC cao nhất")),
+                "AddGlobalCountNews reaches all online roles"
+            );
+        });
+        let row = {
+            let id = with_role(&world, "wj2", |r| r.character_id);
+            world.store.load_character(id).expect("load").expect("row")
+        };
+        assert_eq!((row.cash, row.lead_exp, row.lead_level, row.repute), (5700, 500, 2, 33));
+        assert_eq!(row.bag.len(), 1, "WinBonus rewards are persisted");
     }
 
 }

@@ -2072,6 +2072,8 @@ mod tests {
         let pts = parse_revive_points(&txt);
         assert_eq!(pts.get(&(25, 15)), Some(&(128896, 165856)));
         assert_eq!(pts.get(&(53, 19)), Some(&(52032, 101696)));
+        assert_eq!(pts.get(&(44, 49)), Some(&(28352, 143968)), "world 44 Song camp");
+        assert_eq!(pts.get(&(44, 50)), Some(&(50720, 102880)), "world 44 Jin camp");
         assert_eq!(pts.get(&(53, 0)), None, "default rev_pos (53,0) is not a real revive point");
     }
 
