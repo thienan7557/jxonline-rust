@@ -437,22 +437,19 @@ pub fn serve(
             tick_role_timers(&world, &mut accounts, now);
             tick_mission_timers(&world, &mut accounts, now);
             let (poison_kills, player_deaths) = tick_world_npcs_with_deaths(&world, &mut accounts, now);
-            drop(accounts);
-            settle_player_deaths(&world, player_deaths, now);
-            settle_poison_kills(&world, poison_kills, now);
-            {
-                let mut accounts = world.accounts.lock().expect("accounts");
-                for acc in accounts.values_mut() {
-                    if let Some(role) = acc.role.as_mut() {
-                        if role.save_pending {
-                            match world.store.save_core(&snapshot(role, now)) {
-                                Ok(()) => role.save_pending = false,
-                                Err(e) => eprintln!("save character {}: {e}", role.name),
-                            }
+            settle_player_deaths(&world, &mut accounts, player_deaths, now);
+            settle_poison_kills(&world, &mut accounts, poison_kills, now);
+            for acc in accounts.values_mut() {
+                if let Some(role) = acc.role.as_mut() {
+                    if role.save_pending {
+                        match world.store.save_core(&snapshot(role, now)) {
+                            Ok(()) => role.save_pending = false,
+                            Err(e) => eprintln!("save character {}: {e}", role.name),
                         }
                     }
                 }
             }
+            drop(accounts);
             if now % 90 == 0 {
                 let mut ground = world.ground_items.lock().expect("ground_items");
                 ground.retain(|g| now.saturating_sub(g.spawned_tick) <= 18 * 180);
@@ -597,21 +594,24 @@ fn tick_world_npcs(world: &World, accounts: &mut HashMap<String, Account>, now: 
 /// death position/state, then performs the normal revive warp. Mirrors `KNpc::OnDeath`
 /// (`shared/Core/Src/KNpc.cpp:1026-1085`): `ExecuteScript(deathScript, "OnDeath", launcher)`
 /// runs before `DoRevive()`.
-fn settle_player_deaths(world: &World, deaths: Vec<PlayerDeath>, now: u64) {
+fn settle_player_deaths(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    deaths: Vec<PlayerDeath>,
+    now: u64,
+) {
     for death in deaths {
-        let script = {
-            let accounts = world.accounts.lock().expect("accounts");
-            accounts
-                .get(&death.account)
-                .and_then(|a| a.role.as_ref())
-                .filter(|r| r.character_id == death.character_id)
-                .map(|r| r.stats.death_script.clone())
-                .unwrap_or_default()
-        };
+        let script = accounts
+            .get(&death.account)
+            .and_then(|a| a.role.as_ref())
+            .filter(|r| r.character_id == death.character_id)
+            .map(|r| r.stats.death_script.clone())
+            .unwrap_or_default();
         let mut script_result = None;
         if !script.trim().is_empty() {
-            match run_role_script(
+            match run_role_script_locked(
                 world,
+                accounts,
                 &death.account,
                 &script,
                 "OnDeath",
@@ -624,7 +624,6 @@ fn settle_player_deaths(world: &World, deaths: Vec<PlayerDeath>, now: u64) {
                 ),
             }
         }
-        let mut accounts = world.accounts.lock().expect("accounts");
         let Some(role) = accounts
             .get_mut(&death.account)
             .and_then(|a| a.role.as_mut())
@@ -730,20 +729,22 @@ fn spawn_kill_drops(
 }
 
 /// Rewards deaths caused by poison ticks like a direct kill, for the character that last
-/// applied the poison. Must be called without holding `accounts` or `npcs`.
-fn settle_poison_kills(world: &World, kills: Vec<PoisonKill>, now: u64) {
+/// applied the poison. Must be called without holding `npcs`.
+fn settle_poison_kills(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    kills: Vec<PoisonKill>,
+    now: u64,
+) {
     for kill in kills {
-        let prev_temps = {
-            let accounts = world.accounts.lock().expect("accounts");
-            accounts
-                .get(&kill.account)
-                .and_then(|a| a.role.as_ref())
-                .filter(|r| r.character_id == kill.character_id)
-                .map(|r| kill_temps(&r.stats))
-        };
+        let prev_temps = accounts
+            .get(&kill.account)
+            .and_then(|a| a.role.as_ref())
+            .filter(|r| r.character_id == kill.character_id)
+            .map(|r| kill_temps(&r.stats));
         let mut script_result = None;
         if prev_temps.is_some() && !kill.script.is_empty() {
-            match run_role_script(world, &kill.account, &kill.script, "OnDeath", None) {
+            match run_role_script_locked(world, accounts, &kill.account, &kill.script, "OnDeath", None) {
                 Ok(result) => script_result = Some(result),
                 Err(e) => eprintln!("OnDeath {} after poison kill of npc {}: {e}", kill.script, kill.npc_id),
             }
@@ -754,7 +755,6 @@ fn settle_poison_kills(world: &World, kills: Vec<PoisonKill>, now: u64) {
         let Some(prev_temps) = prev_temps else {
             continue;
         };
-        let mut accounts = world.accounts.lock().expect("accounts");
         let Some(role) = accounts
             .get_mut(&kill.account)
             .and_then(|a| a.role.as_mut())
@@ -1268,6 +1268,63 @@ fn run_role_script(
             &outcome.mission_group_targets,
         );
         deliver_global_news(&mut accounts, &outcome.global_news);
+    }
+    Ok((
+        outcome,
+        RoleSnapshot {
+            world: pv.world,
+            x: pv.x,
+            y: pv.y,
+            stats: pv.stats,
+        },
+    ))
+}
+
+fn run_role_script_locked(
+    world: &World,
+    accounts: &mut HashMap<String, Account>,
+    acct_name: &str,
+    script: &str,
+    func: &str,
+    sel: Option<i32>,
+) -> Result<(ScriptOutcome, RoleSnapshot), String> {
+    let mut pv = {
+        let role = accounts
+            .get(acct_name)
+            .and_then(|a| a.role.as_ref())
+            .ok_or_else(|| "enter first".to_string())?;
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.bind_player(acct_name, role.character_id, &role.name);
+            refresh_target_views(&mut missions, accounts);
+        }
+        ScriptPlayerView {
+            name: role.name.clone(),
+            world: role.world,
+            x: role.x,
+            y: role.y,
+            stats: role.stats.clone(),
+            now: world.frames.load(Ordering::Relaxed),
+        }
+    };
+    let result = run_view_script(world, &mut pv, script, func, sel);
+    apply_target_writes(world, accounts);
+    let outcome = result?;
+    if !outcome.mission_messages.is_empty()
+        || !outcome.mission_group_messages.is_empty()
+        || !outcome.logout_rv_writes.is_empty()
+        || !outcome.global_news.is_empty()
+    {
+        apply_logout_rv_writes(accounts, &outcome.logout_rv_writes);
+        deliver_mission_messages(
+            world,
+            accounts,
+            &outcome.mission_messages,
+            &outcome.mission_message_targets,
+            &outcome.mission_group_messages,
+            &outcome.mission_group_targets,
+        );
+        deliver_global_news(accounts, &outcome.global_news);
     }
     Ok((
         outcome,
@@ -4691,11 +4748,10 @@ mod tests {
     fn combat2_tick(world: &World, now: u64) -> i32 {
         let before = combat2_hp(world);
         world.frames.store(now, Ordering::Relaxed);
-        let kills = {
-            let mut accounts = world.accounts.lock().expect("accounts");
-            tick_world_npcs(world, &mut accounts, now)
-        };
-        settle_poison_kills(world, kills, now);
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let kills = tick_world_npcs(world, &mut accounts, now);
+        settle_poison_kills(world, &mut accounts, kills, now);
+        drop(accounts);
         before - combat2_hp(world)
     }
 
@@ -10228,7 +10284,10 @@ end\n",
             assert_eq!(r.stats.tasks.get(&251), None, "outsider death script did not run");
         });
 
-        settle_player_deaths(&world, deaths, 1000);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            settle_player_deaths(&world, &mut accounts, deaths, 1000);
+        }
         {
             let missions = world.missions.lock().expect("missions");
             assert_eq!(missions.get_value(44, 1, 1), 2, "mission state remains battle");
@@ -10316,7 +10375,10 @@ end\n",
         assert_eq!(deaths.len(), 1);
         assert_eq!(deaths[0].account, "sjsong");
         assert_eq!(deaths[0].killer_npc_id, 201);
-        settle_player_deaths(&world, deaths, 1100);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            settle_player_deaths(&world, &mut accounts, deaths, 1100);
+        }
         {
             let missions = world.missions.lock().expect("missions");
             assert_eq!(missions.get_value(44, 1, 4), 2, "second Song death increments");
@@ -10413,5 +10475,89 @@ end\n",
         with_role(&world, "sjt4out", |r| {
             assert_eq!(r.stats.death_script, SONG_DEATH, "outside mission player untouched by GameOver loop")
         });
+    }
+
+    #[test]
+    fn death_script_settle_holds_accounts_lock_until_revive_completes() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-death-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("script dir");
+        let gate = dir.join("entered");
+        let release = dir.join("release");
+        let gate_lua = gate.display().to_string().replace('\\', "\\\\");
+        let release_lua = release.display().to_string().replace('\\', "\\\\");
+        std::fs::write(
+            dir.join("script").join("racedeath.lua"),
+            format!(
+                "function OnDeath()\n\
+                 local f = io.open('{gate_lua}', 'w')\n\
+                 if f then f:write('1'); f:close() end\n\
+                 local stop = os.time() + 10\n\
+                 while true do\n\
+                   local g = io.open('{release_lua}', 'r')\n\
+                   if g then g:close(); break end\n\
+                   if os.time() > stop then break end\n\
+                 end\n\
+                 SetTask(251, 1)\n\
+                 end\n"
+            ),
+        )
+        .expect("write death script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        let _session = enter_role(&world, "race", "Race");
+        let id = with_role(&world, "race", |r| {
+            r.stats.death_script = r"\script\racedeath.lua".into();
+            r.stats.life = 0;
+            r.character_id
+        });
+        let death = PlayerDeath {
+            account: "race".into(),
+            character_id: id,
+            killer_npc_id: 0,
+        };
+        let world = Arc::new(world);
+        let settle_world = Arc::clone(&world);
+        let settle = thread::spawn(move || {
+            let mut accounts = settle_world.accounts.lock().expect("accounts");
+            settle_player_deaths(&settle_world, &mut accounts, vec![death], 1000);
+            drop(accounts);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !gate.exists() {
+            assert!(Instant::now() < deadline, "OnDeath did not start");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut acquired_during_script = false;
+        let probe_deadline = Instant::now() + Duration::from_millis(50);
+        while Instant::now() < probe_deadline {
+            if let Ok(mut accounts) = world.accounts.try_lock() {
+                acquired_during_script = true;
+                if let Some(role) = accounts.get_mut("race").and_then(|a| a.role.as_mut()) {
+                    role.stats.tasks.insert(999, 1);
+                }
+                drop(accounts);
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        std::fs::write(&release, "1").expect("release");
+        settle.join().expect("settle thread");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !acquired_during_script,
+            "accounts lock must stay held while OnDeath runs"
+        );
+        let (life, life_max, task251, task999) = with_role(&world, "race", |r| {
+            (
+                r.stats.life,
+                r.stats.life_max,
+                r.stats.tasks.get(&251).copied(),
+                r.stats.tasks.get(&999).copied(),
+            )
+        });
+        assert_eq!(life, life_max, "role revived after settle");
+        assert_eq!(task251, Some(1), "OnDeath script ran");
+        assert_eq!(task999, None, "client mutation could not interleave");
     }
 }
