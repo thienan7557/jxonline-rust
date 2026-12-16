@@ -1421,7 +1421,12 @@ struct RoleSnapshot {
 }
 
 fn apply_role_snapshot(role: &mut Role, snap: RoleSnapshot, outcome: &ScriptOutcome) {
-    if !(role.pending_warp.is_some() && outcome.warped.is_none()) {
+    if outcome.warped.is_some() {
+        role.world = snap.world;
+        role.x = snap.x;
+        role.y = snap.y;
+        role.pending_warp = None;
+    } else if role.pending_warp.is_none() {
         role.world = snap.world;
         role.x = snap.x;
         role.y = snap.y;
@@ -7402,6 +7407,14 @@ end\n",
                 (53, 50432, 100864),
                 "a script warp result still overwrites position"
             );
+            assert!(
+                role.pending_warp.is_none(),
+                "a script warp clears the stale pending warp target"
+            );
+            let mut out = String::new();
+            flush_pending(role, &world.player_tables, &mut out);
+            assert!(!out.contains("warp "), "stale warp must not replay: {out}");
+            assert_eq!((role.world, role.x, role.y), (53, 50432, 100864));
         });
     }
 

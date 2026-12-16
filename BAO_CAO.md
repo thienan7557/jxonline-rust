@@ -2829,3 +2829,15 @@ Lifecycle:
 - `lua_vm::tests::set_fight_state_normalizes_to_bool_and_set_cur_camp_rejects_negative_caller`: `SetFightState(2) -> 1`, `(0) -> 0`, `(-3) -> 1` (cả caller lẫn target write); `SetCurCamp(-1)` không đổi camp ở cả caller lẫn nhánh đích, `SetCurCamp(3)` vẫn ghi.
 
 Commit local-only, chưa push.
+
+## M-mgr3-fix2 — đóng 2 MINOR còn lại của M-mgr3
+
+- **Warp cũ phát lại sau khi script tự warp** (`listen.rs::apply_role_snapshot`): nhánh `outcome.warped.is_some()` xoá thêm `role.pending_warp = None`; trước đây `pending_warp` cũ (ví dụ đích từ tick mission tới world 44) còn treo, `flush_pending` sau đó phát `warp 44 …` cũ dù server/DB đã ở vị trí script. Nhánh `pending_warp.is_some() && warped.is_none()` giữ nguyên hành vi M-mgr3-fix.
+- **`SetFightState` đọc số thực** (`lua_vm.rs::cb_set_fight_state`): đổi `tointegerx` sang `lua_tonumberx != 0.0`, khớp `Lua_ValueToNumber(L,1) != 0` (`lua_tonumber` của gốc, `ScriptFuns.cpp:3252`); `SetFightState(0.5)`/`(-0.5)` → 1; `2/0/-3` giữ nguyên; `nil`/không đối số vẫn thành 0.
+
+### Test
+
+- `listen::tests::pending_warp_is_not_overwritten_by_a_stale_role_script_snapshot`: thêm ca role đang có `pending_warp = Some((44,10,20))`, áp snapshot với `outcome.warped = Some((53,50432,100864))` → vị trí theo script, `pending_warp == None`, `flush_pending` sau đó không phát dòng `warp` cũ.
+- `lua_vm::tests::set_fight_state_normalizes_to_bool_and_set_cur_camp_rejects_negative_caller`: thêm `SetFightState(0.5) -> 1`, `SetFightState(-0.5) -> 1`, `SetFightState(nil) -> 0`, `SetFightState() -> 0`; các ca `2/0/-3` và `SetCurCamp` giữ nguyên xanh.
+
+Commit local-only, chưa push.

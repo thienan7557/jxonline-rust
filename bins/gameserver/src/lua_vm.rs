@@ -1595,7 +1595,7 @@ lua_cb!(cb_get_fight_state, |ctx, lib, l| {
 });
 
 lua_cb!(cb_set_fight_state, |ctx, lib, l| {
-    let value = i32::from((lib.tointegerx)(l, 1, ptr::null_mut()) != 0);
+    let value = i32::from((lib.tonumberx)(l, 1, ptr::null_mut()) != 0.0);
     match script_target(ctx, l) {
         ScriptTarget::Caller => ctx.player.stats.fight_state = value,
         ScriptTarget::Other { account, character_id, .. } => {
@@ -5799,6 +5799,10 @@ mod tests {
             "mgr3-fix",
             "",
             "function fight(v)\nSetFightState(v)\nend\n\
+             function fightHalf()\nSetFightState(0.5)\nend\n\
+             function fightNegHalf()\nSetFightState(-0.5)\nend\n\
+             function fightNil()\nSetFightState(nil)\nend\n\
+             function fightNoArg()\nSetFightState()\nend\n\
              function enemyFight(v)\nPlayerIndex = 2\nSetFightState(v)\nend\n\
              function callerCamp(v)\nSetCurCamp(v)\nend\n\
              function enemyCamp(v)\nPlayerIndex = 2\nSetCurCamp(v)\nend\n",
@@ -5818,6 +5822,18 @@ mod tests {
         assert_eq!(a.stats.fight_state, 0, "SetFightState(0) -> 0");
         mgr_run(&root, &tables, &mut missions, &mut a, script, "fight", Some(-3));
         assert_eq!(a.stats.fight_state, 1, "SetFightState(-3) -> 1");
+        a.stats.fight_state = 0;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fightHalf", None);
+        assert_eq!(a.stats.fight_state, 1, "SetFightState(0.5) -> 1");
+        a.stats.fight_state = 0;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fightNegHalf", None);
+        assert_eq!(a.stats.fight_state, 1, "SetFightState(-0.5) -> 1");
+        a.stats.fight_state = 1;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fightNil", None);
+        assert_eq!(a.stats.fight_state, 0, "SetFightState(nil) -> 0");
+        a.stats.fight_state = 1;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fightNoArg", None);
+        assert_eq!(a.stats.fight_state, 0, "SetFightState() -> 0");
 
         mgr_run(&root, &tables, &mut missions, &mut a, script, "enemyFight", Some(7));
         assert_eq!(
