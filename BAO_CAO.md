@@ -2635,3 +2635,76 @@ Căn cứ trong `original-jxonline-minhphung/shared/`:
 - Gốc trả ô đã xoá về free list và cấp lại (`KLinkArrayTemplate.h:57`), nên ô cũ có thể bị player sau ghi đè; Rust không tái dùng slot. Hệ quả: tombstone tích luỹ tới khi mission bị đóng, và không có trần `MAX_PLAYER` cho số bản ghi.
 
 Commit local-only, chưa push.
+
+## M-combat5 — quái cast kỹ năng nguyên tố/độc lên người chơi
+
+Đóng điểm "Chưa áp dụng" của M-combat4: kháng băng/lửa/lôi/độc của người chơi nay có điểm áp. Phạm vi: template quái có chiêu nguyên tố hoặc độc trong `NpcS.txt`; template khác không đổi.
+
+### Ngữ nghĩa gốc đã chốt (trước khi code)
+
+Trích `original-jxonline-minhphung/server/LINUX/Core/` (số dòng C++ theo file đã chuyển GBK → UTF-8).
+
+| Điểm | Gốc | Vị trí |
+|---|---|---|
+| Chiêu của quái | `Skill1..4` là **tên** chiêu (tra `SkillName` trong `Skills.txt`, dòng khớp đầu tiên), `Level1..4` là tham số `b\|k` qua `GetNpcLevelData` = `floor(k·npcLevel + b)`; cấp 0 ⇒ slot trống. Cấp chiêu tối đa 64 (`MAX_SKILLLEVEL`), không kẹp theo `MaxLevel` | `KNpcTemplate.cpp` `InitNpcLevelData`, `SkillString2Id`; `KSkillList.cpp::SetNpcSkill`; `KSkillManager.h::GetSkill` |
+| Chọn chiêu | `AIMode` 1/4: `g_Random(100)` so luỹ tiến với `AIParam2..5` cho slot 1..4. `AIMode` 2/3/5/6: so với `AIParam5..7` cho slot 2..4 (slot 1 dành cho nhánh máu thấp). Phần dư: đứng chờ | `KNpcAI.cpp::ProcessAIType01..06` |
+| Ngoài tầm mọi chiêu | khoảng cách > `AttackRadius` lớn nhất trong 4 slot ⇒ không chọn chiêu, tiến lại | `KNpc.cpp::LoadDataFromTemplate` (`m_AiParam[MAX_AI_PARAM-1]`), `KNpcAI.cpp` |
+| Điều kiện cast | `distance <= AttackRadius` của chiêu đã chọn **và** `VisionRadius > distance`; không thì đi tới | `KNpcAI.cpp::FollowAttack`, `InEyeshot` |
+| Nhịp | AI chạy mỗi `AIMaxTime` = 25 frame (`NpcS.txt` không có cột này, mặc định 25); hành động dài `CastSpeed` frame (`AttackSpeed` nếu `IsPhysical`), cả hai = 25; `TimePerCast` (0 hoặc 2) là cooldown riêng của chiêu. Hiệu dụng `max(25, frame hành động, TimePerCast)` = **25 frame** | `KNpcAI.cpp::Activate`, `KNpc.cpp::DoOrdinSkill`, `OnSkill`, `KSkillList.cpp::CanCast` |
+| Mana | quái không trả mana (`m_Kind != kind_player \|\| Cost(...)`) | `KNpc.cpp::DoSkill` |
+| Trúng/trượt | chỉ roll `CheckHitTarget(AR quái, phòng thủ người chơi)` khi `IsUseAR = 1` (238, 242); 88, 200, 233, 236, 239, 240 luôn trúng | `KMissle.cpp::ProcessDamage`, `KNpc.cpp::ReceiveDamage` |
+| Packet | cùng `AppendSkillEffect` với người chơi: `physicsenhance_p` scale `min_dmg..max_dmg` của quái, các `*damage_v` lấy từ `GetSkillLevelData` của chính script chiêu; quái không có damage hệ cộng thêm (`RestoreNpcBaseInfo` memset 0) | `KNpc.cpp::AppendSkillEffect` |
+| Kháng | người chơi là `KNpc`, cùng `CalcDamage`: từng packet qua kháng hệ tương ứng, `d·(100−res)/100` | `KNpc.cpp::CalcDamage` |
+| Độc lên người chơi | cùng `ReceiveDamage`/`ProcessState` với quái: packet gây ngay `nValue[0]`, thời lượng `nValue[1]`, chu kỳ `nValue[2]`, trúng lại trộn như M-combat2, **mỗi tick qua kháng độc của người chơi** | `KNpc.cpp::ReceiveDamage`, `ProcessState` |
+| Chết / hồi sinh | hồi sinh gọi `ClearNormalState`, xoá `m_PoisonState` | `KNpc.cpp::ClearNormalState` |
+
+### Nguồn dữ liệu
+
+Kiểm kê spawn thật của các world đang nạp: **20 template, 1524 instance** kind 0 có chiêu nguyên tố/độc chọn được.
+
+| Template `NpcS` | Chiêu | Tầm | Packet (script trong `data/server/script/skill/`) | AR |
+|---|---|---:|---|---|
+| 20–23 (các loại 蟒蛇) | 200 吐毒水 | 180 | độc `(2+lv, 300, 10)` — `special/毒攻击.lua` | không |
+| 149, 161, 163, 164 | 233 残阳如血npc | 270 | lửa `1+8lv .. 11+15lv` — `npc/残阳如血.lua` | không |
+| 141, 142 | 240 霹雳弹npc | 320 | lửa `1+6lv .. 10+16lv` — `npc/霹雳弹.lua` | không |
+| 157, 158, 166, 168 | 242 斩龙诀npc | 72 | vật lý `+(5+2lv)%` và lửa `6+3lv` — `npc/斩龙决.lua` | có |
+| 159, 160 | 238 惊雷斩npc | 72 | vật lý `+(5+2lv)%` và lôi `7+6lv` — `npc/惊雷斩.lua` | có |
+| 146 | 239 怒雷指npc | 400 | lôi `8lv .. 10+15lv` — `npc/怒雷指.lua` | không |
+| 155, 156 | 236 风花雪月npc | 360 | băng `10+8lv .. 40+20lv` — `npc/风云突起.lua` | không |
+| 412 战斗尼姑 | 88 不灭不绝 | 360 | vật lý `+(75+floor(8.5lv))%` và băng `10+lv` — `emei/不灭不绝.lua` | không |
+
+Không có danh sách template/skill id trong code: điều kiện là dữ liệu (`SkillStyle 0`, `BaseSkill 1`, một missile, `MisslesForm 1`, không event, có `colddamage_v`/`firedamage_v`/`lightingdamage_v`/`poisondamage_v`) và slot đó có xác suất > 0. `deadlystrike_p` của 88 không vào damage (gốc chỉ cộng vào `m_CurrentDeadlyStrike`, không nơi nào đọc).
+
+### Triển khai
+
+- `combat.rs::load_npc_skills` tiền tính `GetSkillLevelData` cấp 1..64 cho chiêu quái, dùng chung `eval_skill_level_script` + `build_skill_effects` với chiêu người chơi. `NpcTemplateTable::caster` giải slot theo cấp quái lúc dựng NPC (cả `build_npcs` và `build_dynamic_npc`) vào `NpcInstance.cast_ai`; quái không có chiêu loại này có `cast_ai = None` và đi đúng nhánh cũ.
+- `combat.rs::tick_npcs`: quái có `cast_ai` roll slot mỗi 25 frame (RNG tất định theo frame + id). Slot chiêu ⇒ `skill_formula_damage(effect, min_dmg, max_dmg, kháng người chơi, seed)`; slot vật lý ⇒ đòn đánh thường sẵn có (tầm 112, 22 frame); slot trống ⇒ đứng.
+- Điểm áp kháng: `combat.rs::player_resist` (năm hệ từ `resistances()`), dùng cho packet lúc trúng và cho từng tick độc.
+- Đòn thường và đòn chiêu dùng chung `combat.rs::hit_role` (trừ HP, `phit`, `stat_dirty`, chết) và `revive_role` (rev_pos, `save_pending`, xoá độc) tách ra từ nhánh cũ.
+- `Role.poison: Option<PlayerPoison>`, chỉ runtime; tick ở đầu `tick_npcs` bằng cùng quy tắc `(expires_at - now) % chu_kỳ == 0` với độc trên quái. Chết do độc đi qua `revive_role`, không rơi đồ.
+- Client không sửa, format dòng không đổi: chiêu và tick độc dùng `phit <npc_id> <damage>`, trượt dùng `pmiss <npc_id>`.
+
+### Test chứng minh (số tính tay)
+
+Nhân vật mẫu: Mộc cấp 20 trần trụi, kháng (vật lý, băng, lôi, lửa, độc) = (−3, 0, 5, 0, 0).
+
+- `combat::tests::monster_skill_slots_radius_period_and_formulas_come_from_real_data`: 山贼01 (163) cấp 20 ⇒ 233 cấp `floor(1+0.2·20)` = 5, lửa 41..86, tầm 270, nhịp 25, roll 0..59 cast / 60..99 chờ. Thêm 20 lv15 (độc 3/300/10), 158 lv40 (242 cấp 9: +23%, lửa 33), 146 lv30 (239 cấp 7: lôi 56..115), 155 lv90 (236 cấp 19: băng 162..420), 412 lv20 (88 cấp 4: +109%, băng 14), 149 (slot trộn vật lý/lửa).
+- `combat::tests::only_templates_with_elemental_or_poison_slots_get_a_cast_ai`: đủ 20 template trên có `cast_ai`; 东北虎/白虎/金钱豹/狐狸/蜘蛛/练功木桩 không có.
+- `listen::tests::monster_fire_skill_is_reduced_by_player_fire_resistance_over_protocol`: 8 frame, `r ∈ [41,86)`: kháng lửa 0 mất `r`; `equip` đai dòng 102 = 20 mất `r·80/100`.
+- `listen::tests::monster_light_and_mixed_skills_use_each_player_resistance_over_protocol`: 239 lên kháng lôi +5 mất `r·95/100`, `r ∈ [56,115)`; 242 lv9 với quái 200..400 mất `p·103/100 + 33` (vật lý kháng −3, `p` roll trên 246..492; lửa kháng 0); AR 0 ⇒ `pmiss`, mất 0.
+- `listen::tests::monster_does_not_cast_out_of_range_when_idle_or_on_cooldown_over_protocol`: 233 ở khoảng cách 271 không cast, 270 cast; roll ≥ 60 không cast; sau một lần cast, +1..+24 không mất máu, +25 cast lại; `phit` có trong reply `npcs`.
+- `listen::tests::monster_poison_ticks_on_player_merges_resists_and_expires_over_protocol`: 200 lv1 mất 3 lúc trúng rồi 3 tại +10,+20,…,+300 và dừng tới +400; trúng lại ở +55 (còn 245) ⇒ 6/tick, chu kỳ 10, còn 272: tick tại +2,+12,…,+272; đai dòng 101 = 40 ⇒ `3·60/100` = 1 lúc trúng và 1 mỗi tick.
+- `listen::tests::monster_poison_death_revives_player_like_a_hit_death_over_protocol`: còn 3 máu, tick +10 ⇒ warp hồi sinh, đầy máu, `fight_state` 0, hết độc, `save_pending`, không có đồ rơi.
+- Hồi quy: không sửa kỳ vọng nào của test cũ (chỉ thêm `poison: None` / `cast_ai: None` vào các struct literal trong test).
+
+### Chưa làm và lý do
+
+- **Nhánh máu thấp** của `AIMode` 2/3/5/6 (tự hồi máu bằng 101 治疗术, bỏ chạy, AI3 dùng slot 1): engine chưa có NPC tự buff và chưa có flee. Quái máu thấp vẫn chọn chiêu như nhánh thường.
+- **Tuần tra/chờ theo xác suất khi ngoài tầm** (`AIParam` 6..9), `ActiveRadius`, tự tìm địch của AI chủ động: giữ aggro và leash 550 hiện có của engine.
+- **Missile**: damage áp ngay ở frame cast lên đúng mục tiêu aggro; chưa mô phỏng `WaitTime`, frame ra đòn, đường bay, né bằng di chuyển, `CollidRange`/AoE.
+- **Chiêu nhiều missile hoặc form khác** (50 của 战场宋弓兵, 102 của 雪怪): cần mô phỏng số viên trúng, không bật. Các template này không spawn tĩnh trong world đang nạp; 234, 237, 241, 85 cũng không có spawn tĩnh (234/237/241/85 qua cùng bộ lọc nên sẽ cast nếu script `AddNpc`).
+- **Chiêu vật lý tầm xa không nguyên tố** (196, 197, 198, 235…): ngoài phạm vi, giữ đòn thường.
+- Đóng băng (`colddamage_v.nValue[1]` của các chiêu trên đều 0), `PoisonTimeReducePercent`, giáp hệ, mana shield, phản damage.
+- Độc trên người chơi không lưu DB: thoát ra vào lại là hết.
+
+Commit local-only, chưa push.

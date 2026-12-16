@@ -55,6 +55,7 @@ pub(crate) struct Role {
     pub character_id: i64,
     pub account_id: i64,
     pub save_pending: bool,
+    pub poison: Option<crate::combat::PlayerPoison>,
 }
 
 pub(crate) struct Account {
@@ -780,6 +781,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
         character_id: row.id,
         account_id: row.account_id,
         save_pending: false,
+        poison: None,
     };
     let _ = sync_zone_fight_state(&world.safe_zones, &mut role);
     role.stat_dirty = false;
@@ -3882,6 +3884,7 @@ mod tests {
             next_patrol_tick: 0,
             resist: Default::default(),
             poison: None,
+            cast_ai: None,
         }
     }
 
@@ -4420,6 +4423,289 @@ mod tests {
         for &(frame, raw) in &frames {
             assert_eq!(hit(&mut session, frame), raw * 103 / 100);
         }
+    }
+
+    fn place_caster(world: &World, name: &str, template: i32, level: i32) {
+        assert_eq!(world.npc_templates.find_by_name(name), Some(template));
+        let mut npc = {
+            let root = world.root.lock().expect("root");
+            build_dynamic_npc(COMBAT2_NPC, template, level, 53, 50432, 100864, &root, &world.npc_templates)
+                .expect("template npc")
+        };
+        assert!(npc.cast_ai.is_some(), "{name}");
+        npc.ar = 100_000;
+        npc.min_dmg = 200;
+        npc.max_dmg = 400;
+        npc.walk_speed = 0;
+        npc.has_drops = false;
+        npc.script = String::new();
+        let mut npcs = world.npcs.lock().expect("npcs");
+        npcs.clear();
+        npcs.push(npc);
+    }
+
+    fn combat5_arm(world: &World, acct: &str, dist: i32) {
+        let mut npcs = world.npcs.lock().expect("npcs");
+        let npc = &mut npcs[0];
+        npc.state = crate::combat::NpcState::Stand;
+        npc.x = npc.spawn_x;
+        npc.y = npc.spawn_y;
+        npc.aggro = Some(acct.into());
+        npc.next_attack_tick = 0;
+        npc.cast_ai.as_mut().expect("caster").next_ai_tick = 0;
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let role = accounts.get_mut(acct).and_then(|a| a.role.as_mut()).expect("role");
+        role.world = 53;
+        role.x = 50432 + dist;
+        role.y = 100864;
+        role.poison = None;
+        role.stats.fight_state = 1;
+        role.stats.life_max = 1_000_000;
+        role.stats.life = 500_000;
+        role.pending_events.clear();
+    }
+
+    fn combat5_tick(world: &World, acct: &str, frame: u64) -> (i32, Vec<String>) {
+        world.frames.store(frame, Ordering::Relaxed);
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let before = accounts[acct].role.as_ref().unwrap().stats.life;
+        tick_world_npcs(world, &mut accounts, frame);
+        let role = accounts.get_mut(acct).and_then(|a| a.role.as_mut()).expect("role");
+        let events = role
+            .pending_events
+            .drain(..)
+            .filter(|e| e.starts_with("phit ") || e.starts_with("pmiss "))
+            .collect();
+        (before - role.stats.life, events)
+    }
+
+    fn combat5_cast_frames() -> impl Iterator<Item = u64> {
+        (100u64..).filter(|f| crate::combat::npc_ai_roll(*f, COMBAT2_NPC) < 60)
+    }
+
+    fn combat5_belt(world: &World, acct: &str, uid: u32, attr_id: u16, val: i32) {
+        let idx = world
+            .item_catalog
+            .templates
+            .iter()
+            .position(|t| t.detail == 6 && t.level == 1 && t.req_sex != Some(1))
+            .expect("tier 1 belt");
+        let mut belt = world.item_catalog.make_shop_item(idx, uid, 3).expect("belt");
+        belt.req_level = 1;
+        belt.magic = vec![
+            crate::item::MagicLine { attr_id: 85, val: 0 },
+            crate::item::MagicLine { attr_id, val },
+        ];
+        let mut accounts = world.accounts.lock().expect("accounts");
+        let role = accounts.get_mut(acct).and_then(|a| a.role.as_mut()).expect("role");
+        role.stats.bag.push(belt);
+    }
+
+    fn combat5_resists(world: &World, acct: &str) -> (i32, i32, i32, i32, i32) {
+        let accounts = world.accounts.lock().expect("accounts");
+        accounts[acct].role.as_ref().unwrap().stats.resistances(&world.player_tables)
+    }
+
+    #[test]
+    fn monster_fire_skill_is_reduced_by_player_fire_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "mf", &[], false);
+        place_caster(&world, "山贼01", 163, 20);
+        let frames: Vec<u64> = combat5_cast_frames().take(8).collect();
+        let raw = |frame: u64| {
+            let raw = damage_roll(41, 86, frame ^ ((COMBAT2_NPC as u64) << 16) ^ 0x55AA);
+            assert!((41..86).contains(&raw));
+            raw
+        };
+        assert_eq!(combat5_resists(&world, "mf"), (-3, 0, 5, 0, 0));
+        for &frame in &frames {
+            combat5_arm(&world, "mf", 200);
+            let lost = raw(frame);
+            assert_eq!(combat5_tick(&world, "mf", frame), (lost, vec![format!("phit {COMBAT2_NPC} {lost}")]));
+        }
+
+        combat5_belt(&world, "mf", 900_301, 102, 20);
+        let out = command("equip 900301", &mut session, &world);
+        assert!(out.contains("ok equip 900301"), "{out}");
+        assert_eq!(combat5_resists(&world, "mf"), (-3, 0, 5, 20, 0));
+        for &frame in &frames {
+            combat5_arm(&world, "mf", 200);
+            assert_eq!(combat5_tick(&world, "mf", frame).0, raw(frame) * 80 / 100);
+        }
+    }
+
+    #[test]
+    fn monster_light_and_mixed_skills_use_each_player_resistance_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let _session = combat2_player(&world, "ml", &[], false);
+        assert_eq!(combat5_resists(&world, "ml"), (-3, 0, 5, 0, 0));
+
+        place_caster(&world, "中原山贼首领", 146, 30);
+        for frame in combat5_cast_frames().take(8) {
+            combat5_arm(&world, "ml", 350);
+            let raw = damage_roll(56, 115, frame ^ ((COMBAT2_NPC as u64) << 16) ^ 0x55AA);
+            assert_eq!(combat5_tick(&world, "ml", frame).0, raw * 95 / 100);
+        }
+
+        place_caster(&world, "东北山贼2", 158, 40);
+        let def = {
+            let accounts = world.accounts.lock().expect("accounts");
+            accounts["ml"].role.as_ref().unwrap().stats.defense()
+        };
+        let seed = |frame: u64| frame ^ ((COMBAT2_NPC as u64) << 16);
+        let frames: Vec<u64> = combat5_cast_frames()
+            .filter(|f| check_hit_target(100_000, def, seed(*f)))
+            .take(8)
+            .collect();
+        for frame in frames {
+            combat5_arm(&world, "ml", 60);
+            let physical = damage_roll(246, 492, seed(frame) ^ 0x55AA ^ 0xA55A);
+            assert_eq!(combat5_tick(&world, "ml", frame).0, physical * 103 / 100 + 33);
+        }
+
+        world.npcs.lock().expect("npcs")[0].ar = 0;
+        let miss = combat5_cast_frames()
+            .find(|f| !check_hit_target(0, def, seed(*f)))
+            .unwrap();
+        combat5_arm(&world, "ml", 60);
+        assert_eq!(combat5_tick(&world, "ml", miss), (0, vec![format!("pmiss {COMBAT2_NPC}")]));
+    }
+
+    #[test]
+    fn monster_does_not_cast_out_of_range_when_idle_or_on_cooldown_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "mr", &[], false);
+        place_caster(&world, "山贼01", 163, 20);
+        let roll = |f: u64| crate::combat::npc_ai_roll(f, COMBAT2_NPC);
+
+        let frame = combat5_cast_frames().next().unwrap();
+        combat5_arm(&world, "mr", 271);
+        assert_eq!(combat5_tick(&world, "mr", frame), (0, vec![]));
+        combat5_arm(&world, "mr", 270);
+        assert!(combat5_tick(&world, "mr", frame).0 > 0);
+
+        let idle = (100u64..).find(|f| roll(*f) >= 60).unwrap();
+        combat5_arm(&world, "mr", 200);
+        assert_eq!(combat5_tick(&world, "mr", idle), (0, vec![]));
+
+        let first = combat5_cast_frames().find(|f| roll(f + 25) < 60).unwrap();
+        combat5_arm(&world, "mr", 200);
+        let (lost, events) = combat5_tick(&world, "mr", first);
+        assert_eq!(events, [format!("phit {COMBAT2_NPC} {lost}")]);
+        for frame in first + 1..first + 25 {
+            assert_eq!(combat5_tick(&world, "mr", frame), (0, vec![]), "cooldown at +{}", frame - first);
+        }
+        let again = damage_roll(41, 86, (first + 25) ^ ((COMBAT2_NPC as u64) << 16) ^ 0x55AA);
+        assert_eq!(combat5_tick(&world, "mr", first + 25).0, again);
+
+        combat5_arm(&world, "mr", 200);
+        {
+            world.frames.store(frame, Ordering::Relaxed);
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_world_npcs(&world, &mut accounts, frame);
+        }
+        let lost = 500_000 - world.accounts.lock().expect("accounts")["mr"].role.as_ref().unwrap().stats.life;
+        let out = command("npcs 50632 100864 600", &mut session, &world);
+        assert!(out.contains(&format!("phit {COMBAT2_NPC} {lost}\n")), "{out}");
+    }
+
+    #[test]
+    fn monster_poison_ticks_on_player_merges_resists_and_expires_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "mp", &[], false);
+        place_caster(&world, "眼镜蟒蛇", 20, 15);
+        let caster = world.npcs.lock().expect("npcs")[0].clone();
+        let away = || world.npcs.lock().expect("npcs").clear();
+        let back = || world.npcs.lock().expect("npcs").push(caster.clone());
+        let losses = |after: u64, until: u64| -> Vec<(u64, i32)> {
+            (after + 1..=until)
+                .filter_map(|now| {
+                    let (lost, events) = combat5_tick(&world, "mp", now);
+                    if lost != 0 {
+                        assert_eq!(events, [format!("phit {COMBAT2_NPC} {lost}")]);
+                    }
+                    (lost != 0).then_some((now, lost))
+                })
+                .collect()
+        };
+        let poisoned = || world.accounts.lock().expect("accounts")["mp"].role.as_ref().unwrap().poison.clone();
+
+        let start = combat5_cast_frames().find(|f| crate::combat::npc_ai_roll(f + 55, COMBAT2_NPC) < 60).unwrap();
+        combat5_arm(&world, "mp", 150);
+        assert_eq!(combat5_tick(&world, "mp", start), (3, vec![format!("phit {COMBAT2_NPC} 3")]));
+        away();
+        let expected: Vec<(u64, i32)> = (1..=30).map(|k| (start + 10 * k, 3)).collect();
+        assert_eq!(losses(start, start + 400), expected);
+        assert!(poisoned().is_none());
+
+        back();
+        combat5_arm(&world, "mp", 150);
+        assert_eq!(combat5_tick(&world, "mp", start).0, 3);
+        away();
+        assert_eq!(losses(start, start + 54), (1..=5).map(|k| (start + 10 * k, 3)).collect::<Vec<_>>());
+        back();
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            npcs[0].state = crate::combat::NpcState::Stand;
+            npcs[0].aggro = Some("mp".into());
+            npcs[0].next_attack_tick = 0;
+            npcs[0].cast_ai.as_mut().unwrap().next_ai_tick = 0;
+        }
+        let rehit = start + 55;
+        assert_eq!(combat5_tick(&world, "mp", rehit).0, 3);
+        let merged = poisoned().expect("merged poison");
+        assert_eq!((merged.state.damage, merged.state.interval, merged.state.expires_at - rehit), (6, 10, 272));
+        away();
+        let expected: Vec<(u64, i32)> = (0..=27).map(|k| (rehit + 2 + 10 * k, 6)).collect();
+        assert_eq!(losses(rehit, rehit + 400), expected);
+        assert!(poisoned().is_none());
+
+        combat5_belt(&world, "mp", 900_302, 101, 40);
+        let out = command("equip 900302", &mut session, &world);
+        assert!(out.contains("ok equip 900302"), "{out}");
+        assert_eq!(combat5_resists(&world, "mp").4, 40);
+        back();
+        combat5_arm(&world, "mp", 150);
+        assert_eq!(combat5_tick(&world, "mp", start).0, 1);
+        away();
+        let expected: Vec<(u64, i32)> = (1..=30).map(|k| (start + 10 * k, 1)).collect();
+        assert_eq!(losses(start, start + 400), expected);
+        assert!(poisoned().is_none());
+    }
+
+    #[test]
+    fn monster_poison_death_revives_player_like_a_hit_death_over_protocol() {
+        let Some(world) = test_world() else { return };
+        let mut session = combat2_player(&world, "md", &[], false);
+        place_caster(&world, "眼镜蟒蛇", 20, 15);
+        let start = combat5_cast_frames().next().unwrap();
+        combat5_arm(&world, "md", 150);
+        assert_eq!(combat5_tick(&world, "md", start).0, 3);
+        world.npcs.lock().expect("npcs").clear();
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            accounts.get_mut("md").and_then(|a| a.role.as_mut()).unwrap().stats.life = 3;
+        }
+        for frame in start + 1..start + 10 {
+            assert_eq!(combat5_tick(&world, "md", frame), (0, vec![]));
+        }
+        world.frames.store(start + 10, Ordering::Relaxed);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_world_npcs(&world, &mut accounts, start + 10);
+            let role = accounts["md"].role.as_ref().unwrap();
+            assert!(role.pending_warp.is_some());
+            assert!(role.save_pending);
+            assert!(role.poison.is_none());
+            assert_eq!(role.stats.fight_state, 0);
+            assert_eq!(role.stats.life, role.stats.life_max);
+            assert!(role.pending_events.contains(&format!("phit {COMBAT2_NPC} 3")));
+        }
+        assert!(world.ground_items.lock().expect("ground_items").is_empty());
+        let out = command("npcs 50432 100864 600", &mut session, &world);
+        assert!(out.contains(&format!("phit {COMBAT2_NPC} 3\n")), "{out}");
+        assert!(out.contains("msg Bạn bị trọng thương và đã hồi thành!"), "{out}");
+        assert!(out.lines().any(|l| l.starts_with("warp ")), "{out}");
     }
 
     #[test]
@@ -7029,6 +7315,7 @@ end\n",
                 next_patrol_tick: 0,
                 resist: Default::default(),
                 poison: None,
+                cast_ai: None,
             });
             npcs.push(NpcInstance {
                 id: 7002,
@@ -7060,6 +7347,7 @@ end\n",
                 next_patrol_tick: 0,
                 resist: Default::default(),
                 poison: None,
+                cast_ai: None,
             });
             npcs.push(NpcInstance {
                 id: 7003,
@@ -7091,6 +7379,7 @@ end\n",
                 next_patrol_tick: 0,
                 resist: Default::default(),
                 poison: None,
+                cast_ai: None,
             });
         }
         let mut pv = ScriptPlayerView {

@@ -1,11 +1,11 @@
 //! Monster template loading (`NpcS.txt`), Lua-driven level stat scaling, combat math, and 18 FPS AI.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use jx_data::{is_blocked, locate, DataRoot, Obstacles, TabFile};
 
-use crate::listen::Account;
+use crate::listen::{Account, Role};
 use crate::lua_vm::{NpcComputedStats, NpcFormulaParams, NpcLevelScriptEvaluator};
 use crate::player::{DamageRange, PlayerTables, PoisonPacket, SkillLevelEffect};
 use crate::region::LoadedMap;
@@ -93,6 +93,265 @@ pub fn receive_poison(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerPoison {
+    pub state: PoisonState,
+    pub npc_id: u32,
+}
+
+fn revive_role(
+    role: &mut Role,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+) {
+    let (dw, sx, sy) = resolve_revive_target(role.stats.rev_pos, loaded_worlds, obstacles)
+        .unwrap_or_else(|| {
+            let (fx, fy) = loaded_worlds
+                .get(&role.world)
+                .copied()
+                .unwrap_or((role.x, role.y));
+            (role.world, fx, fy)
+        });
+    role.world = dw;
+    role.x = sx;
+    role.y = sy;
+    role.poison = None;
+    role.stats.fight_state = 0;
+    role.stats.life = role.stats.life_max;
+    role.stats.mana = role.stats.mana_max;
+    role.stats.stamina = role.stats.stamina_max;
+    role.pending_msgs.push("Bạn bị trọng thương và đã hồi thành!".into());
+    role.pending_warp = Some((dw, sx, sy));
+    role.save_pending = true;
+}
+
+fn hit_role(
+    role: &mut Role,
+    npc_id: u32,
+    dmg: i32,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+) -> bool {
+    role.stats.life = (role.stats.life - dmg).max(0);
+    if role.stats.move_state == crate::player::MoveState::Sit {
+        role.stats.move_state = crate::player::MoveState::Stand;
+    }
+    role.pending_events.push(format!("phit {npc_id} {dmg}"));
+    role.stat_dirty = true;
+    let died = role.stats.life <= 0;
+    if died {
+        revive_role(role, loaded_worlds, obstacles);
+    }
+    died
+}
+
+fn tick_role_poison(
+    role: &mut Role,
+    now: u64,
+    tables: &PlayerTables,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    obstacles: &HashMap<(i32, i32, i32), Obstacles>,
+) {
+    let Some(poison) = role.poison.as_ref() else {
+        return;
+    };
+    if now <= poison.state.applied_at {
+        return;
+    }
+    let Some(remaining) = poison.state.expires_at.checked_sub(now) else {
+        role.poison = None;
+        return;
+    };
+    let due = remaining % poison.state.interval.max(1) as u64 == 0;
+    let (raw, npc_id) = (poison.state.damage, poison.npc_id);
+    if remaining == 0 {
+        role.poison = None;
+    }
+    if !due {
+        return;
+    }
+    let damage = apply_resist(raw, player_resist(role, tables).poison);
+    if damage <= 0 {
+        return;
+    }
+    role.stats.life = (role.stats.life - damage).max(0);
+    role.pending_events.push(format!("phit {npc_id} {damage}"));
+    role.stat_dirty = true;
+    if role.stats.life <= 0 {
+        revive_role(role, loaded_worlds, obstacles);
+    }
+}
+
+fn player_resist(role: &Role, tables: &PlayerTables) -> ElementResist {
+    let (physics, cold, light, fire, poison) = role.stats.resistances(tables);
+    ElementResist { physics, cold, fire, light, poison }
+}
+
+pub const NPC_AI_PERIOD: u64 = 25;
+const NPC_SKILL_MAX_LEVEL: i32 = 64;
+
+#[derive(Clone, Debug)]
+struct NpcSkillDef {
+    id: u16,
+    radius: i32,
+    time_per_cast: i32,
+    is_physical: bool,
+    use_ar: bool,
+    physical_damage: bool,
+    effects: Option<Vec<SkillLevelEffect>>,
+}
+
+fn load_npc_skills(root: &DataRoot, wanted: &HashSet<String>) -> HashMap<String, NpcSkillDef> {
+    let mut out = HashMap::new();
+    let Ok(txt) = root.read_text(r"\settings\Skills.txt") else {
+        return out;
+    };
+    let tab = TabFile::parse(&txt);
+    for row in 2..=tab.height() {
+        let name = tab.get(row, "SkillName").unwrap_or("").trim().to_string();
+        let id = tab.get_int(row, "SkillId", 0);
+        if !wanted.contains(&name) || out.contains_key(&name) || id <= 0 || id > u16::MAX as i32 {
+            continue;
+        }
+        let names: Vec<String> = (1..=10)
+            .filter_map(|i| tab.get(row, &format!("LvlSetting{i}")))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let has = |kind: &str| names.iter().any(|n| n == kind);
+        let elemental = ["colddamage_v", "firedamage_v", "lightingdamage_v", "poisondamage_v"]
+            .into_iter()
+            .any(has);
+        let single_missile = tab.get_int(row, "SkillStyle", -1) == 0
+            && tab.get_int(row, "BaseSkill", 0) == 1
+            && tab.get_int(row, "ChildSkillNum", 0) == 1
+            && tab.get_int(row, "MisslesForm", 0) == 1
+            && ["StartEvent", "FlyEvent", "ColideEvent", "VanishedEvent"]
+                .into_iter()
+                .all(|c| tab.get_int(row, c, 0) == 0);
+        let mut effects = None;
+        if elemental && single_missile {
+            let script = tab.get(row, "LvlSetScript").unwrap_or("").trim();
+            let settings: Vec<String> = names
+                .iter()
+                .filter(|n| crate::player::is_skill_formula_setting(n))
+                .cloned()
+                .collect();
+            match crate::lua_vm::eval_skill_level_script(root, script, &settings, NPC_SKILL_MAX_LEVEL)
+                .and_then(|data| crate::player::build_skill_effects(&data, &settings, NPC_SKILL_MAX_LEVEL))
+            {
+                Ok(v) => effects = Some(v),
+                Err(err) => eprintln!("npc skill {id} stays physical-only: {err}"),
+            }
+        }
+        out.insert(
+            name,
+            NpcSkillDef {
+                id: id as u16,
+                radius: tab.get_int(row, "AttackRadius", 50),
+                time_per_cast: tab.get_int(row, "TimePerCast", 0),
+                is_physical: tab.get_int(row, "IsPhysical", 0) != 0,
+                use_ar: tab.get_int(row, "IsUseAR", 0) != 0,
+                physical_damage: has("physicsenhance_p") || has("physicsdamage_v") || elemental,
+                effects,
+            },
+        );
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NpcCastSkill {
+    pub id: u16,
+    pub level: i32,
+    pub radius: i32,
+    pub period: u64,
+    pub use_ar: bool,
+    pub effect: SkillLevelEffect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NpcSlot {
+    Idle,
+    Physical,
+    Cast(NpcCastSkill),
+}
+
+#[derive(Clone, Debug)]
+pub struct NpcCaster {
+    pub choices: Vec<(i32, NpcSlot)>,
+    pub vision: i32,
+    pub max_radius: i32,
+}
+
+impl NpcCaster {
+    pub fn choose(&self, roll: i32) -> &NpcSlot {
+        let mut upper = 0;
+        for (percent, slot) in &self.choices {
+            upper += percent;
+            if roll < upper {
+                return slot;
+            }
+        }
+        &NpcSlot::Idle
+    }
+}
+
+pub fn npc_ai_roll(now: u64, npc_id: u32) -> i32 {
+    rng_percent(now ^ ((npc_id as u64) << 16) ^ 0xA1C4_57)
+}
+
+#[derive(Clone, Debug)]
+pub struct NpcCastAi {
+    pub caster: Arc<NpcCaster>,
+    pub planned: NpcSlot,
+    pub next_ai_tick: u64,
+}
+
+enum CastStep {
+    Physical,
+    Idle,
+    Approach,
+    Cast(NpcCastSkill),
+}
+
+impl NpcCastAi {
+    fn new(caster: Arc<NpcCaster>) -> Self {
+        Self { caster, planned: NpcSlot::Idle, next_ai_tick: 0 }
+    }
+
+    fn step(&mut self, now: u64, npc_id: u32, dist: f64) -> CastStep {
+        if dist > f64::from(self.caster.max_radius) {
+            return CastStep::Approach;
+        }
+        if now >= self.next_ai_tick {
+            self.planned = self.caster.choose(npc_ai_roll(now, npc_id)).clone();
+            self.next_ai_tick = now + NPC_AI_PERIOD;
+        }
+        match &self.planned {
+            NpcSlot::Idle => CastStep::Idle,
+            NpcSlot::Physical => CastStep::Physical,
+            NpcSlot::Cast(skill) => {
+                if dist <= f64::from(skill.radius) && dist < f64::from(self.caster.vision) {
+                    CastStep::Cast(skill.clone())
+                } else {
+                    CastStep::Approach
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NpcSkillSlots {
+    pub slots: [(String, String); 4],
+    pub ai_mode: i32,
+    pub ai_params: [i32; 7],
+    pub vision: i32,
+    pub attack_frames: i32,
+    pub cast_frames: i32,
+}
+
 #[derive(Clone, Debug)]
 pub struct PoisonKill {
     pub account: String,
@@ -173,11 +432,13 @@ pub struct NpcTemplate {
     pub revive_ticks: u64,
     pub has_drops: bool,
     pub resist: ResistParams,
+    pub skills: NpcSkillSlots,
 }
 
 #[derive(Default)]
 pub struct NpcTemplateTable {
     rows: Vec<NpcTemplate>,
+    skill_defs: HashMap<String, NpcSkillDef>,
 }
 
 fn resist_column(tab: &TabFile, row: usize, col: &str) -> ResistColumn {
@@ -249,8 +510,20 @@ impl NpcTemplateTable {
                 light: resist_column(&tab, row, "LightResist"),
                 poison: resist_column(&tab, row, "PoisonResist"),
             };
+            let skills = NpcSkillSlots {
+                slots: std::array::from_fn(|k| {
+                    let cell = |col: String| tab.get(row, &col).unwrap_or("").trim().to_string();
+                    (cell(format!("Skill{}", k + 1)), cell(format!("Level{}", k + 1)))
+                }),
+                ai_mode: tab.get_int(row, "AIMode", 0),
+                ai_params: std::array::from_fn(|k| tab.get_int(row, &format!("AIParam{}", k + 1), 0)),
+                vision: tab.get_int(row, "VisionRadius", 40),
+                attack_frames: tab.get_int(row, "AttackSpeed", 20),
+                cast_frames: tab.get_int(row, "CastSpeed", 20),
+            };
             rows.push(NpcTemplate {
                 name,
+                skills,
                 resist,
                 kind,
                 action_script,
@@ -261,7 +534,65 @@ impl NpcTemplateTable {
                 has_drops,
             });
         }
-        Self { rows }
+        let wanted: HashSet<String> = rows
+            .iter()
+            .filter(|t| t.kind == 0)
+            .flat_map(|t| t.skills.slots.iter().map(|(name, _)| name.clone()))
+            .filter(|name| !name.is_empty())
+            .collect();
+        Self { rows, skill_defs: load_npc_skills(root, &wanted) }
+    }
+
+    fn caster(
+        &self,
+        eval: &mut NpcLevelScriptEvaluator,
+        template_id: i32,
+        level: i16,
+    ) -> Option<Arc<NpcCaster>> {
+        let tpl = self.get(template_id)?;
+        let s = &tpl.skills;
+        let defs: [Option<&NpcSkillDef>; 4] = std::array::from_fn(|k| self.skill_defs.get(&s.slots[k].0));
+        if !defs.iter().flatten().any(|d| d.effects.is_some()) {
+            return None;
+        }
+        let mut max_radius = 0;
+        let slots: [NpcSlot; 4] = std::array::from_fn(|k| {
+            let Some(def) = defs[k] else {
+                return NpcSlot::Idle;
+            };
+            let style = format!("Level{}", k + 1);
+            let lv = eval.eval_level_data(&tpl.level_script, i32::from(level), &style, &s.slots[k].1);
+            if !(1..=NPC_SKILL_MAX_LEVEL).contains(&lv) {
+                return NpcSlot::Idle;
+            }
+            max_radius = max_radius.max(def.radius);
+            match &def.effects {
+                Some(effects) => {
+                    let frames = if def.is_physical { s.attack_frames } else { s.cast_frames };
+                    NpcSlot::Cast(NpcCastSkill {
+                        id: def.id,
+                        level: lv,
+                        radius: def.radius,
+                        period: NPC_AI_PERIOD.max(frames.max(def.time_per_cast).max(0) as u64),
+                        use_ar: def.use_ar,
+                        effect: effects[lv as usize - 1],
+                    })
+                }
+                None if def.physical_damage => NpcSlot::Physical,
+                None => NpcSlot::Idle,
+            }
+        });
+        let p = &s.ai_params;
+        let [s1, s2, s3, s4] = slots;
+        let choices = match s.ai_mode {
+            1 | 4 => vec![(p[1], s1), (p[2], s2), (p[3], s3), (p[4], s4)],
+            2 | 3 | 5 | 6 => vec![(p[4], s2), (p[5], s3), (p[6], s4)],
+            _ => return None,
+        };
+        choices
+            .iter()
+            .any(|(percent, slot)| *percent > 0 && matches!(slot, NpcSlot::Cast(_)))
+            .then(|| Arc::new(NpcCaster { choices, vision: s.vision, max_radius }))
     }
 
     pub fn get(&self, template_id: i32) -> Option<&NpcTemplate> {
@@ -333,6 +664,7 @@ pub struct NpcInstance {
     pub next_patrol_tick: u64,
     pub resist: ElementResist,
     pub poison: Option<PoisonState>,
+    pub cast_ai: Option<NpcCastAi>,
 }
 
 impl NpcInstance {
@@ -404,6 +736,7 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
     let mut eval = NpcLevelScriptEvaluator::new(root);
     let mut cache: HashMap<(i32, i16), NpcComputedStats> = HashMap::new();
     let mut resist_cache: HashMap<(i32, i16), ElementResist> = HashMap::new();
+    let mut caster_cache: HashMap<(i32, i16), Option<Arc<NpcCaster>>> = HashMap::new();
     let mut out = Vec::new();
     let mut next_id: u32 = 1;
 
@@ -447,6 +780,15 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                     .or_insert_with(|| eval.eval_resist(&t.level_script, lv as i32, &t.resist)),
                 _ => ElementResist::default(),
             };
+            let cast_ai = (kind == 0)
+                .then(|| {
+                    caster_cache
+                        .entry((s.template, lv))
+                        .or_insert_with(|| templates.caster(&mut eval, s.template, lv))
+                        .clone()
+                })
+                .flatten()
+                .map(NpcCastAi::new);
             out.push(NpcInstance {
                 id: next_id,
                 world: map.id,
@@ -477,6 +819,7 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                 next_patrol_tick: 18 + ((next_id as u64 * 17) % 108),
                 resist,
                 poison: None,
+                cast_ai,
             });
             next_id += 1;
         }
@@ -514,6 +857,11 @@ pub fn build_dynamic_npc(
             max_dmg: 0,
         }
     };
+    let cast_ai = if tpl.kind == 0 {
+        templates.caster(&mut eval, template_id, lv).map(NpcCastAi::new)
+    } else {
+        None
+    };
     Some(NpcInstance {
         id,
         world,
@@ -544,6 +892,7 @@ pub fn build_dynamic_npc(
         next_patrol_tick: 18 + ((id as u64 * 17) % 108),
         resist,
         poison: None,
+        cast_ai,
     })
 }
 
@@ -675,6 +1024,9 @@ pub fn tick_npcs(
     tables: &PlayerTables,
 ) -> Vec<PoisonKill> {
     let mut poison_kills = Vec::new();
+    for role in accounts.values_mut().filter_map(|a| a.role.as_mut()) {
+        tick_role_poison(role, now, tables, loaded_worlds, obstacles);
+    }
     for npc in npcs.iter_mut() {
         if !npc.state.is_dead() {
             if let Some(kill) = tick_poison(npc, now, accounts) {
@@ -691,6 +1043,9 @@ pub fn tick_npcs(
                     npc.aggro = None;
                     npc.patrol_target = None;
                     npc.poison = None;
+                    if let Some(ai) = npc.cast_ai.as_mut() {
+                        ai.next_ai_tick = 0;
+                    }
                     npc.next_patrol_tick = now + 54;
                     npc.state = NpcState::Stand;
                 }
@@ -729,9 +1084,56 @@ pub fn tick_npcs(
                 continue;
             };
             let dist = scene_dist(npc.x, npc.y, role.x, role.y);
-            if dist <= 112.0 {
+            let step = npc
+                .cast_ai
+                .as_mut()
+                .map_or(CastStep::Physical, |ai| ai.step(now, npc.id, dist));
+            match step {
+                CastStep::Idle => {
+                    npc.state = NpcState::Stand;
+                    continue;
+                }
+                CastStep::Cast(skill) => {
+                    if now < npc.next_attack_tick {
+                        npc.state = NpcState::Stand;
+                        continue;
+                    }
+                    npc.next_attack_tick = now + skill.period;
+                    if let Some(ai) = npc.cast_ai.as_mut() {
+                        ai.next_ai_tick = now + skill.period;
+                    }
+                    npc.state = NpcState::Attack { until: now + 10 };
+                    role.last_combat_tick = now;
+                    let seed = now ^ ((npc.id as u64) << 16);
+                    if !skill.use_ar || check_hit_target(npc.ar, role.stats.defense(), seed) {
+                        let dmg = skill_formula_damage(
+                            &skill.effect,
+                            npc.min_dmg,
+                            npc.max_dmg,
+                            &player_resist(role, tables),
+                            seed ^ 0x55AA,
+                        );
+                        if let Some(packet) = skill.effect.poison {
+                            let current = role.poison.as_ref().map(|p| &p.state);
+                            role.poison = receive_poison(current, packet, now, "", 0)
+                                .map(|state| PlayerPoison { state, npc_id: npc.id });
+                        }
+                        if hit_role(role, npc.id, dmg, loaded_worlds, obstacles) {
+                            npc.aggro = None;
+                        }
+                    } else {
+                        role.pending_events.push(format!("pmiss {}", npc.id));
+                    }
+                    continue;
+                }
+                CastStep::Physical | CastStep::Approach => {}
+            }
+            if dist <= 112.0 && !matches!(step, CastStep::Approach) {
                 if now >= npc.next_attack_tick {
                     npc.next_attack_tick = now + 22;
+                    if let Some(ai) = npc.cast_ai.as_mut() {
+                        ai.next_ai_tick = now + 22;
+                    }
                     npc.state = NpcState::Attack { until: now + 10 };
                     role.last_combat_tick = now;
                     let seed = now ^ ((npc.id as u64) << 16);
@@ -740,32 +1142,7 @@ pub fn tick_npcs(
                             damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA),
                             role.stats.resistances(tables).0,
                         );
-                        role.stats.life = (role.stats.life - dmg).max(0);
-                        if role.stats.move_state == crate::player::MoveState::Sit {
-                            role.stats.move_state = crate::player::MoveState::Stand;
-                        }
-                        role.pending_events.push(format!("phit {} {dmg}", npc.id));
-                        role.stat_dirty = true;
-                        if role.stats.life <= 0 {
-                            let (dw, sx, sy) =
-                                resolve_revive_target(role.stats.rev_pos, loaded_worlds, obstacles)
-                                    .unwrap_or_else(|| {
-                                        let (fx, fy) = loaded_worlds
-                                            .get(&role.world)
-                                            .copied()
-                                            .unwrap_or((role.x, role.y));
-                                        (role.world, fx, fy)
-                                    });
-                            role.world = dw;
-                            role.x = sx;
-                            role.y = sy;
-                            role.stats.fight_state = 0;
-                            role.stats.life = role.stats.life_max;
-                            role.stats.mana = role.stats.mana_max;
-                            role.stats.stamina = role.stats.stamina_max;
-                            role.pending_msgs.push("Bạn bị trọng thương và đã hồi thành!".into());
-                            role.pending_warp = Some((dw, sx, sy));
-                            role.save_pending = true;
+                        if hit_role(role, npc.id, dmg, loaded_worlds, obstacles) {
                             npc.aggro = None;
                         }
                     } else {
@@ -864,7 +1241,6 @@ pub fn tick_npcs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listen::{Account, Role};
     use crate::player::CharacterStats;
     use std::path::Path;
 
@@ -1148,6 +1524,7 @@ mod tests {
             character_id: 1,
             account_id: 1,
             save_pending: false,
+            poison: None,
         }
     }
 
@@ -1182,6 +1559,7 @@ mod tests {
             next_patrol_tick: 100_000,
             resist: ElementResist::default(),
             poison: None,
+            cast_ai: None,
         }
     }
 
@@ -1227,6 +1605,103 @@ mod tests {
         grid_for(&mut obstacles, HOME, 7000, 7000);
         grid_for(&mut obstacles, HOME, 8000, 9000);
         (loaded, obstacles)
+    }
+
+    #[test]
+    fn monster_skill_slots_radius_period_and_formulas_come_from_real_data() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let mut eval = NpcLevelScriptEvaluator::new(&root);
+        let mut at = |id: i32, level: i16| table.caster(&mut eval, id, level);
+        let fixed = |v| DamageRange { min: v, max: v };
+
+        assert_eq!(table.find_by_name("山贼01"), Some(163));
+        let bandit = at(163, 20).expect("山贼01 casts");
+        let fire = NpcCastSkill {
+            id: 233,
+            level: 5,
+            radius: 270,
+            period: 25,
+            use_ar: false,
+            effect: SkillLevelEffect {
+                cost: Some(8),
+                fire: DamageRange { min: 41, max: 86 },
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            bandit.choices,
+            [(60, NpcSlot::Cast(fire.clone())), (0, NpcSlot::Physical), (0, NpcSlot::Physical)]
+        );
+        assert_eq!((bandit.vision, bandit.max_radius), (400, 270));
+        for roll in 0..100 {
+            let expected = if roll < 60 { NpcSlot::Cast(fire.clone()) } else { NpcSlot::Idle };
+            assert_eq!(*bandit.choose(roll), expected, "roll {roll}");
+        }
+
+        let cast_frame = (0u64..).find(|&f| npc_ai_roll(f, 1) < 60).unwrap();
+        let idle_frame = (0u64..).find(|&f| npc_ai_roll(f, 1) >= 60).unwrap();
+        let mut ai = NpcCastAi::new(bandit.clone());
+        assert!(matches!(ai.step(cast_frame, 1, 270.0), CastStep::Cast(s) if s.id == 233));
+        assert!(matches!(ai.step(cast_frame, 1, 270.5), CastStep::Approach));
+        let mut ai = NpcCastAi::new(bandit);
+        assert!(matches!(ai.step(idle_frame, 1, 100.0), CastStep::Idle));
+        assert_eq!(ai.next_ai_tick, idle_frame + 25);
+
+        let slot = |c: &NpcCaster, i: usize| match &c.choices[i].1 {
+            NpcSlot::Cast(s) => s.clone(),
+            other => panic!("slot {i} is {other:?}"),
+        };
+        let snake = at(20, 15).expect("眼镜蟒蛇 casts");
+        assert_eq!(snake.choices.iter().map(|c| c.0).collect::<Vec<_>>(), [60, 10, 0]);
+        let poison = slot(&snake, 0);
+        assert_eq!((poison.id, poison.level, poison.radius, poison.period, poison.use_ar), (200, 1, 180, 25, false));
+        assert_eq!(poison.effect.poison, Some(PoisonPacket { damage: 3, duration: 300, interval: 10 }));
+
+        let chopper = at(158, 40).expect("东北山贼2 casts");
+        let s = slot(&chopper, 0);
+        assert_eq!((s.id, s.level, s.radius, s.period, s.use_ar), (242, 9, 72, 25, true));
+        assert_eq!((s.effect.phys_enhance_pct, s.effect.fire), (Some(23), fixed(33)));
+        assert_eq!(chopper.choices[1], (20, NpcSlot::Physical));
+
+        let leader = at(146, 30).expect("中原山贼首领 casts");
+        let s = slot(&leader, 0);
+        assert_eq!((s.id, s.level, s.radius, s.use_ar), (239, 7, 400, false));
+        assert_eq!(s.effect.light, DamageRange { min: 56, max: 115 });
+
+        let ice = at(155, 90).expect("华南山贼1 casts");
+        let s = slot(&ice, 0);
+        assert_eq!((s.id, s.level, s.radius), (236, 19, 360));
+        assert_eq!(s.effect.cold, DamageRange { min: 162, max: 420 });
+
+        let nun = at(412, 20).expect("战斗尼姑 casts");
+        let s = slot(&nun, 0);
+        assert_eq!((s.id, s.level, s.use_ar), (88, 4, false));
+        assert_eq!((s.effect.phys_enhance_pct, s.effect.cold), (Some(109), fixed(14)));
+
+        let mixed = at(149, 38).expect("西北山贼1 casts");
+        assert_eq!(mixed.choices[0], (60, NpcSlot::Physical));
+        assert_eq!((mixed.choices[1].0, slot(&mixed, 1).id), (20, 233));
+    }
+
+    #[test]
+    fn only_templates_with_elemental_or_poison_slots_get_a_cast_ai() {
+        let Some(root) = open_root() else { return };
+        let table = NpcTemplateTable::load(&root);
+        let mut eval = NpcLevelScriptEvaluator::new(&root);
+        for (id, level) in [
+            (20, 15), (21, 15), (22, 25), (23, 18), (141, 68), (142, 29), (146, 28), (149, 38),
+            (155, 91), (156, 93), (157, 94), (158, 38), (159, 72), (160, 39), (161, 62), (163, 22),
+            (164, 25), (166, 27), (168, 65), (412, 15),
+        ] {
+            assert!(table.caster(&mut eval, id, level).is_some(), "template {id} lv{level}");
+        }
+        for name in ["东北虎", "白虎", "金钱豹", "狐狸", "蜘蛛", "练功木桩"] {
+            let id = table.find_by_name(name).expect(name);
+            assert!(table.caster(&mut eval, id, 20).is_none(), "{name}");
+            let npc = build_dynamic_npc(1, id, 20, 53, 0, 0, &root, &table).expect(name);
+            assert!(npc.cast_ai.is_none(), "{name}");
+        }
     }
 
     #[test]

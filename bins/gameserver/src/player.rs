@@ -126,6 +126,10 @@ const SKILL_FORMULA_LEVEL_CAP: i32 = 60;
 const BASE_RESIST_MAX: i32 = 75;
 const LEVEL_ADD_MAX_LEVEL: i32 = 150;
 
+pub(crate) fn is_skill_formula_setting(name: &str) -> bool {
+    name == SKILL_ENHANCE_KIND || name == SKILL_COST_KIND || SKILL_DAMAGE_KINDS.contains(&name)
+}
+
 fn load_skill_formulas(
     root: &DataRoot,
     tab: &TabFile,
@@ -154,11 +158,7 @@ fn load_skill_formulas(
         }
         let names: Vec<String> = names
             .into_iter()
-            .filter(|n| {
-                n == SKILL_ENHANCE_KIND
-                    || n == SKILL_COST_KIND
-                    || SKILL_DAMAGE_KINDS.contains(&n.as_str())
-            })
+            .filter(|n| is_skill_formula_setting(n))
             .collect();
         let max_level = tab.get_int(row, "MaxLevel", 0).clamp(1, SKILL_FORMULA_LEVEL_CAP);
         let result = crate::lua_vm::eval_skill_level_script(root, &script, &names, max_level)
@@ -173,7 +173,7 @@ fn load_skill_formulas(
     (formulas, failures)
 }
 
-fn build_skill_effects(
+pub(crate) fn build_skill_effects(
     data: &HashMap<String, Vec<Option<[f64; 3]>>>,
     names: &[String],
     max_level: i32,

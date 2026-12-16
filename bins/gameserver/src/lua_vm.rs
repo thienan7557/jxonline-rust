@@ -430,6 +430,25 @@ impl<'a> NpcLevelScriptEvaluator<'a> {
         }
     }
 
+    pub fn eval_level_data(&mut self, script_vpath: &str, level: i32, style: &str, param: &str) -> i32 {
+        if param.len() < 3 {
+            return 0;
+        }
+        let key = script_vpath.trim().replace('/', "\\").to_ascii_lowercase();
+        if key.is_empty() {
+            return 0;
+        }
+        if !self.states.contains_key(&key) {
+            let loaded = self.load_level_script(script_vpath);
+            self.states.insert(key.clone(), loaded);
+        }
+        self.states
+            .get(&key)
+            .and_then(|o| o.as_ref())
+            .and_then(|st| call_get_npc_level_data(st, level.max(1), style, param))
+            .map_or(0, |v| v as i32)
+    }
+
     fn load_level_script(&self, vpath: &str) -> Option<LuaState> {
         let code = self.root.read_text(vpath).ok()?;
         let st = LuaState::new().ok()?;
@@ -5555,6 +5574,7 @@ mod tests {
             character_id: 1,
             account_id: 1,
             save_pending: false,
+            poison: None,
         };
         let mut accounts = HashMap::new();
         accounts.insert(
@@ -5595,6 +5615,7 @@ mod tests {
             next_patrol_tick: 100_000,
             resist: Default::default(),
             poison: None,
+            cast_ai: None,
         }];
         let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
         for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (53, 52032, 101696)] {
@@ -5674,6 +5695,7 @@ mod tests {
             character_id: 1,
             account_id: 1,
             save_pending: false,
+            poison: None,
         };
         let mut accounts = HashMap::new();
         accounts.insert(
@@ -5714,6 +5736,7 @@ mod tests {
             next_patrol_tick: 100_000,
             resist: Default::default(),
             poison: None,
+            cast_ai: None,
         }];
         let mut obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles> = HashMap::new();
         for (world, x, y) in [(9001, 2000, 2000), (9001, 2000, 2040), (131, 50624, 101600)] {
