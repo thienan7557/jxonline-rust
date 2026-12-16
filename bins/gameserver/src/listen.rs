@@ -1420,6 +1420,15 @@ struct RoleSnapshot {
     stats: CharacterStats,
 }
 
+fn apply_role_snapshot(role: &mut Role, snap: RoleSnapshot, outcome: &ScriptOutcome) {
+    if !(role.pending_warp.is_some() && outcome.warped.is_none()) {
+        role.world = snap.world;
+        role.x = snap.x;
+        role.y = snap.y;
+    }
+    role.stats = snap.stats;
+}
+
 fn compute_jump_pos(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
     traps: &HashMap<(i32, i32, i32), u32>,
@@ -1904,10 +1913,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 if snap.world != role.world || outcome.warped.is_some() {
                     role.active_sale = None;
                 }
-                role.world = snap.world;
-                role.x = snap.x;
-                role.y = snap.y;
-                role.stats = snap.stats;
+                apply_role_snapshot(role, snap, &outcome);
                 role.stats.move_state = keep_move;
                 trap_warped = outcome.warped.is_some();
                 if outcome.warped.is_some() {
@@ -2142,10 +2148,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
             }
-            role.world = snap.world;
-            role.x = snap.x;
-            role.y = snap.y;
-            role.stats = snap.stats;
+            apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             if outcome.warped.is_some() || state_sig(role) != pre_talk_tuple {
                 if !commit_change(world, role, before) {
@@ -2201,10 +2204,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
             }
-            role.world = snap.world;
-            role.x = snap.x;
-            role.y = snap.y;
-            role.stats = snap.stats;
+            apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             if outcome.warped.is_some() || state_sig(role) != pre_obj_tuple {
                 if !commit_change(world, role, before) {
@@ -2322,10 +2322,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
             }
-            role.world = snap.world;
-            role.x = snap.x;
-            role.y = snap.y;
-            role.stats = snap.stats;
+            apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             if outcome.warped.is_some() || state_sig(role) != pre_choose_tuple {
                 if !commit_change(world, role, before) {
@@ -7350,6 +7347,62 @@ end\n",
             let again = command("npcs 50720 102880 600", &mut b, &world);
             assert!(!again.contains("warp "), "{entry}: {again}");
         }
+    }
+
+    #[test]
+    fn pending_warp_is_not_overwritten_by_a_stale_role_script_snapshot() {
+        let Some(mut world) = test_world() else { return };
+        world.loaded_worlds.insert(44, (10, 20));
+        let _session = enter_role(&world, "raceb", "RaceB");
+        with_role(&world, "raceb", |role| {
+            let old = (role.world, role.x, role.y);
+            role.active_sale = Some(10);
+            role.world = 44;
+            role.x = 10;
+            role.y = 20;
+            role.pending_warp = Some((44, 10, 20));
+            let stale = RoleSnapshot {
+                world: old.0,
+                x: old.1,
+                y: old.2,
+                stats: role.stats.clone(),
+            };
+            let before = role.clone();
+            apply_role_snapshot(role, stale, &ScriptOutcome::default());
+            assert_eq!(
+                (role.world, role.x, role.y),
+                (44, 10, 20),
+                "a pending warp target keeps the role in the target world despite the old snapshot"
+            );
+            assert_eq!(role.pending_warp, Some((44, 10, 20)));
+            assert!(commit_change(&world, role, before));
+            let id = role.character_id;
+            let row = world.store.load_character(id).expect("load").expect("row");
+            assert_eq!((row.world, row.x, row.y), (44, 10, 20));
+
+            let mut out = String::new();
+            flush_pending(role, &world.player_tables, &mut out);
+            assert!(out.contains("warp 44 10 20"), "{out}");
+            assert!(role.pending_warp.is_none());
+
+            role.pending_warp = Some((44, 10, 20));
+            let explicit = RoleSnapshot {
+                world: 53,
+                x: 50432,
+                y: 100864,
+                stats: role.stats.clone(),
+            };
+            let warp_outcome = ScriptOutcome {
+                warped: Some((53, 50432, 100864)),
+                ..Default::default()
+            };
+            apply_role_snapshot(role, explicit, &warp_outcome);
+            assert_eq!(
+                (role.world, role.x, role.y),
+                (53, 50432, 100864),
+                "a script warp result still overwrites position"
+            );
+        });
     }
 
     #[test]

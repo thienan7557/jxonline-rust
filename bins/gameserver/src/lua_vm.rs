@@ -1327,7 +1327,7 @@ lua_cb!(cb_set_camp, |ctx, lib, l| {
 lua_cb!(cb_set_cur_camp, |ctx, lib, l| {
     let value = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     match script_target(ctx, l) {
-        ScriptTarget::Caller => ctx.player.stats.cur_camp = value,
+        ScriptTarget::Caller if value >= 0 => ctx.player.stats.cur_camp = value,
         ScriptTarget::Other { account, character_id, .. } if value >= 0 => {
             write_target(ctx, account, character_id, TargetOp::CurCamp(value));
         }
@@ -1595,7 +1595,7 @@ lua_cb!(cb_get_fight_state, |ctx, lib, l| {
 });
 
 lua_cb!(cb_set_fight_state, |ctx, lib, l| {
-    let value = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let value = i32::from((lib.tointegerx)(l, 1, ptr::null_mut()) != 0);
     match script_target(ctx, l) {
         ScriptTarget::Caller => ctx.player.stats.fight_state = value,
         ScriptTarget::Other { account, character_id, .. } => {
@@ -5790,6 +5790,53 @@ mod tests {
         assert!(missions.take_target_writes().is_empty());
         assert!(out.warped.is_none());
         assert_eq!((a.world, a.stats.rev_pos, a.stats.cur_camp), (53, rev, cur));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn set_fight_state_normalizes_to_bool_and_set_cur_camp_rejects_negative_caller() {
+        let Some((dir, root, tables)) = mgr3_fixture(
+            "mgr3-fix",
+            "",
+            "function fight(v)\nSetFightState(v)\nend\n\
+             function enemyFight(v)\nPlayerIndex = 2\nSetFightState(v)\nend\n\
+             function callerCamp(v)\nSetCurCamp(v)\nend\n\
+             function enemyCamp(v)\nPlayerIndex = 2\nSetCurCamp(v)\nend\n",
+        ) else {
+            return;
+        };
+        let script = r"\script\drv.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        let mut a = mgr_view(&tables, "Alpha");
+
+        a.stats.fight_state = 0;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fight", Some(2));
+        assert_eq!(a.stats.fight_state, 1, "SetFightState(2) -> 1");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fight", Some(0));
+        assert_eq!(a.stats.fight_state, 0, "SetFightState(0) -> 0");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "fight", Some(-3));
+        assert_eq!(a.stats.fight_state, 1, "SetFightState(-3) -> 1");
+
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "enemyFight", Some(7));
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![mgr3_write(TargetOp::FightState(1))]
+        );
+
+        a.stats.cur_camp = 2;
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "callerCamp", Some(-1));
+        assert_eq!(a.stats.cur_camp, 2, "negative camp is ignored for the caller");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "callerCamp", Some(3));
+        assert_eq!(a.stats.cur_camp, 3);
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "enemyCamp", Some(-1));
+        assert!(missions.take_target_writes().is_empty(), "negative camp is ignored for the target");
+        mgr_run(&root, &tables, &mut missions, &mut a, script, "enemyCamp", Some(3));
+        assert_eq!(
+            missions.take_target_writes(),
+            vec![mgr3_write(TargetOp::CurCamp(3))]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

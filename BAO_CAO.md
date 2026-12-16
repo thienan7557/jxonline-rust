@@ -2816,3 +2816,16 @@ Lifecycle:
 ### Gate / phạm vi
 
 `cargo test -q --workspace` chạy trực tiếp: 0 failed (client 96, gameserver 220, còn lại 15, 7, 2, 1, 14, 10). `~/harness/gates/verify.sh .` chạy ở bước riêng trước commit. `git fetch origin` trả `Repository not found`; rebase-guard trên ref local: 0 behind. Commit **local-only, chưa push**.
+
+## M-mgr3-fix — đóng 3 MINOR của M-mgr3
+
+- **Race ghi đè world khi warp người đích** (`listen.rs`): gom phần áp snapshot script vào `.stats`/vị trí thành `apply_role_snapshot`; khi `role.pending_warp.is_some()` và `outcome.warped.is_none()` thì giữ nguyên `world/x/y` đang là đích warp thay vì ghi đè bằng snapshot cũ. Dùng cho cả 4 điểm commit script (`talk`, `obj`, `choose`, trap trong `move`); đường có `outcome.warped` vẫn ghi đè như cũ.
+- **`SetFightState` chuẩn hoá bool** (`lua_vm.rs::cb_set_fight_state`): lưu `0/1` theo `Lua_ValueToNumber(L,1) != 0` của gốc (`ScriptFuns.cpp:3252` `LuaSetFightState`); nil/không đối số vẫn thành `0` như trước (Lua `tointegerx` mặc định 0).
+- **`SetCurCamp` nhánh caller chặn âm** (`lua_vm.rs::cb_set_cur_camp`): thêm `if value >= 0` cho `ScriptTarget::Caller`, khớp `if (nValue < 0) return 0;` của gốc (`ScriptFuns.cpp:2192` `LuaSetPlayerCurrentCamp`) và nhánh đích đã có.
+
+### Test
+
+- Race (mức hàm commit): `listen::tests::pending_warp_is_not_overwritten_by_a_stale_role_script_snapshot` — role có `pending_warp`, snapshot cũ ghi world cũ; `apply_role_snapshot` giữ world/x/y đích, DB lưu đúng, `flush_pending` phát `warp` đích đúng một lần; `outcome.warped` vẫn thắng snapshot.
+- `lua_vm::tests::set_fight_state_normalizes_to_bool_and_set_cur_camp_rejects_negative_caller`: `SetFightState(2) -> 1`, `(0) -> 0`, `(-3) -> 1` (cả caller lẫn target write); `SetCurCamp(-1)` không đổi camp ở cả caller lẫn nhánh đích, `SetCurCamp(3)` vẫn ghi.
+
+Commit local-only, chưa push.
