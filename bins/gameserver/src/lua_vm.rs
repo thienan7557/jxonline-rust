@@ -2757,6 +2757,36 @@ lua_cb!(cb_add_repute, |ctx, lib, l| {
     0
 });
 
+lua_cb!(cb_get_repute, |ctx, lib, l| {
+    let value = match script_target(ctx, l) {
+        ScriptTarget::Caller => ctx.player.stats.repute,
+        _ => 0,
+    };
+    (lib.pushinteger)(l, i64::from(value));
+    1
+});
+
+lua_cb!(cb_restore_life, |ctx, _lib, l| {
+    if matches!(script_target(ctx, l), ScriptTarget::Caller) {
+        ctx.player.stats.life = ctx.player.stats.life_max;
+    }
+    0
+});
+
+lua_cb!(cb_restore_mana, |ctx, _lib, l| {
+    if matches!(script_target(ctx, l), ScriptTarget::Caller) {
+        ctx.player.stats.mana = ctx.player.stats.mana_max;
+    }
+    0
+});
+
+lua_cb!(cb_restore_stamina, |ctx, _lib, l| {
+    if matches!(script_target(ctx, l), ScriptTarget::Caller) {
+        ctx.player.stats.stamina = ctx.player.stats.stamina_max;
+    }
+    0
+});
+
 const SJ_ITEM_NAMES: [&str; 14] = [
     "Tiên Thảo Lộ ",
     "Gia Bào hoàn",
@@ -3145,6 +3175,10 @@ fn register_jx_api(st: &LuaState) {
         ("AddGlobalCountNews", cb_add_global_count_news),
         ("AddLeadExp", cb_add_lead_exp),
         ("AddRepute", cb_add_repute),
+        ("GetRepute", cb_get_repute),
+        ("RestoreLife", cb_restore_life),
+        ("RestoreMana", cb_restore_mana),
+        ("RestoreStamina", cb_restore_stamina),
         ("WinBonus", cb_win_bonus),
         ("AddNpc", cb_add_npc),
         ("RevivalAllNpc", cb_revival_all_npc),
@@ -7139,8 +7173,6 @@ end\n",
     #[test]
     fn t2_cities_loaded_world_talker_scripts_all_exist_and_run_main() {
         const NOT_YET_COVERED: &[(i32, &str)] = &[
-            (13, "Nga Mi: script thoại còn thiếu"),
-            (49, "Thiên Nhẫn: script thoại còn thiếu"),
             (59, "Thiên Vương: file con Include còn thiếu"),
             (61, "Thiên Vương đại điện: file con Include còn thiếu"),
             (62, "Thiên Vương tẩm cung: file con Include còn thiếu"),
@@ -7149,21 +7181,19 @@ end\n",
             (86, "Võ Đang Phụ Mẫu điện: file con Include còn thiếu"),
             (87, "Võ Đang Long Hổ điện: file con Include còn thiếu"),
             (91, "động Kê Quán: file con Include còn thiếu"),
-            (103, "Thiếu Lâm: script thoại còn thiếu"),
-            (115, "Cái Bang: script thoại còn thiếu"),
-            (131, "Côn Lôn: script thoại còn thiếu"),
-            (154, "Thúy Yên: script thoại còn thiếu"),
-            (183, "Ngũ Độc: script thoại còn thiếu"),
         ];
         const NOT_YET_PORTED: &[(&str, &str)] = &[
             (r"\script\global\seasonnpc.lua", "Dã Tẩu: bản gốc là hệ quest daily 47KB/56 hàm, chờ lát riêng"),
             (r"\script\global\路人_礼官.lua", "Lễ Quan: bản gốc là menu sự kiện 19KB/15 hàm, chờ lát riêng"),
             (r"\script\missions\bw\bwmanager_chengdu.lua", "BW manager Thành Đô: hệ lôi đài BW/mission theo đội chưa cài (bwhead/branch_bwsj), chờ lát riêng"),
+            (r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc08\trnpc08.lua", "Tả Hộ pháp Thiên Nhẫn: hệ nhiệm vụ mới (newtask/master/xiepai) + hội thoại 150 skill (G_TASK/DailogClass/GetLastDiagNpc/GetLocalDate) chưa cài"),
+            (r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc09\trnpc09.lua", "Giáo chủ Thiên Nhẫn: hệ sự kiện lớn (LunarYear2011/teachersday06/lv120skill/daiyitoushi/MUA2) + GetLastFactionNumber/GetTong/Describe/Add120SkillExp chưa cài"),
+            (r"\script\西南南区\翠烟门\翠烟门\npc\路人_郦秋水.lua", "Lệ Thu Thủy: hệ nhiệm vụ mới (newtask/master/zhonglitasknpc, nt_getTask/nt_setTask) chưa cài"),
         ];
         const EMPTY_SHOPS: &[(i32, &str)] = &[
             (97, "thiệp chúc: code chết trong BuyChristmasCard của 2 tạp hoá, không option nào của main dẫn tới; goods ngoài catalog trang bị"),
         ];
-        const CITIES: &[i32] = &[1, 11, 20, 25, 37, 54, 55, 78, 80, 101];
+        const CITIES: &[i32] = &[1, 11, 13, 20, 25, 37, 49, 54, 55, 78, 80, 101, 103, 115, 131, 154, 183];
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
         let templates = NpcTemplateTable::load(&root);
@@ -7193,13 +7223,13 @@ end\n",
                 scripts.entry(key).or_insert_with(|| (npc.script.clone(), map.id));
             }
         }
-        assert_eq!(city_scripts.len(), 376, "distinct talker scripts in the loaded cities and towns");
+        assert_eq!(city_scripts.len(), 437, "distinct talker scripts in the loaded cities, towns and sect maps");
         for (path, reason) in NOT_YET_PORTED {
             assert!(city_scripts.remove(*path), "{path} ({reason}) is no longer referenced; drop it from the list");
             let (script, _) = scripts.remove(*path).expect("excluded script is collected");
             assert!(root.read(&script).is_err(), "{path} ({reason}) now exists; drop it from the list");
         }
-        assert_eq!(city_scripts.len(), 373, "in-scope talker scripts that must run");
+        assert_eq!(city_scripts.len(), 431, "in-scope talker scripts that must run");
         let sales = sale_ids_reachable_from(&root, city_scripts.iter().map(|key| scripts[key].0.clone()));
         assert!(!sales.is_empty(), "no Sale(<id>) literal found in the in-scope scripts");
         let catalog = ItemCatalog::load(&root);
@@ -7757,6 +7787,32 @@ end\n",
         }
         let root = DataRoot::open(&dir).expect("temp root");
         Some((dir, root, tables, catalog))
+    }
+
+    #[test]
+    fn restore_life_mana_stamina_and_get_repute_follow_original_state() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let (dir, root) = temp_script_root(
+            "restore-getrepute",
+            &[(
+                "script/r.lua",
+                "function main()\n\
+                 local r = GetRepute()\n\
+                 RestoreLife() RestoreMana() RestoreStamina()\n\
+                 Say(r..','..GetLevel(), 0)\n\
+                 end\n",
+            )],
+        );
+        let mut pv = grant_view(&tables, 0, 0);
+        pv.stats.life = 3;
+        pv.stats.mana = 4;
+        pv.stats.stamina = 5;
+        pv.stats.repute = 123;
+        assert_eq!(says(&root, &tables, r"\script\r.lua", &mut pv), "123,1");
+        assert_eq!((pv.stats.life, pv.stats.mana, pv.stats.stamina), (pv.stats.life_max, pv.stats.mana_max, pv.stats.stamina_max));
+        assert_eq!(pv.stats.repute, 123, "GetRepute must not change reputation");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

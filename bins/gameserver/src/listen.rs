@@ -6715,6 +6715,86 @@ mod tests {
     }
 
     #[test]
+    fn t2_sects_shaolin_skill_elder_talks_and_declines_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[103]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let elder = r"\script\中原北区\少林派\少林派\npc\路人_玄觉.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 103, elder);
+        let mut s = enter_with(&world, "sectsl", 0, 0);
+        with_role(&world, "sectsl", |r| {
+            r.stats.series = 0;
+            r.stats.faction = "少林派".to_string();
+            r.stats.level = 30;
+            r.stats.tasks.insert(7, 30 * 256);
+            r.stats.cash = 4321;
+            r.world = 103;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "sectsl", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Vừa lúc nãy có vị tăng nhân lại báo cáo, nói rằng phát hiện một số người lạ mặt đang có hành vi bí ẩn trong Thiết Tháp, ngươi đồng ý đến đó xem thử không?\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Đồng ý!\n") && out.contains("dlg_opt 1 Ta còn có việc khác.\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "sectsl", |r| {
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
+    fn t2_sects_cuiyan_medicine_seller_talks_and_opens_shop_over_protocol() {
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[154]);
+        let strict: &dyn Fn(&str) -> bool = &|_| false;
+        let seller = r"\script\西南南区\翠烟门\翠烟门\npc\翠烟卖药品.lua";
+        let (id, nx, ny) = npc_by_script_in(&world, 154, seller);
+        let mut s = enter_with(&world, "sectcy", 2, 1);
+        with_role(&world, "sectcy", |r| {
+            r.stats.faction = "翠烟门".to_string();
+            r.stats.cash = 1234;
+            r.world = 154;
+            r.x = nx;
+            r.y = ny;
+        });
+        let before = with_role(&world, "sectcy", |r| {
+            (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len())
+        });
+        let out = run_no_han(&world, &mut s, &format!("talk {id}"), strict);
+        assert!(out.contains("dlg_text Trang bị càng nhiều dược liệu quý thì càng có ích\n"), "{out}");
+        assert!(out.contains("dlg_opt 0 Giao dịch\n") && out.contains("dlg_opt 1 Không giao dịch\n"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        let out = run_no_han(&world, &mut s, "choose 1", strict);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail") && !out.contains("warp ") && !out.contains("shop "), "{out}");
+        with_role(&world, "sectcy", |r| {
+            assert_eq!(r.active_sale, None);
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+        command(&format!("talk {id}"), &mut s, &world);
+        let out = command("choose 0", &mut s, &world);
+        assert!(out.ends_with("ok choose\n") && !out.contains("fail"), "{out}");
+        assert!(out.contains("shop 68 "), "{out}");
+        assert!(!world.item_catalog.shop_goods(68).is_empty(), "Sale(68) goods from buysell/goods.txt");
+        with_role(&world, "sectcy", |r| {
+            assert_eq!(r.active_sale, Some(68));
+            assert_eq!(
+                (r.world, r.x, r.y, r.stats.cash, r.stats.faction.clone(), r.stats.tasks.clone(), r.stats.bag.len()),
+                before
+            );
+        });
+    }
+
+    #[test]
     fn baling_recruit_then_cai_bang_home_trainer_teaches_the_rest_over_protocol() {
         let Some(mut world) = test_world() else { return };
         load_npcs_from_real_maps(&mut world, &[53, 115]);
