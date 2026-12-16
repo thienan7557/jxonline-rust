@@ -124,6 +124,7 @@ pub(crate) fn revive_role(
     role.stats.stamina = role.stats.stamina_max;
     role.pending_msgs.push("Bạn bị trọng thương và đã hồi thành!".into());
     role.pending_warp = Some((dw, sx, sy));
+    role.close_box();
     role.save_pending = true;
 }
 
@@ -141,7 +142,12 @@ fn hit_role(role: &mut Role, npc_id: u32, dmg: i32) -> bool {
     }
     role.pending_events.push(format!("phit {npc_id} {dmg}"));
     role.stat_dirty = true;
-    role.stats.life <= 0
+    if role.stats.life <= 0 {
+        role.close_box();
+        true
+    } else {
+        false
+    }
 }
 
 fn tick_role_poison(role: &mut Role, now: u64, tables: &PlayerTables) -> Option<u32> {
@@ -168,7 +174,12 @@ fn tick_role_poison(role: &mut Role, now: u64, tables: &PlayerTables) -> Option<
     role.stats.life = (role.stats.life - damage).max(0);
     role.pending_events.push(format!("phit {npc_id} {damage}"));
     role.stat_dirty = true;
-    (role.stats.life <= 0).then_some(npc_id)
+    if role.stats.life <= 0 {
+        role.close_box();
+        Some(npc_id)
+    } else {
+        None
+    }
 }
 
 fn resolve_role_death(
@@ -1723,6 +1734,7 @@ mod tests {
             dialog: None,
             active_sale: None,
             active_box: false,
+            box_pos: None,
             pending_events: Vec::new(),
             pending_msgs: Vec::new(),
             pending_warp: None,

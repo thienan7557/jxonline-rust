@@ -52,6 +52,7 @@ pub(crate) struct Role {
     pub dialog: Option<ActiveDialog>,
     pub active_sale: Option<i32>,
     pub active_box: bool,
+    pub box_pos: Option<(i32, i32, i32)>,
     pub pending_events: Vec<String>,
     pub pending_msgs: Vec<String>,
     pub pending_warp: Option<(i32, i32, i32)>,
@@ -59,6 +60,13 @@ pub(crate) struct Role {
     pub account_id: i64,
     pub save_pending: bool,
     pub poison: Option<crate::combat::PlayerPoison>,
+}
+
+impl Role {
+    pub(crate) fn close_box(&mut self) {
+        self.active_box = false;
+        self.box_pos = None;
+    }
 }
 
 pub(crate) struct Account {
@@ -764,13 +772,18 @@ fn settle_poison_kills(
             continue;
         };
         let mut death_msgs = Vec::new();
-        let (mut skills_changed, mut bag_changed) = (false, false);
+        let (mut skills_changed, mut bag_changed, mut open_box) = (false, false, false);
         if let Some((outcome, snap)) = script_result {
             death_msgs = outcome.messages;
             skills_changed = outcome.skills_changed;
             bag_changed = outcome.bag_changed;
+            open_box = outcome.open_box;
             role.stats = snap.stats;
             push_training_progress(&role.stats, prev_temps, &mut death_msgs);
+        }
+        if open_box {
+            let lines = open_box_for_role(role);
+            role.pending_events.push(lines.trim_end().to_string());
         }
         let (gained, levels) = role
             .stats
@@ -983,6 +996,7 @@ fn load_role(world: &World, row: &PersistedCharacter) -> Role {
         dialog: None,
         active_sale: None,
         active_box: false,
+        box_pos: None,
         pending_events: Vec::new(),
         pending_msgs: Vec::new(),
         pending_warp: None,
@@ -1138,6 +1152,12 @@ fn escape_dlg_text(s: &str) -> String {
     s.replace('\r', "").replace('\n', "\\n")
 }
 
+fn open_box_for_role(role: &mut Role) -> String {
+    role.active_box = true;
+    role.box_pos = Some((role.world, role.x, role.y));
+    role.stats.box_lines()
+}
+
 fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
     for ev in role.pending_events.drain(..) {
         out.push_str(&format!("{ev}\n"));
@@ -1147,7 +1167,7 @@ fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
     }
     if let Some((w, x, y)) = role.pending_warp.take() {
         role.active_sale = None;
-        role.active_box = false;
+        role.close_box();
         out.push_str(&format!("warp {w} {x} {y}\n"));
     }
     if role.stat_dirty {
@@ -1181,8 +1201,8 @@ fn emit_script_outcome(
     }
     if outcome.dialog.is_some() {
         role.active_sale = None;
-        role.active_box = false;
     }
+    role.close_box();
     match outcome.dialog {
         Some(LuaDialog::Talk { pages, callback }) => {
             if let Some(first) = pages.first().cloned() {
@@ -1227,12 +1247,12 @@ fn emit_script_outcome(
         }
     }
     if let Some(sale_id) = outcome.sale {
+        role.close_box();
         role.active_sale = Some(sale_id);
         out.push_str(&catalog.shop_lines(sale_id));
     }
     if outcome.open_box {
-        role.active_box = true;
-        out.push_str(&role.stats.box_lines());
+        out.push_str(&open_box_for_role(role));
     }
 }
 
@@ -1452,7 +1472,7 @@ fn apply_target_writes(world: &World, accounts: &mut HashMap<String, Account>) {
                 (role.world, role.x, role.y) = pos;
                 role.pending_warp = Some(pos);
                 role.active_sale = None;
-                role.active_box = false;
+                role.close_box();
                 role.last_trap_id = 0;
                 to_sync.insert(write.account.clone());
                 to_save.insert(write.account);
@@ -1699,8 +1719,12 @@ fn tick_role_timers(world: &World, accounts: &mut HashMap<String, Account>, now:
         }
         if let Some(pos) = outcome.warped {
             role.active_sale = None;
-            role.active_box = false;
+            role.close_box();
             role.pending_warp = Some(pos);
+        }
+        if outcome.open_box {
+            let lines = open_box_for_role(role);
+            role.pending_events.push(lines.trim_end().to_string());
         }
         role.stat_dirty = true;
     }
@@ -1776,6 +1800,32 @@ fn tick_mission_timers(world: &World, accounts: &mut HashMap<String, Account>, n
         };
         apply_world_effects(world, &mut outcome, now);
         apply_logout_rv_writes(accounts, &outcome.logout_rv_writes);
+        if outcome.open_box {
+            let recipients: Vec<(String, i64)> = {
+                let missions = world.missions.lock().expect("missions");
+                missions
+                    .recipients(world_id, mission_id)
+                    .into_iter()
+                    .filter_map(|index| {
+                        missions
+                            .directory
+                            .get(i64::try_from(index).ok()?)
+                            .map(|player| (player.account.clone(), player.character_id))
+                    })
+                    .collect()
+            };
+            for (account, character_id) in recipients {
+                if let Some(role) = accounts
+                    .get_mut(&account)
+                    .and_then(|a| a.role.as_mut())
+                    .filter(|r| r.character_id == character_id && (world_id == 0 || r.world == world_id))
+                {
+                    let lines = open_box_for_role(role);
+                    role.pending_events.push(lines.trim_end().to_string());
+                    role.stat_dirty = true;
+                }
+            }
+        }
         deliver_mission_messages(
             world,
             accounts,
@@ -2297,7 +2347,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 let keep_move = role.stats.move_state;
                 if snap.world != role.world || outcome.warped.is_some() {
                     role.active_sale = None;
-                    role.active_box = false;
+                    role.close_box();
                 }
                 apply_role_snapshot(role, snap, &outcome);
                 role.stats.move_state = keep_move;
@@ -2313,6 +2363,14 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 }
                 if let Some((w, wx, wy)) = outcome.warped {
                     out.push_str(&format!("warp {w} {wx} {wy}\n"));
+                }
+                if outcome.open_box {
+                    out.push_str(&open_box_for_role(role));
+                }
+            }
+            if let Some((bw, bx, by)) = role.box_pos {
+                if bw != role.world || scene_dist(bx, by, role.x, role.y) > EXEC_DISTANCE {
+                    role.close_box();
                 }
             }
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2478,6 +2536,11 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             }
             role.x = lx;
             role.y = ly;
+            if let Some((bw, bx, by)) = role.box_pos {
+                if bw != role.world || scene_dist(bx, by, role.x, role.y) > EXEC_DISTANCE {
+                    role.close_box();
+                }
+            }
             if !commit_change(world, role, before) {
                 return SAVE_FAILED.into();
             }
@@ -2533,7 +2596,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
-                role.active_box = false;
+                role.close_box();
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2590,7 +2653,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
-                role.active_box = false;
+                role.close_box();
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2709,7 +2772,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let before = role.clone();
             if snap.world != role.world || outcome.warped.is_some() {
                 role.active_sale = None;
-                role.active_box = false;
+                role.close_box();
             }
             apply_role_snapshot(role, snap, &outcome);
             let _ = sync_zone_fight_state(&world.safe_zones, role);
@@ -2908,11 +2971,16 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                         death_msgs = outcome.messages;
                         death_skills_changed = outcome.skills_changed;
                         death_bag_changed = outcome.bag_changed;
+                        let open_box = outcome.open_box;
                         let mut accounts = world.accounts.lock().expect("accounts");
                         if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
                             role.stats = snap.stats;
                             // Commit the script and kill reward in the same snapshot below.
                             push_training_progress(&role.stats, prev_temps, &mut death_msgs);
+                            if open_box {
+                                let lines = open_box_for_role(role);
+                                role.pending_events.push(lines.trim_end().to_string());
+                            }
                         }
                     }
                 }
@@ -3428,7 +3496,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
                 role.stats.move_state = MoveState::Stand;
             }
             role.active_sale = None;
-            role.active_box = false;
+            role.close_box();
             role.dialog = None;
             let _ = sync_zone_fight_state(&world.safe_zones, role);
             role.stat_dirty = false;
@@ -3570,6 +3638,7 @@ fn command_with_dev(line: &str, session: &mut Session, world: &World, dev: bool)
             let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                 return "fail enter first\n".to_string();
             };
+            role.close_box();
             role.active_sale = Some(sale_id);
             format!("{}ok openshop {sale_id}\n", world.item_catalog.shop_lines(sale_id))
         }
@@ -11058,4 +11127,341 @@ end\n",
         assert_eq!(task251, Some(1), "OnDeath script ran");
         assert_eq!(task999, None, "client mutation could not interleave");
     }
+    #[test]
+    fn chest_closes_on_death_revive_before_warp_and_death_script_open_box_stays_closed() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxdeath", "BoxDeath");
+        let mut alive = enter_game(&world, "boxalive", "BoxAlive");
+        let death_item = world.item_catalog.make_shop_item(0, 5001, 0).expect("item 5001");
+        let alive_item = world.item_catalog.make_shop_item(0, 5002, 0).expect("item 5002");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        with_role(&world, "boxdeath", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.bag.push(death_item);
+        });
+        with_role(&world, "boxalive", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.bag.push(alive_item);
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        let out = command(&format!("obj {chest_id}"), &mut alive, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxalive", |r| assert!(r.active_box));
+        assert!(command("boxput 5002", &mut alive, &world).ends_with("ok boxput 5002\n"));
+        with_role(&world, "boxalive", |r| assert!(r.active_box));
+
+        let dir = std::env::temp_dir().join(format!("jx-chest-death-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/deathbox.lua"),
+            "function OnDeath()\nOpenBox()\nend\n",
+        )
+        .expect("death script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        with_role(&world, "boxdeath", |r| {
+            r.stats.death_script = r"\script\deathbox.lua".into();
+            r.stats.life = 1;
+            r.stats.fight_state = 1;
+        });
+        world.npcs.lock().expect("npcs").push(NpcInstance {
+            id: 5_000_001,
+            world: 37,
+            template: 0,
+            name: "killer".into(),
+            script: String::new(),
+            kind: 0,
+            level: 1,
+            cur_frame: 0,
+            spawn_x: cx,
+            spawn_y: cy,
+            x: cx,
+            y: cy,
+            hp: 100,
+            hp_max: 100,
+            exp: 0,
+            ar: 100_000,
+            def: 0,
+            min_dmg: 5000,
+            max_dmg: 5000,
+            walk_speed: 0,
+            revive_ticks: 360,
+            has_drops: false,
+            state: NpcState::Stand,
+            aggro: Some("boxdeath".into()),
+            next_attack_tick: 0,
+            patrol_target: None,
+            next_patrol_tick: 100_000,
+            resist: Default::default(),
+            poison: None,
+            cast_ai: None,
+        });
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let mut deaths = Vec::new();
+            for frame in 1..=400u64 {
+                let (_, step_deaths) = tick_world_npcs_with_deaths(&world, &mut accounts, frame);
+                if !step_deaths.is_empty() {
+                    deaths = step_deaths;
+                    break;
+                }
+            }
+            assert_eq!(deaths.len(), 1, "hostile NPC killed the role");
+            {
+                let role = accounts
+                    .get("boxdeath")
+                    .and_then(|a| a.role.as_ref())
+                    .expect("role");
+                assert_eq!(role.stats.life, 0);
+                assert!(!role.active_box, "death clears active_box before settle and warp flush");
+                assert!(role.pending_warp.is_none());
+            }
+            settle_player_deaths(&world, &mut accounts, deaths, 1000);
+            let role = accounts
+                .get("boxdeath")
+                .and_then(|a| a.role.as_ref())
+                .expect("role");
+            assert_eq!(role.stats.life, role.stats.life_max);
+            assert!(role.pending_warp.is_some(), "revive warp is pending, not flushed yet");
+            assert!(!role.active_box, "revive keeps the box closed");
+            assert!(
+                !role.pending_events.iter().any(|e| e.contains("box 0") || e.contains("box_end")),
+                "OnDeath OpenBox must not open the box while dying: {:?}",
+                role.pending_events
+            );
+            assert!(role.box_pos.is_none());
+        }
+        assert_eq!(command("boxput 5001", &mut s, &world), "fail no_box\n");
+        assert_eq!(command("boxget 5001", &mut s, &world), "fail no_box\n");
+        with_role(&world, "boxalive", |r| assert!(r.active_box));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chest_closes_when_shop_sale_opens_and_reopens_normally() {
+        let Some(mut world) = test_world() else { return };
+        let real_root = DataRoot::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server"),
+        )
+        .expect("real root");
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxshop", "BoxShop");
+        let item = world.item_catalog.make_shop_item(0, 5101, 0).expect("item 5101");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        with_role(&world, "boxshop", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.bag.push(item);
+            r.stats.cash = 1000;
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxshop", |r| assert!(r.active_box));
+
+        let dir = std::env::temp_dir().join(format!("jx-chest-shop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/shopsale.lua"),
+            "function main()\nSale(10)\nend\n",
+        )
+        .expect("sale script");
+        std::fs::write(
+            dir.join("script/silenttalk.lua"),
+            "function main()\nMsg2Player('hi')\nend\n",
+        )
+        .expect("silent script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        {
+            let mut npcs = world.npcs.lock().expect("npcs");
+            let mut sale_npc = script_npc(5_100_001, r"\script\shopsale.lua");
+            sale_npc.world = 37;
+            sale_npc.x = cx;
+            sale_npc.y = cy;
+            npcs.push(sale_npc);
+            let mut silent_npc = script_npc(5_100_002, r"\script\silenttalk.lua");
+            silent_npc.world = 37;
+            silent_npc.x = cx;
+            silent_npc.y = cy;
+            npcs.push(silent_npc);
+        }
+        let out = command("talk 5100001", &mut s, &world);
+        assert!(out.contains("shop 10 "), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        with_role(&world, "boxshop", |r| {
+            assert!(!r.active_box, "opening Sale closes the storage box");
+            assert!(r.box_pos.is_none());
+            assert_eq!(r.active_sale, Some(10));
+        });
+        assert_eq!(command("boxput 5101", &mut s, &world), "fail no_box\n");
+
+        world.root = Mutex::new(real_root);
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxshop", |r| assert!(r.active_box));
+        assert!(command("boxput 5101", &mut s, &world).ends_with("ok boxput 5101\n"));
+
+        let out = command_with_dev("openshop 10", &mut s, &world, true);
+        assert!(out.ends_with("ok openshop 10\n"), "{out}");
+        with_role(&world, "boxshop", |r| {
+            assert!(!r.active_box, "openshop closes the storage box");
+            assert_eq!(r.active_sale, Some(10));
+        });
+        assert_eq!(command("boxput 5101", &mut s, &world), "fail no_box\n");
+
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        with_role(&world, "boxshop", |r| {
+            r.active_box = true;
+            r.box_pos = Some((r.world, r.x, r.y));
+        });
+        let out = command("talk 5100002", &mut s, &world);
+        assert!(out.contains("msg hi"), "{out}");
+        assert!(out.ends_with("ok talk\n"), "{out}");
+        with_role(&world, "boxshop", |r| assert!(!r.active_box, "a dialogless talk closes the box"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn role_timer_open_box_opens_box_and_emits_protocol_lines() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-chest-role-timer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/opentimer.lua"),
+            "function OnTimer()\nOpenBox()\nStopTimer()\nend\n",
+        )
+        .expect("timer script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        world.player_tables.timer_scripts = Arc::new(HashMap::from([(
+            9,
+            r"\script\opentimer.lua".to_string(),
+        )]));
+        let mut s = enter_game(&world, "boxtimer", "BoxTimer");
+        let item = world.item_catalog.make_shop_item(0, 5201, 0).expect("item 5201");
+        with_role(&world, "boxtimer", |r| {
+            r.stats.bag.push(item);
+            r.stats.timer = Some(crate::player::RoleTimer { id: 9, interval: 10, deadline: 110 });
+        });
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_role_timers(&world, &mut accounts, 110);
+        }
+        with_role(&world, "boxtimer", |r| {
+            assert!(r.active_box, "OpenBox from a role timer opens the box");
+            assert_eq!(r.box_pos, Some((53, 50432, 100864)));
+            assert!(r.stats.timer.is_none());
+        });
+        let out = command("npcs 50432 100864 600", &mut s, &world);
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        assert!(command("boxput 5201", &mut s, &world).ends_with("ok boxput 5201\n"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mission_timer_open_box_opens_box_for_mission_players_in_world() {
+        let Some(mut world) = test_world() else { return };
+        let dir = std::env::temp_dir().join(format!("jx-chest-mission-timer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("script")).expect("mkdir");
+        std::fs::write(
+            dir.join("script/mtbox.lua"),
+            "function OnTimer()\nOpenBox()\nStopMissionTimer(1, 9)\nend\n",
+        )
+        .expect("mission timer script");
+        world.root = Mutex::new(DataRoot::open(&dir).expect("temp root"));
+        world.player_tables.timer_scripts = Arc::new(HashMap::from([(
+            9,
+            r"\script\mtbox.lua".to_string(),
+        )]));
+        let mut sa = enter_game(&world, "mtboxa", "MissionBoxA");
+        let _sb = enter_game(&world, "mtboxb", "MissionBoxB");
+        let ida = with_role(&world, "mtboxa", |r| r.character_id) as u64;
+        let idb = with_role(&world, "mtboxb", |r| {
+            r.world = 25;
+            r.character_id
+        }) as u64;
+        {
+            let mut missions = world.missions.lock().expect("missions");
+            missions.set_value(53, 1, 1, 0);
+            missions.start_timer(53, 1, 9, 10, 100);
+            missions.add_player(53, 1, ida, 1);
+            missions.add_player(53, 1, idb, 1);
+        }
+        world.frames.store(110, Ordering::Relaxed);
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_mission_timers(&world, &mut accounts, 110);
+        }
+        with_role(&world, "mtboxa", |r| {
+            assert!(r.active_box, "OpenBox from a mission timer opens the box for mission players");
+            assert_eq!(r.box_pos, Some((53, 50432, 100864)));
+        });
+        with_role(&world, "mtboxb", |r| assert!(!r.active_box, "player in another world is untouched"));
+        let out = command("npcs 50432 100864 600", &mut sa, &world);
+        assert!(out.contains("box 0\nbox_end\n"), "{out}");
+        assert!(!world.missions.lock().expect("missions").has_timer(53, 1, 9));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn moving_far_from_box_closes_active_box_but_near_move_keeps_it() {
+        let Some(mut world) = test_world() else { return };
+        load_objs_from_real_maps(&mut world, &[37]);
+        let mut s = enter_game(&world, "boxmove", "BoxMove");
+        let first = world.item_catalog.make_shop_item(0, 5301, 0).expect("item 5301");
+        let second = world.item_catalog.make_shop_item(0, 5302, 0).expect("item 5302");
+        let (chest_id, cx, cy) = obj_by_script_in(&world, 37, r"\obj\汴京-储物箱1.lua");
+        let free = |x: i32, y: i32| {
+            let ((rx, ry), cell) = jx_data::locate(x, y);
+            world
+                .obstacles
+                .get(&(37, rx, ry))
+                .is_some_and(|g| !jx_data::is_blocked(g, cell))
+        };
+        let near = [(96, 0), (-96, 0), (0, 96), (0, -96), (64, 64), (-64, 64), (64, -64), (-64, -64)]
+            .into_iter()
+            .map(|(dx, dy)| (cx + dx, cy + dy))
+            .find(|&(x, y)| free(x, y))
+            .expect("walkable near cell");
+        let far = [(256, 0), (-256, 0), (0, 256), (0, -256), (320, 0), (0, 320), (256, 256)]
+            .into_iter()
+            .map(|(dx, dy)| (cx + dx, cy + dy))
+            .find(|&(x, y)| free(x, y))
+            .expect("walkable far cell");
+        with_role(&world, "boxmove", |r| {
+            (r.world, r.x, r.y) = (37, cx, cy);
+            r.stats.bag.push(first);
+            r.stats.bag.push(second);
+        });
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        with_role(&world, "boxmove", |r| {
+            assert!(r.active_box);
+            assert_eq!(r.box_pos, Some((37, cx, cy)));
+        });
+
+        let out = command(&format!("move {} {}", near.0, near.1), &mut s, &world);
+        assert!(out.ends_with(&format!("ok move {} {}\n", near.0, near.1)), "{out}");
+        with_role(&world, "boxmove", |r| assert!(r.active_box, "near movement keeps the box open"));
+        assert!(command("boxput 5301", &mut s, &world).ends_with("ok boxput 5301\n"));
+
+        let out = command(&format!("move {} {}", far.0, far.1), &mut s, &world);
+        assert!(out.ends_with(&format!("ok move {} {}\n", far.0, far.1)), "{out}");
+        with_role(&world, "boxmove", |r| {
+            assert!(!r.active_box, "moving farther than EXEC_DISTANCE closes the box");
+            assert!(r.box_pos.is_none());
+        });
+        assert_eq!(command("boxput 5302", &mut s, &world), "fail no_box\n");
+
+        with_role(&world, "boxmove", |r| (r.x, r.y) = (cx, cy));
+        let out = command(&format!("obj {chest_id}"), &mut s, &world);
+        assert!(out.contains("box 0\nboxitem 0 5301 "), "{out}");
+        assert!(out.ends_with("ok obj\n"), "{out}");
+        assert!(command("boxput 5302", &mut s, &world).ends_with("ok boxput 5302\n"));
+    }
+
 }
