@@ -527,6 +527,63 @@ mod tests {
     }
 
     #[test]
+    fn songjin_world44_loads_its_regions_npcs_and_warp_cells() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        let Ok(root) = DataRoot::open(path) else {
+            return;
+        };
+        let slots = crate::world::load_worlds(&root);
+        let Some(slot) = slots.iter().find(|slot| slot.id == 44) else {
+            panic!("world 44 missing from WorldSet");
+        };
+        assert_eq!(slot.index, 60);
+        assert_eq!(
+            slot.state,
+            WorldState::Loaded {
+                regions: 2585,
+                indoor: false,
+                left: 52,
+                top: 97,
+                right: 106,
+                bottom: 143,
+            }
+        );
+        let map = load_map(&root, slot).expect("宋金战场");
+        assert_eq!(map.cells, 1177, "server Region_S cells inside the .wor rect");
+        assert_eq!(map.npcs.len(), 899);
+        let by_script = |script: &str| -> Vec<&NpcSpawn> {
+            map.npcs.iter().filter(|n| n.script == script).collect()
+        };
+        assert_eq!(by_script(r"\script\missions\宋金战场PK战\宋兵死亡.lua").len(), 382);
+        assert_eq!(by_script(r"\script\missions\宋金战场PK战\金兵死亡.lua").len(), 413);
+        let song_head = by_script(r"\script\missions\宋金战场PK战\宋金战场宋方主管Npc.lua");
+        assert_eq!(song_head.len(), 1);
+        assert_eq!(
+            (song_head[0].template, song_head[0].x, song_head[0].y, song_head[0].kind),
+            (62, 28501, 143490, 3)
+        );
+        let jin_head = by_script(r"\script\missions\宋金战场PK战\宋金战场金方主管Npc.lua");
+        assert_eq!(jin_head.len(), 1);
+        assert_eq!(
+            (jin_head[0].template, jin_head[0].x, jin_head[0].y, jin_head[0].kind),
+            (61, 50351, 103210, 3)
+        );
+        for (label, x, y) in [
+            ("GameOver Song", 886 * 32, 4499 * 32),
+            ("GameOver Jin", 1585 * 32, 3215 * 32),
+            ("SJ_JoinS SetPos", 974 * 32, 4171 * 32),
+            ("SJ_JoinJ SetPos", 1487 * 32, 3340 * 32),
+        ] {
+            let (region, cell) = jx_data::locate(x, y);
+            let grid = map
+                .obstacles
+                .get(&region)
+                .unwrap_or_else(|| panic!("{label}: no obstacle grid at {region:?}"));
+            assert!(!jx_data::is_blocked(grid, cell), "{label}: destination cell blocked");
+        }
+    }
+
+    #[test]
     fn baling_loads_its_npcs() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         let Ok(root) = DataRoot::open(path) else {

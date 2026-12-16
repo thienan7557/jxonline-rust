@@ -685,6 +685,7 @@ impl PlayerDirectory {
 pub struct TargetView {
     pub world: i32,
     pub camp: i32,
+    pub cur_camp: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -900,6 +901,20 @@ impl MissionState {
         };
         player.alive = false;
         true
+    }
+
+    pub fn player_data_index(&self, world: i32, mission_id: i32, player_index: i64) -> i32 {
+        if mission_id < 0 || player_index <= 0 {
+            return 0;
+        }
+        let Some(mission) = self.missions.get(&(world, mission_id)) else {
+            return 0;
+        };
+        mission
+            .players
+            .iter()
+            .find(|p| p.alive && p.player_index == player_index as u64)
+            .map_or(0, |p| p.data_index)
     }
 
     pub fn player_group(&self, world: i32, mission_id: i32, data_index: i32) -> i32 {
@@ -1313,6 +1328,23 @@ lua_cb!(cb_get_camp, |ctx, lib, l| {
     let camp = match script_target(ctx, l) {
         ScriptTarget::Caller => Some(ctx.player.stats.camp),
         ScriptTarget::Other { index, .. } => ctx.missions.target_views.get(&index).map(|v| v.camp),
+        ScriptTarget::Nobody => None,
+    };
+    match camp {
+        Some(camp) => (lib.pushinteger)(l, i64::from(camp)),
+        None => (lib.pushnil)(l),
+    }
+    1
+});
+
+lua_cb!(cb_get_cur_camp, |ctx, lib, l| {
+    let camp = match script_target(ctx, l) {
+        ScriptTarget::Caller => Some(ctx.player.stats.cur_camp),
+        ScriptTarget::Other { index, .. } => ctx
+            .missions
+            .target_views
+            .get(&index)
+            .map(|v| v.cur_camp),
         ScriptTarget::Nobody => None,
     };
     match camp {
@@ -2071,6 +2103,41 @@ lua_cb!(cb_game_over, |ctx, _lib, _l| {
     0
 });
 
+unsafe extern "C" fn cb_open_mission(l: *mut c_void) -> c_int {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(ctx) = ctx_ptr(l) else {
+            return;
+        };
+        let mission_id = {
+            let c = &mut *ctx;
+            if (c.lib.gettop)(l) < 1 {
+                return;
+            }
+            int_arg(c.lib, l, 1) as i32
+        };
+        if mission_id < 0 {
+            return;
+        }
+        let world = (*ctx).mission_world;
+        (*ctx).missions.mission_mut(world, mission_id);
+        run_mission_function(ctx, mission_id, "InitMission", 0, None);
+    }));
+    0
+}
+
+lua_cb!(cb_pidx2msdidx, |ctx, lib, l| {
+    let mut data_index = 0;
+    if (lib.gettop)(l) >= 2 {
+        let mission_id = int_arg(lib, l, 1) as i32;
+        let player_index = int_arg(lib, l, 2);
+        data_index = ctx
+            .missions
+            .player_data_index(ctx.mission_world, mission_id, player_index);
+    }
+    (lib.pushinteger)(l, i64::from(data_index));
+    1
+});
+
 lua_cb!(cb_msg2ms_all, |ctx, lib, l| {
     if (lib.gettop)(l) < 2 {
         return 0;
@@ -2363,6 +2430,7 @@ fn register_jx_api(st: &LuaState) {
         ("GetLevel", cb_get_level),
         ("GetSex", cb_get_sex),
         ("GetCamp", cb_get_camp),
+        ("GetCurCamp", cb_get_cur_camp),
         ("SetCamp", cb_set_camp),
         ("SetCurCamp", cb_set_cur_camp),
         ("SetRank", cb_set_rank),
@@ -2421,6 +2489,8 @@ fn register_jx_api(st: &LuaState) {
         ("StopMissionTimer", cb_stop_mission_timer),
         ("GetMSRestTime", cb_get_ms_rest_time),
         ("CloseMission", cb_close_mission),
+        ("OpenMission", cb_open_mission),
+        ("PIdx2MSDIdx", cb_pidx2msdidx),
         ("GameOver", cb_game_over),
         ("Msg2MSAll", cb_msg2ms_all),
         ("GetNextPlayer", cb_get_next_player),
@@ -5605,6 +5675,77 @@ mod tests {
     }
 
     #[test]
+    fn songjin_open_mission_and_signup_heads_join_by_camp_on_real_scripts() {
+        let Some(real) = server_data() else { return };
+        let tables = PlayerTables::load(&real);
+        let dir = std::env::temp_dir().join(format!("jx-songjin-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mission_dir = dir.join("script").join("missions").join("宋金战场pk战");
+        std::fs::create_dir_all(&mission_dir).expect("mkdir");
+        for name in ["宋金战场pk大战.lua", "宋金战场宋方主管npc.lua", "宋金战场金方主管npc.lua"] {
+            let vpath = format!("\\script\\missions\\宋金战场pk战\\{name}");
+            std::fs::write(mission_dir.join(name), real.read(&vpath).expect("real script")).expect("copy");
+        }
+        std::fs::write(
+            dir.join("宋金战场头文件.lua"),
+            real.read("宋金战场头文件.lua").expect("real header"),
+        )
+        .expect("copy header");
+        std::fs::write(
+            dir.join("script").join("drv.lua"),
+            "function open() OpenMission(1) end\n\
+             function probe() Msg2Player(PIdx2MSDIdx(1, PlayerIndex)..':'..GetMSIdxGroup(1, PIdx2MSDIdx(1, PlayerIndex))) end\n",
+        )
+        .expect("driver");
+        let root = DataRoot::open(&dir).expect("temp root");
+        const SHEAD: &str = r"\script\missions\宋金战场pk战\宋金战场宋方主管npc.lua";
+        const JHEAD: &str = r"\script\missions\宋金战场pk战\宋金战场金方主管npc.lua";
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-a", 11, "Alpha"), 1);
+        assert_eq!(missions.bind_player("acc-b", 22, "Beta"), 2);
+        let view = |name: &str| {
+            let mut pv = mgr_view(&tables, name);
+            pv.world = 44;
+            pv.stats.level = 40;
+            pv.stats.cash = 10_000;
+            pv
+        };
+        let mut a = view("Alpha");
+        mgr_run(&root, &tables, &mut missions, &mut a, r"\script\drv.lua", "open", None);
+        assert!(missions.contains_mission(44, 1), "OpenMission creates the mission in the caller world");
+        assert_eq!(missions.get_value(44, 1, 1), 1, "InitMission ran and opened signup");
+        assert!(missions.has_timer(44, 1, 4), "InitMission armed report timer 4");
+
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, SHEAD, "main", None);
+        assert!(out.dialog.is_some(), "Song head offers signup while state=1");
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, SHEAD, "Yes", None);
+        assert_eq!(out.warped, Some((44, 31168, 133472)), "SJ_JoinS SetPos to the Song camp");
+        assert_eq!((a.world, a.x, a.y), (44, 31168, 133472));
+        assert_eq!(a.stats.cur_camp, 1);
+        assert_eq!(a.stats.rev_pos, (44, 49));
+        assert_eq!(a.stats.tasks.get(&231), Some(&1));
+        assert_eq!(a.stats.cash, 7_000, "3000 signup fee paid");
+        let out = mgr_run(&root, &tables, &mut missions, &mut a, r"\script\drv.lua", "probe", None);
+        assert_eq!(out.messages.last().map(String::as_str), Some("1:1"), "PIdx2MSDIdx + group of the Song signup");
+
+        let mut b = view("Beta");
+        let out = mgr_run(&root, &tables, &mut missions, &mut b, JHEAD, "main", None);
+        assert!(out.dialog.is_some(), "Jin head offers signup while state=1");
+        let out = mgr_run(&root, &tables, &mut missions, &mut b, JHEAD, "Yes", None);
+        assert_eq!(out.warped, Some((44, 47584, 106880)), "SJ_JoinJ SetPos to the Jin camp");
+        assert_eq!((b.world, b.x, b.y), (44, 47584, 106880));
+        assert_eq!(b.stats.cur_camp, 2);
+        assert_eq!(b.stats.rev_pos, (44, 50));
+        assert_eq!(b.stats.tasks.get(&231), Some(&2));
+        assert_eq!(b.stats.cash, 7_000);
+        let out = mgr_run(&root, &tables, &mut missions, &mut b, r"\script\drv.lua", "probe", None);
+        assert_eq!(out.messages.last().map(String::as_str), Some("3:2"), "Jin record follows the two Song records");
+        assert_eq!(missions.player_count(44, 1, 1), 2, "Song head adds explicitly and SJ_JoinS adds again, as shipped");
+        assert_eq!(missions.player_count(44, 1, 2), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn getname_and_set_logout_rv_resolve_another_role_through_player_index() {
         let Some(root) = server_data() else { return };
         let tables = PlayerTables::load(&root);
@@ -5840,7 +5981,7 @@ mod tests {
             vec![mgr3_write(TargetOp::FightState(1)), mgr3_write(TargetOp::LogoutRv(1))]
         );
 
-        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4 })]));
+        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4 })]));
         let out = mgr_run(&root, &tables, &mut missions, &mut a, script, "probe", None);
         assert_eq!(out.messages, vec!["4:1", "0"]);
         assert!(out.warped.is_none());
@@ -5940,7 +6081,7 @@ mod tests {
         missions.start_timer(53, 1, 5, 50, 100);
         missions.add_online_player(53, 1, 1, 1);
         missions.add_online_player(53, 1, 2, 2);
-        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4 })]));
+        missions.set_target_views(HashMap::from([(2, TargetView { world: 53, camp: 4, cur_camp: 4 })]));
         let mut a = mgr_view(&tables, "Alpha");
         a.stats.camp = 3;
         a.stats.cur_camp = 1;
@@ -6413,8 +6554,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(instances, 280, "all loaded Box/Prop instances");
-        assert_eq!(scripts.len(), 170, "distinct Box/Prop scripts in loaded maps");
+        assert_eq!(instances, 286, "all loaded Box/Prop instances");
+        assert_eq!(scripts.len(), 174, "distinct Box/Prop scripts in loaded maps");
         for script in &scripts {
             let bytes = root.read(script).unwrap_or_else(|e| panic!("{script}: {e}"));
             if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {

@@ -3286,3 +3286,65 @@ Vòng lặp server (`listen.rs`): `now % 10 == 0` gọi `tick_update` (chunk thu
 - Hồi quy xanh nguyên văn: `potion_over_time_blends_like_life_potion_v`, `use_life_medicine_heals_over_time_caps_and_survives_relog`, `use_dual_stamina_and_antidote_medicines_apply_their_attribs`, `use_medicine_*` (3 test), `stamina_drains_on_run_and_forces_walk_at_zero`, nhóm `poison` (8 test cũ + test mới), `equip_rejects_real_potions_*`. Helper test `tick_potions` gọi thêm `tick_potion_over_time` để mô phỏng nhịp server mới (không đổi kỳ vọng nào).
 
 Commit local-only, chưa push.
+
+## M-songjin — nạp world 44 (宋金战场 / Tống Kim) và nối đường vào qua NPC 主管
+
+### Kiểm kê trước khi nạp (repo + Client_VLTK + server1 chỉ đọc)
+
+- Số world trong script gốc là **MapList id**, không phải slot WorldSet: engine khoá `loaded_worlds` theo `slot.id` (MapList id), và mọi `NewWorld(44, …)` trong header/trap đều trỏ MapList `44=中原北区\宋金战场`. WorldSet cũ có slot index 44 = MapList 101 (Đạo Hương) nhưng **không slot nào trỏ tới 44** → `NewWorld(44)` bị từ chối "Bản đồ 44 chưa được tải", `GameOver` chỉ reset camp/revive/fight được (test M-mgr3 phải nạp giả world 44).
+- Header thật (repo `data/server/宋金战场头文件.lua`): `GameOver` Kim `SetRevPos(100,45)` + `NewWorld(44,1585,3215)`, Tống `SetRevPos(78,33)` + `NewWorld(44,886,4499)`; `SJ_JoinS` `SetPos(31168/32,133472/32)` + `SetRevPos(44,49)`, `SJ_JoinJ` `SetPos(47584/32,106880/32)` + `SetRevPos(44,50)`. `RevivePos.ini`: có `[78] 33=` và `[100] 45=`, **không có section `[44]`**.
+- Lối vào trong dữ liệu gốc: trap `襄阳to宋金战场` (từ world 78) → `NewWorld(44,886,4499)`; trap `汴京to宋金战场` (từ world 37, đã nạp) → `NewWorld(44,1585,3215)` — cả hai script đã có trong repo. NPC mở signup nằm **trong** world 44: Region_S gốc có đúng 1 instance mỗi chủ quản, script nhúng là `\script\missions\宋金战场PK战\宋金战场宋方主管Npc.lua` (template 62, `(28501,143490)`) và `…金方主管Npc.lua` (template 61, `(50351,103210)`).
+- Định dạng nạp của engine (đối chiếu T2-2e/M2.1): `WorldSet` slot → MapList folder → `.wor` rect (boot "loaded") → `load_map` đọc `v_<y>/<x>_Region_S.dat` (npc/obj/obstacle/trap) và bắt buộc `playable_spawn` đi được mới vào `loaded_worlds`. Client dùng `.wor` + `Region_C` riêng.
+- Mở mission theo gốc: script hẹn giờ `定时任务触发.lua` (chỉ có ở server1) đặt `SubWorld=SubWorldID2Idx(44)` rồi `OpenMission(1)`. Engine repo **không có** scheduler toàn cục/`SubWorldID2Idx`/`OpenMission` nên script này không port (sẽ là mã chết); thay vào đó implement `OpenMission` (mục Engine bên dưới) để caller trong world 44 mở được.
+
+### Dữ liệu đã nạp (trích bằng tool `sj-ext` ngoài repo dựa trên `jx-pak`, quét toàn lưới rect; chỉ đọc nguồn)
+
+| Nhóm | Nguồn | Đích | File | Dung lượng |
+|---|---|---|---|---|
+| Server `.wor` | `server clone/server1/pak/maps.pak` (`rect=52,97,106,143`, `event=null`) | `data/server/maps/中原北区/宋金战场.wor` | 1 | 300 B |
+| Server Region_S | cùng pak, rect 55×47=2585 ô, pak có 1177 ô (quét rộng 30..140×80..165: 0 ô ngoài rect) | `data/server/maps/中原北区/宋金战场/v_<y>/NNN_Region_S.dat` | 1177 | 2.560.215 B |
+| Client `.wor` | `Client_VLTK/data/maps.pak` (cùng rect, `event=宋金大营`) | `data/client/maps/中原北区/宋金战场.wor` | 1 | 304 B |
+| Client Region_C | cùng pak, pak có 1273 ô trong rect (quét rộng: 0 ngoài rect) | `data/client/maps/中原北区/宋金战场/v_<y>/NNN_Region_C.dat` | 1273 | 10.042.769 B |
+| Client sprite | `pak-export ground` trên đúng cây Region_C này: 143 tên, 142 có trong pak (thiếu `\system\spr\RegionTileDefault.spr` như các lát trước) | `data/client/游戏资源/...` | **26 mới** (28 đã có giống hệt; 88 đã có khác nội dung → giữ bản repo, không ghi đè) | 5.446.690 B |
+| **Tổng mới** | | | **2478 file** | **15.049.778 B** |
+
+- Minimap `宋金战场24.jpg` đã có sẵn trong repo (`data/client/maps/中原北区/`), không thêm. Tên file trong repo đệm 3 số như pak gốc (`055_Region_S.dat`).
+- Region_S gốc chứa 899 NPC: lính Tống 382 (`宋兵死亡.lua`), lính Kim 413 (`金兵死亡.lua`), không script 96, chủ quản 2, quân y 4, đại tướng 2; 6 obj Box/Prop (路标×2, kho quân doanh×4) với 4 script.
+
+### WorldSet
+
+- `data/server/maps/WorldSet.ini`: thêm `World60=44` ngay sau `World59=37`, `Count` 60→61 (diff đúng 2 dòng + 1 dòng thêm, CRLF giữ nguyên). Không sửa dòng MapList nào (dòng `44=` đã đúng trong cả hai file server/client).
+
+### Script port từ server1 (14 file, chuyển mã theo từng đoạn, UTF-8+BOM)
+
+- Nhóm `missions/宋金战场pk战/` (điểm vào + hiện thân thật trong Region_S): `宋金战场宋方主管npc.lua`, `宋金战场金方主管npc.lua`, `宋兵死亡.lua`, `金兵死亡.lua`, `宋军军医.lua`, `宋军后方军医.lua`, `金军军医.lua`, `金军后方军医.lua`, `宋方大将死亡.lua`, `金方大将死亡.lua`.
+- Nhóm obj `中原北区/宋金战场/obj/`: `宋金战场-路标1.lua`, `宋金战场-路标2.lua`, `jin-chuwuxiang.lua`, `song-chuwuxiang.lua`.
+- Cách chuyển mã: đoạn ngoài dấu `"…"` (comment + code) giải GBK; đoạn trong dấu `"…"` (chuỗi thoại Việt của server1) là **TCVN5712-1** từng byte (giải cp1258/GBK sẽ rác — đã kiểm chứng bằng câu thoại mẫu chuyển đúng tuyệt đối). Dòng `Include("\\script\\missions\\宋金战场PK战\\宋金战场头文件.lua")` đổi thành `Include("宋金战场头文件.lua")` đúng mẫu 3 script mission hiện có trong repo (header nằm ở gốc `data/server`). Logic/phe/điểm đến giữ nguyên server1; không tự chế. Các script này tương thích header repo hiện tại (`CheckLastBattle`/`SJ_JoinS`/`SJ_JoinJ`/`MS_SIGN_MONEY` đều có).
+
+### Engine: 3 API gốc còn thiếu do world thật phơi bày (lua_vm, tối thiểu)
+
+- `OpenMission(mission_id)`: tạo mission ở world của caller rồi chạy hook `InitMission` (đối xứng `CloseMission→EndMission` đã đóng ở M-mgr3). Trước lát này `InitMission` không có đường gọi nào ở đường production (chỉ test gọi trực tiếp) nên không script nào mở được mission 1 qua engine thật.
+- `PIdx2MSDIdx(mission_id, player_index)` + `MissionState::player_data_index`: tra data-index ngược từ player index (bản ghi alive đầu tiên khớp) — chủ quản `main()` dùng để kiểm thành viên/nhóm.
+- `GetCurCamp` + `TargetView.cur_camp`: quân y/kho quân doanh/`掌柜对话` (world đã nạp từ trước) đều gọi `GetCurCamp()` mà engine chưa đăng ký (nil-call). Trả `stats.cur_camp` của caller/target như `GetCamp` trả `camp`.
+
+### Boot trước/sau (đọc từ boot thật)
+
+- Trước: `worlds 60 listed, 56 loaded`, playable 55 map, `20664 cells, 22819 npcs` (tính từ log sau khi trừ world 44).
+- Sau: `worlds 61 listed, 57 loaded`; dòng `ok world 44 slot 60 2585 regions indoor=false 中原北区\宋金战场`; nạp `world 44 1177 cells 899 npcs`; tổng `loaded 56 maps, 21841 cells, 23718 npcs`; `lua files 1185` (+14 script mới). World 100 vẫn là ngoại lệ no-playable-spawn cũ.
+
+### Test chứng minh (a) boot/load, (b) vào mission, (c) đóng mission, (d) hồi quy
+
+- (a) `boots_the_gameserver_tree`: 61 slot/57 loaded + khẳng định slot 60/id 44 `Loaded`. `region::songjin_world44_…`: `.wor` rect 2585 ô indoor=false; `load_map` đúng 1177 cells/899 NPC (382+413 lính, chủ quản đúng template/toạ độ/kind=3); 4 ô đích (GameOver Tống/Kim + 2 `SetPos` của `SJ_Join*`) đều có grid và đi được (kỳ vọng suy từ dữ liệu pak, không hardcode ngoài các hằng số này).
+- (b) `lua_vm::songjin_open_mission_and_signup_heads_join_by_camp_on_real_scripts`: `OpenMission(1)` ở world 44 → mission xuất hiện, `MS_STATE=1`, timer 4 armed; chủ quản Tống `main→Yes`: `warped=(44,31168,133472)`, camp 1, rev `(44,49)`, task 231=1, trả 3000, `PIdx2MSDIdx→1:1`; chủ quản Kim: `warped=(44,47584,106880)`, camp 2, rev `(44,50)`, `3:2`; tổng nhóm 2/1 (Tống bị cộng hai lần do chủ quản + header cùng `AddMSPlayer` — hành vi nguyên gốc server1, giữ nguyên).
+- (b) giao thức: `listen::songjin_signup_…_over_protocol_…`: instance NPC thật từ Region_S (tìm theo script trong world 44), đặt nhân vật cạnh chủ quản, `talk` thấy option "Ta tham gia", `choose 0` → đúng một dòng `warp 44 …` theo phe, vị trí/camp/rev/cash đã commit, membership 2/1, bộ đếm signup (missionV 5/6) =1/1; tick tới deadline timer 4 → `ReportMemberState` gửi "2, 1" vào `pending_msgs`, mission vẫn mở.
+- (c) `listen::songjin_close_mission_…` (M-mgr3): bỏ nạp giả, nạp world 44 thật (1177 cells) — **giữ nguyên mọi kỳ vọng** (3 đường đóng: timer mission/script role/timer role; camp/rev `(78,33)`/`(100,45)`, tasktemp 200=0, logout_rv/fight=0, vị trí + DB, đúng một `warp` mang tới session, outsider không đổi).
+- (d) Hồi quy: sweep `t2_cities_loaded_world_talker_scripts…` (world 44 trước đây báo thiếu 8 script → đã port đủ; `GetCurCamp` vá thêm), sweep `obj4_…` (instances 280→286, scripts 170→174 do +6 obj/4 script mới của world 44), toàn bộ test mission cũ (M-mgr/M-mgr3), minimap thêm ca `44 → Tống Kim`. Fail-before: tạm khôi phục `WorldSet.ini` về HEAD (60 slot) thì 4 test (boot/region/close/signup-giao-thức) đều rớt đúng assertion slot; khôi phục nguyên vẹn (`cmp` khớp) thì xanh.
+
+### Giới hạn còn lại (backlog tường minh)
+
+- **Chưa có lịch tự mở mission**: `定时任务触发.lua` cần scheduler toàn cục + `SubWorldID2Idx`/`SubWorld`/`SetGlbValue` (engine chưa có cả ba). Mission mở khi một script chạy trong world 44 gọi `OpenMission(1)` — đường vào qua chủ quản đã chạy đủ, nhưng trận chưa tự bắt đầu theo giờ như server gốc.
+- World 78 (襄阳) chưa có slot trong `WorldSet` (dữ liệu `.wor` đã có sẵn trong repo nhưng chưa nạp ở lát nào) → trap `襄阳→宋金战场` chưa tới được trong game; phía Kim qua trap `汴京→宋金战场` (world 37 đã nạp) đích 44 nay đã nạp thật. Trap `宋金战场→襄阳` đích 78 cũng chưa warp được.
+- `RevivePos.ini` không có section `[44]`: chết trong world 44 với rev `(44,49/50)` sẽ rơi về fallback spawn của engine (`resolve_revive_target`), chưa đúng điểm hồi sinh trong trại như server gốc.
+- Khi lính chết: script đã port nhưng `GetPMParam/SetPMParam` chưa có (lỗi ở đoạn cuối, sau khi đã đếm `MS_*_NPCDEATH`), `WinBonus`/`Msg2MSGroup` chưa có (đại tướng chết chưa trao thưởng/đóng trận bằng chiến thắng); trận vẫn đóng được qua timer (`CloseMission`/`GameOver`).
+- Script cái chết của người chơi (`主角死亡*.lua` ở server1, dùng `SetDeathScript` của header mới) không port vì header repo không dùng cơ chế này.
+- Chưa kiểm chứng bằng client đồ hoạ cho world 44 trong lát này (đã có Region_C + sprite + minimap + nhãn "Tống Kim"; phần sprite thiếu `\system\spr\RegionTileDefault.spr` như mọi lát nạp map trước).

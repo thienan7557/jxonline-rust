@@ -1139,6 +1139,7 @@ fn refresh_target_views(missions: &mut MissionState, accounts: &HashMap<String, 
                 TargetView {
                     world: role.world,
                     camp: role.stats.camp,
+                    cur_camp: role.stats.cur_camp,
                 },
             ))
         })
@@ -7749,10 +7750,21 @@ end\n",
         let jin = (44, 1585 * 32, 3215 * 32);
         for entry in ["mission_timer", "role_script", "role_timer"] {
             let Some(mut world) = test_world() else { return };
-            world.loaded_worlds.insert(44, (song.1, song.2));
-            for (id, x, y) in [song, jin] {
-                let ((rx, ry), _) = jx_data::locate(x, y);
-                world.obstacles.insert((id, rx, ry), Box::new([0u8; 16 * 32]));
+            let slot44 = {
+                let root = world.root.lock().expect("root");
+                crate::world::load_worlds(&root)
+                    .into_iter()
+                    .find(|slot| slot.id == 44)
+                    .expect("world 44 slot")
+            };
+            let map44 = {
+                let root = world.root.lock().expect("root");
+                crate::region::load_map(&root, &slot44).expect("world 44 real map")
+            };
+            assert_eq!(map44.cells, 1177);
+            world.loaded_worlds.insert(map44.id, (map44.spawn_x, map44.spawn_y));
+            for (k, g) in &map44.obstacles {
+                world.obstacles.insert((map44.id, k.0, k.1), g.clone());
             }
             assert_eq!(
                 world.player_tables.timer_scripts.get(&5).map(String::as_str),
@@ -7837,6 +7849,87 @@ end\n",
             let again = command("npcs 50720 102880 600", &mut b, &world);
             assert!(!again.contains("warp "), "{entry}: {again}");
         }
+    }
+
+    #[test]
+    fn songjin_signup_heads_accept_players_over_protocol_and_report_timer_runs() {
+        const PK: &str = r"\script\missions\宋金战场pk战\宋金战场pk大战.lua";
+        let Some(mut world) = test_world() else { return };
+        load_npcs_from_real_maps(&mut world, &[44]);
+        let (song_head, sx, sy) =
+            npc_by_script_in(&world, 44, r"\script\missions\宋金战场PK战\宋金战场宋方主管Npc.lua");
+        let (jin_head, jx, jy) =
+            npc_by_script_in(&world, 44, r"\script\missions\宋金战场PK战\宋金战场金方主管Npc.lua");
+
+        let place = |acct: &str, x: i32, y: i32| {
+            with_role(&world, acct, |r| {
+                r.world = 44;
+                r.x = x;
+                r.y = y;
+                r.stats.level = 40;
+                r.stats.cash = 10_000;
+            });
+        };
+        let sa = enter_role(&world, "sa", "SongA");
+        place("sa", sx, sy);
+        // The original scheduled opener is not ported; InitMission is the hook OpenMission runs.
+        run_role_script(&world, "sa", PK, "InitMission", None).expect("InitMission in world 44");
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.get_value(44, 1, 1), 1, "signup state in world 44 mission 1");
+            assert!(missions.has_timer(44, 1, 4), "report timer armed by InitMission");
+        }
+
+        let mut sa = sa;
+        let reply = command(&format!("talk {song_head}"), &mut sa, &world);
+        assert!(reply.contains("Ta tham gia"), "{reply}");
+        let reply = command("choose 0", &mut sa, &world);
+        assert!(reply.contains("warp 44 31168 133472\n"), "{reply}");
+        with_role(&world, "sa", |r| {
+            assert_eq!((r.world, r.x, r.y), (44, 31168, 133472));
+            assert_eq!(r.stats.cur_camp, 1);
+            assert_eq!(r.stats.rev_pos, (44, 49));
+            assert_eq!(r.stats.cash, 7_000);
+        });
+
+        let mut sb = enter_role(&world, "jb", "JinB");
+        place("jb", jx, jy);
+        let reply = command(&format!("talk {jin_head}"), &mut sb, &world);
+        assert!(reply.contains("Ta tham gia"), "{reply}");
+        let reply = command("choose 0", &mut sb, &world);
+        assert!(reply.contains("warp 44 47584 106880\n"), "{reply}");
+        with_role(&world, "jb", |r| {
+            assert_eq!((r.world, r.x, r.y), (44, 47584, 106880));
+            assert_eq!(r.stats.cur_camp, 2);
+            assert_eq!(r.stats.rev_pos, (44, 50));
+            assert_eq!(r.stats.cash, 7_000);
+        });
+
+        {
+            let missions = world.missions.lock().expect("missions");
+            assert_eq!(missions.player_count(44, 1, 1), 2, "Song head + SJ_JoinS double-add, as shipped");
+            assert_eq!(missions.player_count(44, 1, 2), 1);
+            assert_eq!(missions.get_value(44, 1, 5), 1);
+            assert_eq!(missions.get_value(44, 1, 6), 1);
+        }
+
+        let deadline = {
+            let missions = world.missions.lock().expect("missions");
+            missions
+                .mission(44, 1)
+                .and_then(|m| m.timers.iter().find(|t| t.id == 4))
+                .expect("timer 4 still armed")
+                .deadline
+        };
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            tick_mission_timers(&world, &mut accounts, deadline);
+        }
+        assert!(
+            with_role(&world, "sa", |r| r.pending_msgs.iter().any(|m| m.contains("2, 1"))),
+            "ReportMemberState reached the Song player with both group counts"
+        );
+        assert!(world.missions.lock().expect("missions").contains_mission(44, 1));
     }
 
     #[test]

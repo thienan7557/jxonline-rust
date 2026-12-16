@@ -269,6 +269,7 @@ fn display_map_name(dir: Option<&Path>) -> String {
             }
         }
         "主房" => "Thúy Yên Phòng".to_string(),
+        "宋金战场" => "Tống Kim".to_string(),
         other => other.to_string(),
     }
 }
@@ -1059,6 +1060,7 @@ mod tests {
             ("16", "西南北区/峨嵋派/前殿", "Nga Mi Điện"),
             ("60", "两湖区/天王帮/前殿", "Thiên Vương Điện"),
             ("161", "西南南区/翠烟门/主房", "Thúy Yên Phòng"),
+            ("44", "中原北区/宋金战场", "Tống Kim"),
         ];
         for (world, rel, want) in cases {
             let dir = Path::new("data/client/maps").join(rel);
