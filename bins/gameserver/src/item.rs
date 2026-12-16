@@ -649,10 +649,24 @@ impl ItemCatalog {
         (tpl.genre == 1).then_some(tpl.medicine)
     }
 
+    #[allow(dead_code)]
     pub fn find_template(&self, detail: u8, particular: u8, level: i32) -> Option<usize> {
-        self.templates
-            .iter()
-            .position(|t| t.detail == detail && t.particular == particular && t.level == level)
+        self.find_template_in_genre(0, detail, particular, level)
+    }
+
+    pub fn find_template_in_genre(
+        &self,
+        genre: i32,
+        detail: u8,
+        particular: u8,
+        level: i32,
+    ) -> Option<usize> {
+        self.templates.iter().position(|t| {
+            t.genre == genre
+                && t.detail == detail
+                && t.particular == particular
+                && t.level == level
+        })
     }
 
     pub fn make_shop_item(&self, tpl_idx: usize, uid: u32, series: u8) -> Option<ItemInstance> {
@@ -675,6 +689,90 @@ impl ItemCatalog {
             defense: tpl.defense,
             magic: Vec::new(),
         })
+    }
+
+    /// Script `AddItem`: mirrors `KItemSet::Add` (`Gen_Equipment` / `Gen_Medicine`).
+    /// `luck` is arg6 (`nLuck`); `item_levels` is args 7..12 (`nItemLevel[0..5]`).
+    pub fn make_add_item(
+        &self,
+        tpl_idx: usize,
+        uid: u32,
+        series: u8,
+        luck: i32,
+        item_levels: [i32; 6],
+        seed: u64,
+    ) -> Option<ItemInstance> {
+        let tpl = self.templates.get(tpl_idx)?;
+        let mut item = self.make_shop_item(tpl_idx, uid, series)?;
+        if tpl.genre != 0 {
+            return Some(item);
+        }
+        let magic = self.gen_script_magic(tpl.detail, series, luck, item_levels, seed);
+        if !magic.is_empty() {
+            item.quality = 1;
+            for (idx, line) in magic.iter().enumerate() {
+                if idx % 2 == 0 && line.attr_id == 42 {
+                    item.req_level = (item.req_level * (100 - line.val).max(10) / 100).max(1);
+                }
+            }
+            item.magic = magic;
+        }
+        Some(item)
+    }
+
+    /// Mirrors `KItemGenerator::Gen_MagicAttrib`:
+    /// alternating prefix/postfix slots, `nDecide = rand(0..99) / (1 + luck*20/100)`,
+    /// `drop_rate[detail] > nDecide`, `req_level <= slot_level`, matching series,
+    /// distinct attr ids, uniform candidate pick and uniform value in [min, max].
+    fn gen_script_magic(
+        &self,
+        detail: u8,
+        series: u8,
+        luck: i32,
+        item_levels: [i32; 6],
+        seed: u64,
+    ) -> Vec<MagicLine> {
+        let detail_idx = usize::from(detail);
+        if detail_idx >= 10 {
+            return Vec::new();
+        }
+        let mut state = seed;
+        let mut next = || {
+            state = splitmix(state);
+            state
+        };
+        let mut magic = Vec::new();
+        let mut chosen_attrs: Vec<u16> = Vec::new();
+        for (slot, &ma_level) in item_levels.iter().enumerate() {
+            if ma_level == 0 || !(1..=10).contains(&ma_level) {
+                break;
+            }
+            let want_prefix = slot % 2 == 0;
+            let divisor = (1 + luck * 20 / 100).max(1);
+            let n_decide = (next() % 100) as i32 / divisor;
+            let candidates: Vec<&MagicAttrRow> = self
+                .magic_rows
+                .iter()
+                .filter(|row| {
+                    row.is_prefix == want_prefix
+                        && row.req_level <= ma_level
+                        && row.series_req.is_none_or(|s| s == series)
+                        && row.drop_rates[detail_idx] > 0
+                        && row.drop_rates[detail_idx] > n_decide
+                        && !chosen_attrs.contains(&row.attr_id)
+                })
+                .collect();
+            if candidates.is_empty() {
+                break;
+            }
+            let pick = (next() % candidates.len() as u64) as usize;
+            let row = candidates[pick];
+            let span = (row.max_val - row.min_val + 1).max(1) as u64;
+            let val = row.min_val + (next() % span) as i32;
+            chosen_attrs.push(row.attr_id);
+            magic.push(MagicLine { attr_id: row.attr_id, val });
+        }
+        magic
     }
 
     pub fn shop_lines(&self, sale_id: i32) -> String {
@@ -1026,5 +1124,86 @@ mod tests {
             saw_item && saw_lv1_wearable && saw_visible_and_hidden,
             "expected Grade-1 Lv1-wearable drops with visible & hidden magic lines"
         );
+    }
+
+    fn assert_magic_matches_row(cat: &ItemCatalog, line: &MagicLine, slot: usize, detail: u8, series: u8, max_level: i32) {
+        let want_prefix = slot % 2 == 0;
+        let ok = cat.magic_rows.iter().any(|row| {
+            row.attr_id == line.attr_id
+                && row.is_prefix == want_prefix
+                && row.req_level <= max_level
+                && row.series_req.is_none_or(|s| s == series)
+                && row.drop_rates[usize::from(detail)] > 0
+                && (row.min_val..=row.max_val).contains(&line.val)
+        });
+        assert!(ok, "magic line {line:?} at slot {slot} has no matching magicattrib row");
+    }
+
+    #[test]
+    fn make_add_item_reads_item_levels_and_luck_like_cpp() {
+        let Some(root) = server_data() else { return };
+        let cat = ItemCatalog::load(&root);
+        let armor = cat.find_template_in_genre(0, 2, 0, 8).expect("armor (2,0,8)");
+        let two = cat
+            .make_add_item(armor, 1, 3, 50, [6, 6, 0, 0, 0, 0], 42)
+            .expect("two-line armor");
+        assert_eq!((two.name.as_str(), two.detail, two.particular, two.series, two.level), ("明静袈裟", 2, 0, 3, 8));
+        assert_eq!(two.magic.len(), 2, "[6,6,0,0,0,0] must give prefix+postfix");
+        assert_eq!(two.quality, 1);
+        assert_ne!(two.magic[0].attr_id, two.magic[1].attr_id);
+        for (slot, line) in two.magic.iter().enumerate() {
+            assert_magic_matches_row(&cat, line, slot, 2, 3, 6);
+        }
+
+        let four = cat
+            .make_add_item(armor, 2, 3, 50, [6, 6, 6, 6, 0, 0], 42)
+            .expect("four-line armor");
+        assert_eq!(four.magic.len(), 4, "args 9/10 extend magic slots");
+        for (slot, line) in four.magic.iter().enumerate() {
+            assert_magic_matches_row(&cat, line, slot, 2, 3, 6);
+        }
+        let mut ids: Vec<u16> = four.magic.iter().map(|l| l.attr_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 4, "magic attr ids must stay distinct");
+
+        let stopped = cat
+            .make_add_item(armor, 3, 3, 50, [0, 6, 6, 6, 6, 6], 42)
+            .expect("zero-first armor");
+        assert!(stopped.magic.is_empty(), "slot 0 level 0 stops Gen_MagicAttrib");
+        assert_eq!(stopped.quality, 0);
+
+        let seven = cat
+            .make_add_item(armor, 4, 3, 50, [6; 6], 42)
+            .expect("seven-arg style armor");
+        assert_eq!(seven.magic.len(), 6, "argc 7..11 copies arg7 to all six slots");
+        for (slot, line) in seven.magic.iter().enumerate() {
+            assert_magic_matches_row(&cat, line, slot, 2, 3, 6);
+        }
+
+        let potion = cat.find_template_in_genre(1, 0, 0, 1).expect("potion (0,0,1)");
+        let med = cat
+            .make_add_item(potion, 5, 0, 99, [9; 6], 42)
+            .expect("medicine ignores luck/itemLevel");
+        assert_eq!(med.name, "金创药（小）");
+        assert!(med.magic.is_empty());
+        assert_eq!(med.quality, 0);
+        assert_eq!(cat.medicine_attribs(&med), Some([(153, 10, 100), (0, 0, 0)]));
+
+        let weapon = cat.find_template_in_genre(0, 0, 0, 1).expect("melee (0,0,1)");
+        let mut luck_changed = false;
+        for seed in 0..4096u64 {
+            let low_luck = cat.make_add_item(weapon, 10, 0, 0, [6, 0, 0, 0, 0, 0], seed).unwrap();
+            let high_luck = cat.make_add_item(weapon, 10, 0, 50, [6, 0, 0, 0, 0, 0], seed).unwrap();
+            assert_eq!(low_luck.magic.len(), 1);
+            assert_eq!(high_luck.magic.len(), 1);
+            assert_magic_matches_row(&cat, &low_luck.magic[0], 0, 0, 0, 6);
+            assert_magic_matches_row(&cat, &high_luck.magic[0], 0, 0, 0, 6);
+            if low_luck.magic != high_luck.magic {
+                luck_changed = true;
+                break;
+            }
+        }
+        assert!(luck_changed, "nLuck must change the drop-rate threshold like Gen_MagicAttrib");
     }
 }

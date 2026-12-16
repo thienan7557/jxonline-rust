@@ -1351,6 +1351,18 @@ lua_cb!(cb_get_sex, |ctx, lib, l| {
     1
 });
 
+lua_cb!(cb_get_lucky, |_ctx, lib, l| {
+    if (lib.gettop)(l) >= 1 {
+        let kind = int_arg(lib, l, 1) as i32;
+        if !matches!(kind, 0 | 1 | 2) {
+            (lib.pushnil)(l);
+            return 1;
+        }
+    }
+    (lib.pushinteger)(l, 0);
+    1
+});
+
 lua_cb!(cb_get_camp, |ctx, lib, l| {
     let camp = match script_target(ctx, l) {
         ScriptTarget::Caller => Some(ctx.player.stats.camp),
@@ -1849,6 +1861,43 @@ lua_cb!(cb_add_event_item, |ctx, lib, l| {
     1
 });
 
+unsafe fn read_add_item_args(
+    lib: &LuaLib,
+    l: *mut c_void,
+    top: c_int,
+) -> Option<(i32, i32, i32, i32, i32, i32, [i32; 6])> {
+    if top < 4 {
+        return None;
+    }
+    let arg = |i: c_int| (lib.tointegerx)(l, i, ptr::null_mut()) as i32;
+    let genre = arg(1);
+    if !matches!(genre, 0 | 1) {
+        return None;
+    }
+    let detail = arg(2);
+    let particular = arg(3);
+    let level = arg(4);
+    let series = if top >= 5 { arg(5) } else { 0 };
+    if !(0..=9).contains(&detail)
+        || !(0..=255).contains(&particular)
+        || !(0..=4).contains(&series)
+    {
+        return None;
+    }
+    let luck = if top >= 6 { arg(6) } else { 0 };
+    let mut item_levels = [0i32; 6];
+    if top >= 7 {
+        if top >= 12 {
+            for (i, slot) in item_levels.iter_mut().enumerate() {
+                *slot = arg(7 + i as c_int);
+            }
+        } else {
+            item_levels = [arg(7); 6];
+        }
+    }
+    Some((genre, detail, particular, level, series, luck, item_levels))
+}
+
 lua_cb!(cb_add_item, |ctx, lib, l| {
     if (lib.lua_type)(l, 1) != LUA_TNUMBER {
         if let Some(name) = read_str(lib, l, 1) {
@@ -1861,18 +1910,16 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
         return 1;
     }
     let top = (lib.gettop)(l);
-    let arg = |i: c_int| (lib.tointegerx)(l, i, ptr::null_mut());
     let granted = (|| {
         let env = ctx.items?;
-        if top < 4 || arg(1) != 0 {
-            return None;
-        }
-        let (detail, particular, level) = (arg(2), arg(3), arg(4));
-        let series = if top >= 5 { arg(5) } else { 0 };
-        if !(0..=9).contains(&detail) || !(0..=255).contains(&particular) || !(0..=4).contains(&series) {
-            return None;
-        }
-        let tpl_idx = env.catalog.find_template(detail as u8, particular as u8, level as i32)?;
+        let (genre, detail, particular, level, series, luck, item_levels) =
+            read_add_item_args(lib, l, top)?;
+        let tpl_idx = env.catalog.find_template_in_genre(
+            genre,
+            detail as u8,
+            particular as u8,
+            level,
+        )?;
         if ctx.player.stats.bag.len() >= BAG_CAPACITY {
             let name = env.catalog.templates[tpl_idx].name.clone();
             let msg = format!("Hành trang đã đầy, không nhận được [{name}].");
@@ -1880,7 +1927,14 @@ lua_cb!(cb_add_item, |ctx, lib, l| {
             return None;
         }
         let uid = env.next_uid.fetch_add(1, Ordering::Relaxed);
-        let item = env.catalog.make_shop_item(tpl_idx, uid, series as u8)?;
+        let item = env.catalog.make_add_item(
+            tpl_idx,
+            uid,
+            series as u8,
+            luck,
+            item_levels,
+            random_pick() as u64,
+        )?;
         let msg = format!("Bạn nhận được [{}].", item.name);
         ctx.outcome.messages.push(ctx.tables.vi.translate(&msg));
         ctx.player.stats.bag.push(item);
@@ -2645,22 +2699,29 @@ fn make_item_for_args(
     particular: i32,
     level: i32,
     series: i32,
+    luck: i32,
+    item_levels: [i32; 6],
 ) -> Option<crate::item::ItemInstance> {
-    if genre != 0 {
-        return None;
-    }
-    let env = ctx.items?;
-    if !(0..=9).contains(&detail)
+    if !matches!(genre, 0 | 1)
+        || !(0..=9).contains(&detail)
         || !(0..=255).contains(&particular)
         || !(0..=4).contains(&series)
     {
         return None;
     }
+    let env = ctx.items?;
     let tpl_idx = env
         .catalog
-        .find_template(detail as u8, particular as u8, level)?;
+        .find_template_in_genre(genre, detail as u8, particular as u8, level)?;
     let uid = env.next_uid.fetch_add(1, Ordering::Relaxed);
-    env.catalog.make_shop_item(tpl_idx, uid, series as u8)
+    env.catalog.make_add_item(
+        tpl_idx,
+        uid,
+        series as u8,
+        luck,
+        item_levels,
+        random_pick() as u64,
+    )
 }
 
 fn win_bonus_add_item(
@@ -2671,8 +2732,19 @@ fn win_bonus_add_item(
     particular: i32,
     level: i32,
     series: i32,
+    luck: i32,
+    item_levels: [i32; 6],
 ) -> bool {
-    let Some(item) = make_item_for_args(ctx, genre, detail, particular, level, series) else {
+    let Some(item) = make_item_for_args(
+        ctx,
+        genre,
+        detail,
+        particular,
+        level,
+        series,
+        luck,
+        item_levels,
+    ) else {
         return false;
     };
     match win_bonus_target(ctx, index) {
@@ -2764,8 +2836,7 @@ lua_cb!(cb_win_bonus, |ctx, lib, l| {
         let p2 = rand_range(8, 9);
         let p3 = rand_range(0, 4);
         let p4 = rand_range(50, 70);
-        win_bonus_add_item(ctx, max_npc_idx, 0, 2, p1, p2, p3);
-        let _ = p4;
+        win_bonus_add_item(ctx, max_npc_idx, 0, 2, p1, p2, p3, p4, [6, 6, 0, 0, 0, 0]);
         win_bonus_repute(ctx, max_npc_idx, 30);
         win_bonus_message(
             ctx,
@@ -2811,6 +2882,7 @@ fn register_jx_api(st: &LuaState) {
         ("GetSeries", cb_get_series),
         ("GetLevel", cb_get_level),
         ("GetSex", cb_get_sex),
+        ("GetLucky", cb_get_lucky),
         ("GetCamp", cb_get_camp),
         ("GetCurCamp", cb_get_cur_camp),
         ("SetCamp", cb_set_camp),
@@ -4485,6 +4557,167 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    fn assert_add_item_magic(cat: &ItemCatalog, line: &crate::item::MagicLine, slot: usize, detail: u8, series: u8, max_level: i32) {
+        let want_prefix = slot % 2 == 0;
+        let ok = cat.magic_rows.iter().any(|row| {
+            row.attr_id == line.attr_id
+                && row.is_prefix == want_prefix
+                && row.req_level <= max_level
+                && row.series_req.is_none_or(|s| s == series)
+                && row.drop_rates[usize::from(detail)] > 0
+                && (row.min_val..=row.max_val).contains(&line.val)
+        });
+        assert!(ok, "magic line {line:?} slot {slot} must come from magicattrib");
+    }
+
+    #[test]
+    fn add_item_reads_all_cpp_args_genres_and_item_levels() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(100);
+        let dir = std::env::temp_dir().join(format!("jx_add_item_args_{}", std::process::id()));
+        let script_dir = dir.join("script");
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join("t.lua"),
+            "function main()\n\
+SetTask(1, AddItem(0,5,0,1))\n\
+SetTask(2, AddItem(0,5,2,1,3))\n\
+SetTask(3, AddItem(0,2,0,8,3,50,6,6,0,0,0,0))\n\
+SetTask(4, AddItem(0,2,0,8,3,50,6,6,6,6,0,0))\n\
+SetTask(5, AddItem(0,2,0,8,3,50,0,6,6,6,6,6))\n\
+SetTask(6, AddItem(1,0,0,1,0,0,0))\n\
+SetTask(7, AddItem(0,2,0,8,3,50,6))\n\
+end\n",
+        )
+        .unwrap();
+        let troot = DataRoot::open(&dir).unwrap();
+        let mut pv = grant_view(&tables, 0, 0);
+        run_with_items(&troot, &tables, &cat, &uid, r"\script\t.lua", "main", &mut pv);
+        for k in 1..=7 {
+            assert_eq!(pv.stats.tasks.get(&k), Some(&1), "AddItem call {k} must succeed");
+        }
+        assert_eq!(pv.stats.bag.len(), 7);
+
+        let four = &pv.stats.bag[0];
+        assert_eq!((four.name.as_str(), four.detail, four.particular, four.level, four.series), ("草鞋", 5, 0, 1, 0));
+        assert!(four.magic.is_empty());
+        assert_eq!(four.quality, 0);
+
+        let five = &pv.stats.bag[1];
+        assert_eq!((five.name.as_str(), five.detail, five.particular, five.level, five.series), ("绣鞋", 5, 2, 1, 3));
+        assert!(five.magic.is_empty());
+        assert_eq!(five.quality, 0);
+
+        let two_lines = &pv.stats.bag[2];
+        assert_eq!((two_lines.name.as_str(), two_lines.detail, two_lines.particular, two_lines.level, two_lines.series), ("明静袈裟", 2, 0, 8, 3));
+        assert_eq!(two_lines.magic.len(), 2, "12 args [6,6,0,0,0,0] => prefix+postfix");
+        assert_eq!(two_lines.quality, 1);
+        assert_ne!(two_lines.magic[0].attr_id, two_lines.magic[1].attr_id);
+        for (slot, line) in two_lines.magic.iter().enumerate() {
+            assert_add_item_magic(&cat, line, slot, 2, 3, 6);
+        }
+
+        let four_lines = &pv.stats.bag[3];
+        assert_eq!(four_lines.magic.len(), 4, "args 9/10 add two more magic lines");
+        for (slot, line) in four_lines.magic.iter().enumerate() {
+            assert_add_item_magic(&cat, line, slot, 2, 3, 6);
+        }
+
+        let stopped = &pv.stats.bag[4];
+        assert!(stopped.magic.is_empty(), "arg7 level 0 stops magic generation");
+        assert_eq!(stopped.quality, 0);
+
+        let potion = &pv.stats.bag[5];
+        assert_eq!((potion.name.as_str(), potion.detail, potion.particular, potion.level, potion.series), ("金创药（小）", 0, 0, 1, 0));
+        assert!(potion.magic.is_empty());
+        assert_eq!(potion.quality, 0);
+        assert_eq!(cat.medicine_attribs(potion), Some([(153, 10, 100), (0, 0, 0)]));
+
+        let seven_args = &pv.stats.bag[6];
+        assert_eq!(seven_args.magic.len(), 6, "argc 7..11 copies arg7 to all six item levels");
+        for (slot, line) in seven_args.magic.iter().enumerate() {
+            assert_add_item_magic(&cat, line, slot, 2, 3, 6);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn real_scripts_add_item_six_to_seven_args_apply_without_lua_errors() {
+        let Some(root) = server_data() else { return };
+        let tables = PlayerTables::load(&root);
+        let cat = ItemCatalog::load(&root);
+        let uid = AtomicU32::new(200);
+        let sumama = r"\script\中原南区\稻香村\npc\稻香村_苏大妈对话.lua";
+        for branch in [2, 3] {
+            let mut pv = grant_view(&tables, 0, 0);
+            pv.stats.tasks.insert(71, branch);
+            run_with_items(&root, &tables, &cat, &uid, sumama, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&71), Some(&(branch + 2)));
+            assert_eq!(pv.stats.bag.len(), 3);
+            for it in &pv.stats.bag {
+                assert_eq!((it.name.as_str(), it.detail, it.particular, it.level, it.series), ("金创药（小）", 0, 0, 1, 0));
+                assert!(it.magic.is_empty());
+                assert_eq!(cat.medicine_attribs(it), Some([(153, 10, 100), (0, 0, 0)]));
+            }
+        }
+
+        let huzi_father = r"\script\西南北区\江津村\路人npc\西南北区--江津村-路人5虎子爹对话.lua";
+        for (sex, particular, name) in [(0, 6u8, "布巾"), (1, 4u8, "铜盔")] {
+            let mut pv = grant_view(&tables, sex, 0);
+            pv.stats.tasks.insert(48, 2);
+            run_with_items(&root, &tables, &cat, &uid, huzi_father, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&48), Some(&3));
+            assert_eq!(pv.stats.bag.len(), 1);
+            let it = &pv.stats.bag[0];
+            assert_eq!((it.name.as_str(), it.detail, it.particular, it.level, it.series), (name, 7, particular, 1, 0));
+            assert!(it.magic.is_empty());
+        }
+
+        let wu_hongmei = r"\script\西南北区\江津村\路人npc\西南北区--江津村-路人8吴红梅对话.lua";
+        for (sex, particular, name) in [(0, 0u8, "草鞋"), (1, 2u8, "绣鞋")] {
+            let mut pv = grant_view(&tables, sex, 0);
+            pv.stats.tasks.insert(49, 3);
+            run_with_items(&root, &tables, &cat, &uid, wu_hongmei, "main", &mut pv);
+            assert_eq!(pv.stats.tasks.get(&49), Some(&0));
+            assert_eq!(pv.stats.bag.len(), 1);
+            let it = &pv.stats.bag[0];
+            assert_eq!((it.name.as_str(), it.detail, it.particular, it.level, it.series), (name, 5, particular, 1, 0));
+            assert!(it.magic.is_empty());
+        }
+
+        let huzi = r"\script\西南北区\江津村\路人npc\西南北区--江津村-路人3虎子对话.lua";
+        let mut pv = grant_view(&tables, 0, 0);
+        pv.stats.tasks.insert(46, 3);
+        pv.stats.event_items.insert("弹弓".to_string(), 1);
+        run_with_items(&root, &tables, &cat, &uid, huzi, "main", &mut pv);
+        assert_eq!(pv.stats.tasks.get(&46), Some(&4));
+        assert_eq!(pv.stats.event_items.get("弹弓").copied().unwrap_or(0), 0);
+        assert_eq!(pv.stats.bag.len(), 1);
+        let weapon = &pv.stats.bag[0];
+        assert_eq!((weapon.detail, weapon.level), (0, 2));
+        assert!(weapon.particular <= 5 && weapon.series <= 4 && !weapon.name.is_empty());
+        assert!(cat.find_template_in_genre(0, weapon.detail, weapon.particular, weapon.level).is_some());
+        assert!(weapon.magic.is_empty(), "6-arg call has no itemLevel args");
+
+        let luopo = r"\script\西南北区\成都\成都\路人npc\西南北区-成都府-路人23落魄子弟对话.lua";
+        for _ in 0..24 {
+            let mut pv = grant_view(&tables, 0, 5000);
+            run_with_items(&root, &tables, &cat, &uid, luopo, "accept", &mut pv);
+            assert_eq!(pv.stats.cash, 0);
+            assert_eq!(pv.stats.bag.len(), 1);
+            let it = &pv.stats.bag[0];
+            assert!(it.detail <= 9 && (2..=8).contains(&it.level) && it.series <= 4);
+            let tpl = cat
+                .find_template_in_genre(0, it.detail, it.particular, it.level)
+                .expect("random AddItem template exists");
+            assert_eq!(cat.templates[tpl].name, it.name);
+            assert!(it.magic.is_empty(), "6-arg call has no itemLevel args");
+        }
+    }
 
     const BALING_DRIVER: &str = r"\script\两湖区\巴陵县\npc\巴陵县_驿站车夫对话.lua";
     const BALING_FERRY: &str = r"\script\两湖区\巴陵县\npc\巴陵县_长江码头船夫对话.lua";
@@ -7571,6 +7804,77 @@ mod tests {
                 })
                 .count();
             assert_eq!(reward_ops_for_loser, 0, "{tag}: loser gets no WinBonus reward");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_songjin_winbonus_armor_receives_two_magic_lines_from_p4_and_6_6_args() {
+        let Some((dir, root, tables, catalog)) = songjin_fixture(
+            "winbonus-args",
+            &["宋金战场pk大战.lua", "宋方大将死亡.lua", "金方大将死亡.lua"],
+        ) else {
+            return;
+        };
+        let worlds = HashMap::from([(44, (0, 0))]);
+        let mut missions = MissionState::default();
+        assert_eq!(missions.bind_player("acc-c", 11, "JinHero"), 1);
+        assert_eq!(missions.bind_player("acc-o", 22, "SongLoser"), 2);
+        missions.set_value(44, 1, 1, 2);
+        missions.set_value(44, 1, 5, 1);
+        missions.set_value(44, 1, 6, 1);
+        missions.add_online_player(44, 1, 1, 2);
+        missions.add_online_player(44, 1, 2, 1);
+        missions.set_target_views(HashMap::from([(
+            2,
+            TargetView {
+                world: 44,
+                camp: 1,
+                cur_camp: 1,
+                sex: 0,
+                tasks: HashMap::new(),
+            },
+        )]));
+        let mut pv = mgr_view(&tables, "JinHero");
+        pv.world = 44;
+        pv.stats.cash = 0;
+        pv.stats.lead_exp = 0;
+        pv.stats.lead_level = 1;
+        pv.stats.repute = 0;
+        pv.stats.tasks.insert(233, 7);
+        pv.stats.tasks.insert(234, 0);
+        let next_uid = AtomicU32::new(1000);
+        run_script_with_env(
+            &root,
+            &tables,
+            &worlds,
+            r"\script\missions\宋金战场pk战\宋方大将死亡.lua",
+            "OnDeath",
+            None,
+            &mut pv,
+            Some(ItemGrantEnv {
+                catalog: &catalog,
+                next_uid: &next_uid,
+            }),
+            ScriptWorldEnv {
+                missions: &mut missions,
+                mission_id: 1,
+                npc_templates: None,
+                next_npc_id: None,
+            },
+        )
+        .expect("WinBonus death script");
+        assert_eq!(pv.stats.bag.len(), 1);
+        let armor = &pv.stats.bag[0];
+        assert_eq!(armor.detail, 2);
+        assert!(armor.particular <= 6, "male winner gets a male armor particular 0..6");
+        assert!(armor.level == 8 || armor.level == 9);
+        assert!(armor.series <= 4);
+        assert_eq!(armor.magic.len(), 2, "AddItem(...,p4,6,6,0,0,0,0) gives prefix+postfix");
+        assert_eq!(armor.quality, 1);
+        assert_ne!(armor.magic[0].attr_id, armor.magic[1].attr_id);
+        for (slot, line) in armor.magic.iter().enumerate() {
+            assert_add_item_magic(&catalog, line, slot, 2, armor.series, 6);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
